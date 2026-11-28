@@ -1,5 +1,7 @@
 """Packaging hygiene checks for MANIFEST.in and tracked build metadata."""
 
+from __future__ import annotations
+
 import os
 import subprocess
 from pathlib import Path
