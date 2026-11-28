@@ -234,7 +234,8 @@ Describe 'Start-ArcDiagnostics' {
     }
 
     It 'Should collect all diagnostic information' {
-        $result = Start-ArcDiagnostics -ServerName $mockConfig.ServerName
+        # -OutputPath: the default '.\Diagnostics' resolves inside the checkout.
+        $result = Start-ArcDiagnostics -ServerName $mockConfig.ServerName -OutputPath $TestDrive
         $result.SystemState | Should -Not -BeNullOrEmpty
         $result.ArcStatus | Should -Not -BeNullOrEmpty
         $result.Connectivity | Should -Not -BeNullOrEmpty
@@ -250,14 +251,14 @@ Describe 'Start-ArcDiagnostics' {
             }
         }
         
-        $result = Start-ArcDiagnostics -ServerName $mockConfig.ServerName -WorkspaceId $mockConfig.WorkspaceId
+        $result = Start-ArcDiagnostics -ServerName $mockConfig.ServerName -WorkspaceId $mockConfig.WorkspaceId -OutputPath $TestDrive
         $result.AMAStatus | Should -Not -BeNullOrEmpty
     }
 
     It 'Should handle diagnostic collection failures' {
         Mock Get-Service -ModuleName $script:ModuleName -MockWith { throw "Service query failed" }
         
-        $result = Start-ArcDiagnostics -ServerName $mockConfig.ServerName
+        $result = Start-ArcDiagnostics -ServerName $mockConfig.ServerName -OutputPath $TestDrive
         $result.Error | Should -Not -BeNullOrEmpty
     }
 }
