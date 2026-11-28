@@ -1,0 +1,17 @@
+# Gitleaks configuration: the default rule set plus one rule for Azure Monitor /
+# Log Analytics workspace shared keys, which the defaults do not target.
+# Known synthetic test values are suppressed by exact fingerprint in
+# .gitleaksignore, never by path, so a real key pasted anywhere is still caught.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "azure-log-analytics-shared-key"
+description = "Azure Monitor / Log Analytics workspace shared key (64 random bytes, base64)"
+# A workspace/shared key name, an optional quote, a separator (: = or space),
+# then exactly 86 base64 characters followed by the '==' padding of 64 bytes.
+regex = '''(?i)(?:workspace|shared)[_-]?key[\w-]*["']?\s*[:=]?\s*["']?([A-Za-z0-9+/]{86}==)'''
+secretGroup = 1
+entropy = 4.5
+keywords = ["workspacekey", "workspace_key", "workspace-key", "sharedkey", "shared_key", "shared-key"]
