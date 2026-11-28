@@ -84,6 +84,11 @@ jobs:
           # changes non-terminating error behavior compared to local Pester runs.
           # Reset it here so the suite exercises the intended PowerShell contracts.
           $ErrorActionPreference = 'Continue'
+          # Redirect TEMP/TMP into a run-level sandbox and record the checkout
+          # baseline (AR-72); the host check step below fails if the run changes
+          # the checkout or writes outside the sandbox.
+          . ./tests/Powershell/_support/Enable-HostMutationGuard.ps1
+          $null = Enable-HostMutationGuard -SandboxRoot (Join-Path $env:RUNNER_TEMP 'pester-sandbox')
           Import-Module Pester -RequiredVersion 5.7.1 -ErrorAction Stop
           $configuration = New-PesterConfiguration
           $configuration.Run.Path = './tests/PowerShell'
@@ -114,6 +119,8 @@ jobs:
           # selected is a pass. Tag individual Its: a tag on a Describe or
           # Context covers every test in it, and all of them must fail.
           $ErrorActionPreference = 'Continue'
+          . ./tests/Powershell/_support/Enable-HostMutationGuard.ps1
+          $null = Enable-HostMutationGuard -SandboxRoot (Join-Path $env:RUNNER_TEMP 'pester-sandbox')
           Import-Module Pester -RequiredVersion 5.7.1 -ErrorAction Stop
           $configuration = New-PesterConfiguration
           $configuration.Run.Path = './tests/PowerShell'
@@ -140,6 +147,22 @@ jobs:
           Write-Host "KnownDefect tests selected: $($result.FailedCount); all failed as required."
           # Pester leaves $LASTEXITCODE non-zero for the expected failures; the checks above are the verdict.
           exit 0
+
+      - name: Verify Pester left the checkout and host unchanged
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          # A new process, so $env:TEMP is the runner's real temp directory again.
+          # The two result files are this job's own outputs and are not gitignored.
+          # Only ProgramData\AzureArcFramework\Logs is a reported-only residual:
+          # literal $LogPath defaults in src (deferred, AD-4).
+          $frameworkData = Join-Path $env:ProgramData 'AzureArcFramework'
+          ./tests/Powershell/_support/Assert-TestHostClean.ps1 `
+            -RepoRoot $env:GITHUB_WORKSPACE `
+            -SandboxRoot (Join-Path $env:RUNNER_TEMP 'pester-sandbox') `
+            -IgnoreUntracked 'test-results-ps.xml', 'test-results-ps-known-defect.xml' `
+            -WatchRoot $env:TEMP, $frameworkData `
+            -ResidualRoot (Join-Path $frameworkData 'Logs')
 
       - name: Upload PowerShell test results
         uses: actions/upload-artifact@v4
