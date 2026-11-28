@@ -16,6 +16,10 @@ $Global:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $Global:WriteLogPath = Join-Path $Global:RepoRoot 'src\Powershell\utils\Write-Log.ps1'
 $Global:TestIsAdminPath = Join-Path $Global:RepoRoot 'src\Powershell\utils\Test-IsAdministrator.ps1'
 
+# Shared capture lists the Describes below clear and fill.
+$Global:AuditpolCommands = [System.Collections.Generic.List[string]]::new()
+$Global:MockedWriteLogMessages = [System.Collections.Generic.List[string]]::new()
+
 # Load shared logging so Write-Log exists for Pester mocks
 . $Global:WriteLogPath
 
