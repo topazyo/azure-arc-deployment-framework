@@ -272,9 +272,10 @@ Describe 'Start-AIRemediationWorkflow.ps1' {
         $global:StartAIRemediationWorkflowRoot = $script:TestScriptRootSafe
         $script:StartAIRemediationWorkflowRoot = $script:TestScriptRootSafe
 
-        $localConvertPath = Join-Path $script:TestScriptRootSafe 'ConvertTo-AIFeatures.ps1'
-        $localRecoPath = Join-Path $script:TestScriptRootSafe 'Get-AIRecommendations.ps1'
-        $localRemediationDir = Join-Path $script:TestScriptRootSafe '..\remediation'
+        # Stubs live in TestDrive so a run never writes into the tracked tests/ tree.
+        $localConvertPath = Join-Path $TestDrive 'ConvertTo-AIFeatures.ps1'
+        $localRecoPath = Join-Path $TestDrive 'Get-AIRecommendations.ps1'
+        $localRemediationDir = Join-Path $TestDrive 'remediation'
         if (-not (Test-Path $localRemediationDir)) { New-Item -ItemType Directory -Path $localRemediationDir -Force | Out-Null }
         $localStartRemediationPath = Join-Path $localRemediationDir 'Start-RemediationAction.ps1'
 
@@ -311,9 +312,9 @@ return [pscustomobject]@{ RemediationActionId = $ApprovedAction.RemediationActio
         }
 
         Mock $script:PathConvertToAIFeatures -MockWith { param($InputData, $LogPath) return $features }
-        Mock (Join-Path $script:TestScriptRootSafe 'ConvertTo-AIFeatures.ps1') -MockWith { param($InputData, $LogPath) return $features }
+        Mock $localConvertPath -MockWith { param($InputData, $LogPath) return $features }
         Mock $script:PathGetAIRecommendations -MockWith { param($InputFeatures, $RecommendationRulesPath, $LogPath) return $recommendations }
-        Mock (Join-Path $script:TestScriptRootSafe 'Get-AIRecommendations.ps1') -MockWith { param($InputFeatures, $RecommendationRulesPath, $LogPath) return $recommendations }
+        Mock $localRecoPath -MockWith { param($InputFeatures, $RecommendationRulesPath, $LogPath) return $recommendations }
         Mock $script:PathStartRemediationAction -MockWith {
             param($ApprovedAction, $LogPath)
             return [PSCustomObject]@{
@@ -323,7 +324,7 @@ return [pscustomobject]@{ RemediationActionId = $ApprovedAction.RemediationActio
                 Errors = ''
             }
         }
-        Mock (Join-Path $script:TestScriptRootSafe '..\remediation\Start-RemediationAction.ps1') -MockWith {
+        Mock $localStartRemediationPath -MockWith {
             param($ApprovedAction, $LogPath)
             return [PSCustomObject]@{
                 RemediationActionId = $ApprovedAction.RemediationActionId
@@ -334,7 +335,7 @@ return [pscustomobject]@{ RemediationActionId = $ApprovedAction.RemediationActio
         }
 
         $input = @([PSCustomObject]@{ Name = 'srv1'; Message = 'Service terminated unexpectedly' })
-        $result = Start-AIRemediationWorkflow -InputData $input -RemediationMode 'Automatic' -LogPath (Join-Path $TestDrive 'workflow.log') -ScriptRootOverride $script:TestScriptRootSafe -ConvertToAIFeaturesPath $localConvertPath -GetAIRecommendationsPath $localRecoPath -StartRemediationActionPath $localStartRemediationPath -GetValidationStepPath (Join-Path $script:TestScriptRootSafe '..\remediation\Get-ValidationStep.ps1') -TestRemediationResultPath (Join-Path $script:TestScriptRootSafe '..\remediation\Test-RemediationResult.ps1')
+        $result = Start-AIRemediationWorkflow -InputData $input -RemediationMode 'Automatic' -LogPath (Join-Path $TestDrive 'workflow.log') -ScriptRootOverride $script:TestScriptRootSafe -ConvertToAIFeaturesPath $localConvertPath -GetAIRecommendationsPath $localRecoPath -StartRemediationActionPath $localStartRemediationPath -GetValidationStepPath (Join-Path $localRemediationDir 'Get-ValidationStep.ps1') -TestRemediationResultPath (Join-Path $localRemediationDir 'Test-RemediationResult.ps1')
 
         $result.OverallStatus | Should -Be 'Completed'
         $result.InputItemCount | Should -Be 1
@@ -373,9 +374,9 @@ return [pscustomobject]@{ RemediationActionId = $ApprovedAction.RemediationActio
         $global:StartAIRemediationWorkflowRoot = $script:TestScriptRootSafe
         $script:StartAIRemediationWorkflowRoot = $script:TestScriptRootSafe
 
-        $localConvertPath = Join-Path $script:TestScriptRootSafe 'ConvertTo-AIFeatures.ps1'
-        $localRecoPath = Join-Path $script:TestScriptRootSafe 'Get-AIRecommendations.ps1'
-        $localRemediationDir = Join-Path $script:TestScriptRootSafe '..\remediation'
+        $localConvertPath = Join-Path $TestDrive 'ConvertTo-AIFeatures.ps1'
+        $localRecoPath = Join-Path $TestDrive 'Get-AIRecommendations.ps1'
+        $localRemediationDir = Join-Path $TestDrive 'remediation'
         if (-not (Test-Path $localRemediationDir)) { New-Item -ItemType Directory -Path $localRemediationDir -Force | Out-Null }
         $localStartRemediationPath = Join-Path $localRemediationDir 'Start-RemediationAction.ps1'
 
@@ -408,7 +409,7 @@ return [pscustomobject]@{ RemediationActionId = $ApprovedAction.RemediationActio
         }
 
         $input = @([PSCustomObject]@{ Name = 'srv1'; Message = 'Service terminated unexpectedly' })
-        $result = Start-AIRemediationWorkflow -InputData $input -RemediationMode 'Automatic' -LogPath (Join-Path $TestDrive 'workflow-fail.log') -ScriptRootOverride $script:TestScriptRootSafe -ConvertToAIFeaturesPath $localConvertPath -GetAIRecommendationsPath $localRecoPath -StartRemediationActionPath $localStartRemediationPath -GetValidationStepPath (Join-Path $script:TestScriptRootSafe '..\remediation\Get-ValidationStep.ps1') -TestRemediationResultPath (Join-Path $script:TestScriptRootSafe '..\remediation\Test-RemediationResult.ps1')
+        $result = Start-AIRemediationWorkflow -InputData $input -RemediationMode 'Automatic' -LogPath (Join-Path $TestDrive 'workflow-fail.log') -ScriptRootOverride $script:TestScriptRootSafe -ConvertToAIFeaturesPath $localConvertPath -GetAIRecommendationsPath $localRecoPath -StartRemediationActionPath $localStartRemediationPath -GetValidationStepPath (Join-Path $localRemediationDir 'Get-ValidationStep.ps1') -TestRemediationResultPath (Join-Path $localRemediationDir 'Test-RemediationResult.ps1')
 
         $result.OverallStatus | Should -Be 'CompletedWithFailures'
         $result.RemediationResults.Count | Should -Be 2
@@ -436,9 +437,9 @@ return [pscustomobject]@{ RemediationActionId = $ApprovedAction.RemediationActio
         $global:StartAIRemediationWorkflowRoot = $script:TestScriptRootSafe
         $script:StartAIRemediationWorkflowRoot = $script:TestScriptRootSafe
 
-        $localConvertPath = Join-Path $script:TestScriptRootSafe 'ConvertTo-AIFeatures.ps1'
-        $localRecoPath = Join-Path $script:TestScriptRootSafe 'Get-AIRecommendations.ps1'
-        $localRemediationDir = Join-Path $script:TestScriptRootSafe '..\remediation'
+        $localConvertPath = Join-Path $TestDrive 'ConvertTo-AIFeatures.ps1'
+        $localRecoPath = Join-Path $TestDrive 'Get-AIRecommendations.ps1'
+        $localRemediationDir = Join-Path $TestDrive 'remediation'
         if (-not (Test-Path $localRemediationDir)) { New-Item -ItemType Directory -Path $localRemediationDir -Force | Out-Null }
         $localStartRemediationPath = Join-Path $localRemediationDir 'Start-RemediationAction.ps1'
         $localGetValidationPath = Join-Path $localRemediationDir 'Get-ValidationStep.ps1'
@@ -449,8 +450,20 @@ return [pscustomobject]@{ RemediationActionId = $ApprovedAction.RemediationActio
         $global:recommendationsData = $recommendations
         "param([object[]]`$InputFeatures,[string]`$RecommendationRulesPath,[string]`$LogPath)`nreturn `$global:recommendationsData" | Set-Content -Path $localRecoPath -Encoding ASCII
         "param([pscustomobject]`$ApprovedAction,[string]`$LogPath) return [pscustomobject]@{ RemediationActionId = `$ApprovedAction.RemediationActionId; Status = 'Success'; Output = 'ok'; Errors = '' }" | Set-Content -Path $localStartRemediationPath -Encoding ASCII
-        "param([pscustomobject]`$RemediationAction,[string]`$ValidationRulesPath,[string]`$LogPath) return @([pscustomobject]@{ ValidationStepId = 'VAL_RULE'; RemediationActionId = `$RemediationAction.RemediationActionId; Description = 'rule step'; ValidationType = 'ManualCheck'; ValidationTarget = 'Operator'; ExpectedResult = 'Confirmed'; ActualResult = $null; Status = 'NotRun'; Parameters = $null })" | Set-Content -Path $localGetValidationPath -Encoding ASCII
-        "param([object[]]`$ValidationSteps,[pscustomobject]`$RemediationActionResult,[string]`$LogPath) return [pscustomobject]@{ OverallValidationStatus = 'Failed'; ValidationStepResults = $ValidationSteps }" | Set-Content -Path $localTestValidationPath -Encoding ASCII
+
+        # Single-quoted so $null and $ValidationSteps reach the stub verbatim; the
+        # Test-RemediationResult stub is a valid script that reports 'Failed'.
+$getValidationStub = @'
+param([pscustomobject]$RemediationAction,[string]$ValidationRulesPath,[string]$LogPath)
+return @([pscustomobject]@{ ValidationStepId = 'VAL_RULE'; RemediationActionId = $RemediationAction.RemediationActionId; Description = 'rule step'; ValidationType = 'ManualCheck'; ValidationTarget = 'Operator'; ExpectedResult = 'Confirmed'; ActualResult = $null; Status = 'NotRun'; Parameters = $null })
+'@
+        Set-Content -Path $localGetValidationPath -Value $getValidationStub -Encoding ASCII
+
+$testValidationStub = @'
+param([object[]]$ValidationSteps,[pscustomobject]$RemediationActionResult,[string]$LogPath)
+return [pscustomobject]@{ OverallValidationStatus = 'Failed'; ValidationStepResults = $ValidationSteps }
+'@
+        Set-Content -Path $localTestValidationPath -Value $testValidationStub -Encoding ASCII
 
         Mock Test-Path -MockWith {
             param($Path, $PathType)
@@ -469,6 +482,9 @@ return [pscustomobject]@{ RemediationActionId = $ApprovedAction.RemediationActio
         $result.RemediationResults.Count | Should -Be 1
         $result.ValidationReports.Count | Should -Be 1
         $result.ValidationReports[0].OverallValidationStatus | Should -Be 'Failed'
+        # The report must come from the Test-RemediationResult stub, not from the
+        # workflow's "no reports produced" fallback, which has no step results.
+        $result.ValidationReports[0].ValidationStepResults[0].ValidationStepId | Should -Be 'VAL_RULE'
     }
 }
 
