@@ -123,8 +123,9 @@ jobs:
           $configuration.TestResult.OutputPath = 'test-results-ps-known-defect.xml'
           $configuration.Filter.Tag = 'KnownDefect'
           $result = Invoke-Pester -Configuration $configuration
-          # A block or file setup/teardown error would mark tagged tests failed
-          # without running their assertions, so it is not an expected failure.
+          # A setup error (BeforeAll) marks tagged tests failed without running
+          # their assertions, and a teardown error (AfterAll) would otherwise go
+          # unreported because this step exits 0; neither is an expected failure.
           if (-not $result -or $result.FailedBlocksCount -gt 0 -or $result.FailedContainersCount -gt 0) {
             Write-Error 'The KnownDefect run did not complete: a block or container failed.'
             exit 1
@@ -137,7 +138,7 @@ jobs:
             exit 1
           }
           Write-Host "KnownDefect tests selected: $($result.FailedCount); all failed as required."
-          # Pester leaves $LASTEXITCODE at the failed count; the check above is the verdict.
+          # Pester leaves $LASTEXITCODE non-zero for the expected failures; the checks above are the verdict.
           exit 0
 
       - name: Upload PowerShell test results
