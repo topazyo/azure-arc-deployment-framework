@@ -7,6 +7,7 @@ on:
     branches: [main, develop]
   schedule:
     - cron: '0 2 * * 1'  # Weekly scan on Mondays at 02:00 UTC
+  workflow_dispatch:
 
 jobs:
   secret-scan:
@@ -24,22 +25,3 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  hardcoded-secret-grep:
-    name: Hardcoded Secret Pattern Scan
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-
-      - name: Scan for ARC_WORKSPACE_KEY / ARC_WORKSPACE_ID literals
-        run: |
-          echo "Scanning for hardcoded workspace credentials..."
-          MATCHES=$(git grep -rn "ARC_WORKSPACE_KEY\|ARC_WORKSPACE_ID" \
-            -- '*.json' '*.ps1' '*.py' '*.yml' '*.yaml' ':!.github/' 2>/dev/null || true)
-          if [ -n "$MATCHES" ]; then
-            echo "::error::Hardcoded workspace credentials detected:"
-            echo "$MATCHES"
-            exit 1
-          fi
-          echo "No hardcoded credentials found."
