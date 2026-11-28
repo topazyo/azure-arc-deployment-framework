@@ -97,9 +97,10 @@ jobs:
           # filter bounded by the must-fail step, not continue-on-error.
           $configuration.Filter.ExcludeTag = 'KnownDefect'
           $result = Invoke-Pester -Configuration $configuration
-          # A test file that fails discovery or a block setup is counted in
-          # FailedContainersCount, not FailedCount; both fail the job.
-          if (-not $result -or $result.FailedCount -gt 0 -or $result.FailedContainersCount -gt 0) {
+          # Result is 'Failed' when any test, block (BeforeAll/AfterAll) or file
+          # container fails; test this rather than FailedCount alone so the
+          # verdict does not depend on Pester's $LASTEXITCODE reaching the runner.
+          if (-not $result -or $result.Result -ne 'Passed') {
             exit 1
           }
 
@@ -110,7 +111,8 @@ jobs:
           # Every test tagged KnownDefect must fail. A tagged test that passes
           # means its defect was fixed without removing the tag, so the fix is
           # not yet gating; remove the tag in the fixing PR. No tagged tests
-          # selected is a pass.
+          # selected is a pass. Tag individual Its: a tag on a Describe or
+          # Context covers every test in it, and all of them must fail.
           $ErrorActionPreference = 'Continue'
           Import-Module Pester -RequiredVersion 5.7.1 -ErrorAction Stop
           $configuration = New-PesterConfiguration
@@ -121,8 +123,10 @@ jobs:
           $configuration.TestResult.OutputPath = 'test-results-ps-known-defect.xml'
           $configuration.Filter.Tag = 'KnownDefect'
           $result = Invoke-Pester -Configuration $configuration
-          if (-not $result -or $result.FailedContainersCount -gt 0) {
-            Write-Error 'The KnownDefect run did not complete.'
+          # A block or file setup/teardown error would mark tagged tests failed
+          # without running their assertions, so it is not an expected failure.
+          if (-not $result -or $result.FailedBlocksCount -gt 0 -or $result.FailedContainersCount -gt 0) {
+            Write-Error 'The KnownDefect run did not complete: a block or container failed.'
             exit 1
           }
           # Tests outside the tag filter end as NotRun and are ignored here.
