@@ -469,6 +469,9 @@ return [pscustomobject]@{ RemediationActionId = $ApprovedAction.RemediationActio
         $result.RemediationResults.Count | Should -Be 1
         $result.ValidationReports.Count | Should -Be 1
         $result.ValidationReports[0].OverallValidationStatus | Should -Be 'Failed'
+        # The report must come from the Test-RemediationResult stub, not from the
+        # workflow's "no reports produced" fallback, which has no step results.
+        $result.ValidationReports[0].ValidationStepResults[0].ValidationStepId | Should -Be 'VAL_RULE'
     }
 }
 
