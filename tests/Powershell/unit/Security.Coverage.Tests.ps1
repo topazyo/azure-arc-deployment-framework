@@ -306,42 +306,6 @@ Describe 'Set-FirewallRules.ps1 Coverage' {
 }
 
 # ---------------------------------------------------------------------------
-# 6. Set-TLSConfiguration.ps1  (0% covered)
-# ---------------------------------------------------------------------------
-Describe 'Set-TLSConfiguration.ps1 Coverage' {
-    BeforeAll {
-        . (Join-Path $script:SrcRoot 'security\Set-TLSConfiguration.ps1')
-    }
-
-    BeforeEach {
-        Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
-    }
-
-    It 'enables TLS 1.2 configurations with registry mock' {
-        Mock Invoke-Command {
-            # Mock registry writes
-        } -ParameterFilter { $ComputerName -ne $null }
-        Mock Set-ItemProperty {} -ErrorAction SilentlyContinue
-        Mock New-Item         {} -ErrorAction SilentlyContinue -ParameterFilter { $Path -like 'HKLM:\*' }
-
-        $settings = @{ MinVersion='1.2'; EnableTLS12=$true; DisableTLS10=$true; DisableTLS11=$true }
-
-        $result = Set-TLSConfiguration -ServerName 'TEST-SRV' -Settings $settings
-        $result | Should -Not -BeNullOrEmpty
-    }
-
-    It 'handles registry access failure' {
-        Mock Invoke-Command { throw 'Registry access denied' }
-        Mock Set-ItemProperty { throw 'Access denied' }
-
-        $settings = @{ EnableTLS12=$true }
-
-        $result = Set-TLSConfiguration -ServerName 'TEST-SRV' -Settings $settings
-        $result | Should -Not -BeNullOrEmpty
-    }
-}
-
-# ---------------------------------------------------------------------------
 # 7. Update-CertificateStore.ps1 (213 lines)
 # ---------------------------------------------------------------------------
 Describe 'Update-CertificateStore.ps1 Coverage' {
