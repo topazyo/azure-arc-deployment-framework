@@ -94,8 +94,8 @@ Describe 'Module mode: Test-ArcPrerequisites' {
         $script:P.Object.Success | Should -BeFalse
         @($script:P.Object.Checks).Count | Should -BeGreaterThan 0
     }
-    # KnownDefect AR-14: Write-Log reads unset framework globals under StrictMode. Fixed by PR-30.
-    It 'does not fail on unset framework log globals' -Tag 'KnownDefect' {
+    # AR-14 (Write-Log read unset framework globals under StrictMode), fixed by PR-30.
+    It 'does not fail on unset framework log globals' {
         "$($script:S.Result.Message)" | Should -Not -Match $script:Ar14Pattern
     }
 }
@@ -143,8 +143,8 @@ Describe 'Module mode: Start-ArcRemediation' {
         $script:S.Result.Outcome | Should -BeIn $script:Completed
         $script:P.Result.Outcome | Should -BeIn $script:Completed
     }
-    # KnownDefect AR-14. Fixed by PR-30.
-    It 'does not fail on unset framework log globals' -Tag 'KnownDefect' {
+    # AR-14, fixed by PR-30.
+    It 'does not fail on unset framework log globals' {
         "$($script:S.Result.Message)" | Should -Not -Match $script:Ar14Pattern
     }
     # KnownDefect (no card yet): Start-ArcRemediation.ps1:68 calls Backup-AgentConfiguration, which nothing defines.
@@ -166,8 +166,8 @@ Describe 'Module mode: Test-DeploymentHealth' {
         $script:P.Result.Outcome | Should -Be 'Returned'
         $script:P.Object.ServerName | Should -Be $script:ModuleModeServer
     }
-    # KnownDefect AR-14. Fixed by PR-30.
-    It 'does not fail on unset framework log globals' -Tag 'KnownDefect' {
+    # AR-14, fixed by PR-30.
+    It 'does not fail on unset framework log globals' {
         "$($script:S.Result.Message)" | Should -Not -Match $script:Ar14Pattern
     }
     # KnownDefect: StrictMode read of a missing 'Details' property. Fixed by PR-35.
@@ -220,8 +220,8 @@ Describe 'Module mode: Get-PredictiveInsights' {
         $script:P.Result.Outcome | Should -Be 'Threw'
         $script:P.Result.Message | Should -Be 'Python executable not found.'
     }
-    # KnownDefect AR-14. Fixed by PR-30.
-    It 'does not fail on unset framework log globals' -Tag 'KnownDefect' {
+    # AR-14, fixed by PR-30.
+    It 'does not fail on unset framework log globals' {
         "$($script:S.Result.Message)" | Should -Not -Match $script:Ar14Pattern
     }
 }
@@ -238,19 +238,16 @@ Describe 'Module mode: Write-Log' {
     It 'returns once logging is configured' {
         $script:P.Result.Outcome | Should -Be 'Returned'
     }
-    # KnownDefect AR-14: Write-Log.ps1:38,43 pipe the global's value into Get-Variable as a
-    # variable name, so a set $global:AzureArcFramework_LogPath is ignored and the entry goes
-    # to the TEMP default instead. Fixed by PR-30 (its proof: "when the global path is set,
-    # the entry is written to that file").
-    It 'writes the entry to the configured framework log' -Tag 'KnownDefect' {
+    # AR-14: Write-Log ignored a set $global:AzureArcFramework_LogPath. Fixed by PR-30.
+    It 'writes the entry to the configured framework log' {
         # A harness failure must not satisfy this tag; the untagged tests above report it.
         if ($script:P.Result.Outcome -notin $script:Completed) { return }
         $log = Join-Path $script:P.WorkingDirectory 'framework.log'
         [System.IO.File]::Exists($log) | Should -BeTrue
         [System.IO.File]::ReadAllText($log) | Should -Match 'module-mode smoke'
     }
-    # KnownDefect AR-14: the parameter defaults read unset globals under StrictMode. Fixed by PR-30.
-    It 'does not fail on unset framework log globals' -Tag 'KnownDefect' {
+    # AR-14 (the parameter defaults read unset globals under StrictMode), fixed by PR-30.
+    It 'does not fail on unset framework log globals' {
         "$($script:S.Result.Message)" | Should -Not -Match $script:Ar14Pattern
     }
 }
@@ -286,8 +283,8 @@ Describe 'Module mode: Invoke-ErrorHandler' {
         $script:P.Result.Outcome | Should -Be 'Returned'
         $script:P.Object.PSObject.Properties.Name | Should -Contain 'ErrorInfo'
     }
-    # KnownDefect AR-14. Fixed by PR-30.
-    It 'does not fail on unset framework log globals' -Tag 'KnownDefect' {
+    # AR-14, fixed by PR-30.
+    It 'does not fail on unset framework log globals' {
         "$($script:S.Result.Message)" | Should -Not -Match $script:Ar14Pattern
     }
 }
