@@ -39,13 +39,13 @@ BeforeAll {
 
     # Baseline mocks for every collector, so no test queries the host's services, the
     # \\server\c$ shares or the network (overridden in contexts as needed). The values are
-    # sentinels that differ from the ARC_DIAG_TESTDATA canned data, so an assertion on them
-    # passes only when the collector really ran.
+    # sentinels that differ from the ARC_DIAG_TESTDATA canned data, so the assertions on them
+    # pass only when the collector really ran.
     Mock Get-Service { }
-    Mock Get-Service -ParameterFilter { $Name -eq 'himds' } {
+    Mock Get-Service -ParameterFilter { $Name -contains 'himds' } {
         [PSCustomObject]@{ Name = 'himds'; Status = 'Stopped'; StartType = 'Manual' }
     }
-    Mock Get-Service -ParameterFilter { $Name -eq 'AzureMonitorAgent' } {
+    Mock Get-Service -ParameterFilter { $Name -contains 'AzureMonitorAgent' } {
         [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Running'; StartType = 'Disabled' }
     }
     Mock Get-SystemState { @{ OS = @{ Version = "10.0.20348"; BuildNumber = "20348" }; Hardware = @{ CPU = @{ LoadPercentage = 37 }; Memory = @{ AvailableGB = 12 } } } }
@@ -103,8 +103,8 @@ Describe 'Start-ArcDiagnostics' {
             $result.SystemState | Should -Not -BeNullOrEmpty
             $result.SystemState.OS.Version | Should -Be "10.0.20348"
             $result.SystemState.Hardware.CPU.LoadPercentage | Should -Be 50
-            # No -ParameterFilter: Get-SystemState is the parameterless stub above, so its
-            # mock binds no $ServerName.
+            # No -ParameterFilter: Get-SystemState may be the parameterless stub above, in
+            # which case its mock binds no $ServerName.
             Should -Invoke Get-SystemState -Times 1 -Exactly
         }
 
@@ -125,7 +125,7 @@ Describe 'Start-ArcDiagnostics' {
             $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
             $result.ArcStatus.ServiceStatus | Should -Be "Stopped"
             $result.ArcStatus.StartType | Should -Be "Manual"
-            Should -Invoke Get-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'himds' }
+            Should -Invoke Get-Service -Times 1 -Exactly -ParameterFilter { $Name -contains 'himds' }
         }
 
         It 'Should collect Arc agent configuration' {
@@ -153,14 +153,16 @@ Describe 'Start-ArcDiagnostics' {
             $result = Start-ArcDiagnostics -ServerName $testServer -WorkspaceId $testWorkspaceId -OutputPath $TestDrive
             $result.AMAStatus.ServiceStatus | Should -Be "Running"
             $result.AMAStatus.StartType | Should -Be "Disabled"
-            Should -Invoke Get-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
+            Should -Invoke Get-Service -Times 1 -Exactly -ParameterFilter { $Name -contains 'AzureMonitorAgent' }
         }
 
         It 'Should skip AMA status when no workspace is provided' {
             $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
             $result.AMAStatus.Count | Should -Be 0
-            Should -Invoke Get-Service -Times 0 -Exactly -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
+            Should -Invoke Get-Service -Times 0 -Exactly -ParameterFilter { $Name -contains 'AzureMonitorAgent' }
             Should -Invoke Get-AMAConfig -Times 0 -Exactly
+            # The canned path also leaves AMAStatus empty; this proves the real path ran.
+            $result.ArcStatus.ServiceStatus | Should -Be 'Stopped'
         }
 
         It 'Should collect AMA configuration' {
@@ -168,12 +170,16 @@ Describe 'Start-ArcDiagnostics' {
                 return @{
                     WorkspaceId = $testWorkspaceId
                     Settings = @{}
+                    Source = 'mock-ama-config-2'
                 }
             }
 
             $result = Start-ArcDiagnostics -ServerName $testServer -WorkspaceId $testWorkspaceId -OutputPath $TestDrive
             $result.AMAStatus.Configuration | Should -Not -BeNullOrEmpty
             $result.AMAStatus.Configuration.WorkspaceId | Should -Be $testWorkspaceId
+            # WorkspaceId alone matches the canned data; the sentinel does not.
+            $result.AMAStatus.Configuration.Source | Should -Be 'mock-ama-config-2'
+            Should -Invoke Get-AMAConfig -Times 1 -Exactly -ParameterFilter { $ServerName -eq $testServer }
         }
 
         It 'Should check data collection status' {
@@ -323,12 +329,17 @@ Describe 'Start-ArcDiagnostics' {
 
         # KnownDefect AR-11: with the himds service absent, Get-Service returns nothing and
         # Get-OptionalPropertyValue's mandatory InputObject rejects $null (Start-ArcDiagnostics.ps1:189),
-        # which aborts the whole collection. Fixed by PR-38 (null-safe :187-189).
+        # which aborts the whole collection. Fixed by PR-38 (null-safe :187-189). The marker is
+        # matched anywhere in the serialized result, so moving the error into a per-section
+        # status does not flip this It while :189 still rejects $null. PR-38 must remove the
+        # tag and add positive assertions, e.g. ArcStatus.Configuration.Version is
+        # 'mock-arc-config' and the result has no error.
         It 'collects diagnostics when the himds service is absent' -Tag 'KnownDefect' {
-            Mock Get-Service -ParameterFilter { $Name -eq 'himds' } { }
+            Mock Get-Service -ParameterFilter { $Name -contains 'himds' } { }
 
             $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
-            $result.Error.Message | Should -Not -Match "argument to parameter 'InputObject' because it is null"
+            # '.' instead of the quotes around InputObject: JSON may escape apostrophes.
+            ($result | ConvertTo-Json -Depth 10) | Should -Not -Match 'argument to parameter .{1,6}InputObject.{1,6} because it is null'
         }
     }
 }
