@@ -1,7 +1,8 @@
 # Deploy-ArcAgent in module mode (AR-05, PR-32). Deploy-ArcAgent.ps1 used to define
 # canned-success fallbacks for the Arc install, backup and restore, so an unmocked
 # deployment reported Status 'Success' without installing anything. The module's
-# not-implemented stubs now apply. PR-34 extends this file (AR-07, AR-115).
+# not-implemented stubs now apply. PR-34 adds the StrictMode failure path (AR-07) and
+# the data-collection-rule workspace ID (AR-115).
 BeforeAll {
     $script:ModuleName = 'AzureArcFramework'
     Import-Module (Join-Path $PSScriptRoot '..\..\..\src\Powershell\AzureArcFramework.psd1') -Force
@@ -46,5 +47,69 @@ Describe 'Deploy-ArcAgent in module mode' {
         $result = Deploy-ArcAgent -ServerName 'TEST-SRV.invalid' -WhatIf
         Should -Invoke Install-ArcAgentInternal -ModuleName $script:ModuleName -Times 0 -Exactly
         @($result.Steps.Name) | Should -Not -Contain 'ArcInstallation'
+    }
+
+    # AR-07: the module runs under Set-StrictMode -Version Latest, so the failure path must
+    # not read $backup before the backup step has assigned it.
+    It 'reports the prerequisite failure, not the unassigned backup variable' {
+        Mock Test-ArcPrerequisites -ModuleName $script:ModuleName { @{ Success = $false; Error = 'missing dependency' } }
+
+        { Deploy-ArcAgent -ServerName 'TEST-SRV.invalid' 2>$null } |
+            Should -Throw -ExpectedMessage 'Prerequisites not met: missing dependency'
+        Should -Invoke Restore-ArcConfiguration -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+
+    It 'reports a failed backup without attempting a rollback' {
+        Mock Backup-ArcConfiguration -ModuleName $script:ModuleName { throw 'backup unavailable' }
+        Mock Install-ArcAgentInternal -ModuleName $script:ModuleName { @{ Success = $true } }
+
+        $result = Deploy-ArcAgent -ServerName 'TEST-SRV.invalid'
+        $result.Status | Should -Be 'Failed'
+        $result.Error | Should -Be 'backup unavailable'
+        Should -Invoke Install-ArcAgentInternal -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Restore-ArcConfiguration -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+
+    It 'does not roll back to a backup that has no path' {
+        Mock Backup-ArcConfiguration -ModuleName $script:ModuleName { @{ Id = 'backup-without-path' } }
+        Mock Install-ArcAgentInternal -ModuleName $script:ModuleName { @{ Success = $false; Error = 'install failed' } }
+
+        $result = Deploy-ArcAgent -ServerName 'TEST-SRV.invalid'
+        $result.Status | Should -Be 'Failed'
+        $result.Error | Should -Be 'Arc deployment failed: install failed'
+        Should -Invoke Restore-ArcConfiguration -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+
+    # AR-115: the data collection rules must get the same workspace ID as the AMA install,
+    # including one that comes from -ConfigurationParams.
+    Context 'workspace ID for the data collection rules' {
+        BeforeEach {
+            Mock Install-ArcAgentInternal -ModuleName $script:ModuleName { @{ Success = $true } }
+            Mock Install-AMAExtension -ModuleName $script:ModuleName { @{ Success = $true } }
+            Mock Set-DataCollectionRules -ModuleName $script:ModuleName { @{ Status = 'Success'; Changes = @() } }
+        }
+
+        It 'passes a workspace ID from -ConfigurationParams to the data collection rules' {
+            $config = @{ WorkspaceId = 'ws-from-config'; WorkspaceKey = 'key-from-config' }
+
+            $result = Deploy-ArcAgent -ServerName 'TEST-SRV.invalid' -DeployAMA -ConfigurationParams $config
+            $result.Status | Should -Be 'Success'
+            Should -Invoke Install-AMAExtension -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+                $WorkspaceId -eq 'ws-from-config'
+            }
+            Should -Invoke Set-DataCollectionRules -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+                $WorkspaceId -eq 'ws-from-config'
+            }
+        }
+
+        It 'prefers an explicit -WorkspaceId over the configured one' {
+            $config = @{ WorkspaceId = 'ws-from-config'; WorkspaceKey = 'key-from-config' }
+
+            $result = Deploy-ArcAgent -ServerName 'TEST-SRV.invalid' -DeployAMA -ConfigurationParams $config -WorkspaceId 'ws-explicit'
+            $result.Status | Should -Be 'Success'
+            Should -Invoke Set-DataCollectionRules -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+                $WorkspaceId -eq 'ws-explicit'
+            }
+        }
     }
 }
