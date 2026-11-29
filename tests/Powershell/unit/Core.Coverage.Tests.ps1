@@ -2009,9 +2009,17 @@ Describe 'Test-DeploymentHealth.ps1 Coverage' {
 # ---------------------------------------------------------------------------
 # 17. Start-ArcTroubleshooter.ps1 (118 lines)
 # ---------------------------------------------------------------------------
+# Start-ArcTroubleshooter catches every error, sets Status = 'Failed' and still
+# returns the session, so a non-null result proves nothing: these Its assert the
+# status, the phases and the collaborator calls. The drift step's command is
+# supplied by a LOCAL stub here; nothing loads the framework's own
+# Test-ConfigurationDrift as a function yet (AR-12), which the KnownDefect
+# Describe below pins. Local stubs and Mocks do not leak into later files.
 Describe 'Start-ArcTroubleshooter.ps1 Coverage' {
     BeforeAll {
-        foreach ($fn in @('Get-SystemState','Test-ArcConnectivity','Test-ConfigurationDrift',
+        # Global stubs kept as before (minus Test-ConfigurationDrift) so later
+        # files see the same leaked commands; the Its below do not use them.
+        foreach ($fn in @('Get-SystemState','Test-ArcConnectivity',
                           'Invoke-ArcAnalysis','Start-ArcRemediation')) {
             if (-not (Get-Command $fn -ErrorAction SilentlyContinue)) {
                 Set-Item "Function:global:$fn" -Value { param() @{ Status = 'Success'; Data = @{}; SessionId = 'test' } }
@@ -2021,42 +2029,98 @@ Describe 'Start-ArcTroubleshooter.ps1 Coverage' {
             Set-Item 'Function:global:Start-ArcDiagnostics' -Value { param() [PSCustomObject]@{ ArcStatus = @{}; SessionId = 'diag-seeded' } }
         }
         . (Join-Path $script:SrcRoot 'core\Start-ArcTroubleshooter.ps1')
+        # Local stubs with the parameters the function passes, so Mocks bind them.
+        function Get-SystemState { param([string]$ServerName) }
+        function Test-ConfigurationDrift { param([string]$ServerName, [string]$BaselinePath) }
+        function Test-DeploymentHealth { param([string]$ServerName, [switch]$ValidateAMA) }
+        function Start-ArcRemediation { param($AnalysisResults, [string]$ServerName) }
     }
 
     BeforeEach {
         Set-Item -Path Function:global:Write-Log -Value {
             param([string]$Message, [string]$Level = 'INFO', [string]$Path, [string]$Component)
         }
-        Mock New-Item {}
         Mock Start-Transcript {}
         Mock Stop-Transcript {}
         Mock Get-SystemState { @{ OS = @{ Version = '10.0' } } }
-        Mock Start-ArcDiagnostics { [PSCustomObject]@{ ArcStatus = @{}; SessionId = 'diag-1' } }
-        Mock Test-ArcConnectivity { @{ Success = $true } }
+        Mock Invoke-ArcDiagnosticCollection { [PSCustomObject]@{ ArcStatus = @{}; SessionId = 'diag-1' } }
         Mock Test-ConfigurationDrift { @{ Status = 'Compliant' } }
-        Mock Invoke-ArcAnalysis { @{ Findings = @(); Recommendations = @(); RiskScore = 0.1 } }
+        Mock Invoke-ArcTroubleshootingAnalysis { @{ Findings = @(); Recommendations = @(); RiskScore = 0.1 } }
+        Mock Test-DeploymentHealth { @{ Success = $true } }
+        Mock Start-ArcRemediation { @{ Status = 'Success' } }
     }
 
     It 'returns session object on success with all mocks' {
         $result = Start-ArcTroubleshooter -ServerName 'TEST-SRV' -OutputPath $TestDrive
-        $result | Should -Not -BeNullOrEmpty
+        $result.Error.Message | Should -BeNullOrEmpty
+        $result.Status | Should -Be 'Completed'
+        (@($result.Components | ForEach-Object { $_.Phase }) -join ',') | Should -Be 'SystemState,ArcDiagnostics,ConfigurationDrift'
+        $result.Analysis.RiskScore | Should -Be 0.1
+        $result.FinalState.Success | Should -BeTrue
+        Should -Invoke Invoke-ArcDiagnosticCollection -Times 1 -Exactly -ParameterFilter { $ServerName -eq 'TEST-SRV' }
+        Should -Invoke Test-ConfigurationDrift -Times 1 -Exactly -ParameterFilter { $ServerName -eq 'TEST-SRV' -and -not $BaselinePath }
+        Should -Invoke Start-ArcRemediation -Times 0 -Exactly
     }
 
     It 'runs with AutoRemediate flag' {
-        Mock Start-ArcRemediation { @{ Status = 'Success' } }
         $result = Start-ArcTroubleshooter -ServerName 'TEST-SRV' -AutoRemediate -OutputPath $TestDrive
-        $result | Should -Not -BeNullOrEmpty
+        $result.Error.Message | Should -BeNullOrEmpty
+        $result.Status | Should -Be 'Completed'
+        Should -Invoke Start-ArcRemediation -Times 1 -Exactly -ParameterFilter { $ServerName -eq 'TEST-SRV' }
+        @($result.Remediation).Count | Should -Be 1
     }
 
     It 'does not throw when diagnostics collection throws' {
-        Mock Start-ArcDiagnostics { throw 'Remote connection failed' }
-        { Start-ArcTroubleshooter -ServerName 'TEST-SRV' -OutputPath $TestDrive } | Should -Not -Throw
+        Mock Invoke-ArcDiagnosticCollection { throw 'Remote connection failed' }
+        $result = Start-ArcTroubleshooter -ServerName 'TEST-SRV' -OutputPath $TestDrive
+        $result.Status | Should -Be 'Failed'
+        $result.Error.Message | Should -Be 'Remote connection failed'
+        Should -Invoke Test-ConfigurationDrift -Times 0 -Exactly
+        Should -Invoke Test-DeploymentHealth -Times 0 -Exactly
     }
 
     It 'accepts DriftBaselinePath parameter' {
-        $result = Start-ArcTroubleshooter -ServerName 'TEST-SRV' `
-            -DriftBaselinePath "$TestDrive\baseline.json" -OutputPath $TestDrive
-        $result | Should -Not -BeNullOrEmpty
+        $baseline = Join-Path $TestDrive 'baseline.json'
+        $result = Start-ArcTroubleshooter -ServerName 'TEST-SRV' -DriftBaselinePath $baseline -OutputPath $TestDrive
+        $result.Error.Message | Should -BeNullOrEmpty
+        $result.Status | Should -Be 'Completed'
+        Should -Invoke Test-ConfigurationDrift -Times 1 -Exactly -ParameterFilter { $BaselinePath -eq $baseline }
+    }
+}
+
+# AR-12: the drift step calls Test-ConfigurationDrift, but nothing loads it as a
+# function (Validation/Test-ConfigurationDrift.ps1 is a script with a top-level
+# param()). The same defect is pinned in module mode at ModuleMode.Tests.ps1:78.
+# Self-contained on purpose: the KnownDefect CI step runs this Describe without
+# the one above, so every command it needs is a local stub or a Mock here.
+# PR-42 adds core/Test-ConfigurationDrift.ps1. It must dot-source that file in
+# this BeforeAll, remove the tag, and add `$result.Status | Should -Be
+# 'Completed'`; until the test loads the file, the It stays red. It must also
+# keep this It hermetic: mock the host readers and remoting the real function
+# uses, and give it a TestDrive baseline and log path (the script version's
+# -LogPath defaults to C:\ProgramData\AzureArcFramework\Logs\ConfigurationDrift.log).
+Describe 'Start-ArcTroubleshooter.ps1 drift step without a test stub (AR-12)' {
+    BeforeAll {
+        . (Join-Path $script:SrcRoot 'core\Start-ArcTroubleshooter.ps1')
+        function Get-SystemState { param([string]$ServerName) }
+        function Test-DeploymentHealth { param([string]$ServerName, [switch]$ValidateAMA) }
+        function Write-Log { param([string]$Message, [string]$Level = 'INFO', [string]$Path, [string]$Component) }
+    }
+
+    BeforeEach {
+        Mock Start-Transcript {}
+        Mock Stop-Transcript {}
+        Mock Get-SystemState { @{ OS = @{ Version = '10.0' } } }
+        Mock Invoke-ArcDiagnosticCollection { [PSCustomObject]@{ ArcStatus = @{}; SessionId = 'diag-1' } }
+        Mock Invoke-ArcTroubleshootingAnalysis { @{ Findings = @(); Recommendations = @(); RiskScore = 0.1 } }
+        Mock Test-DeploymentHealth { @{ Success = $true } }
+    }
+
+    It 'completes the drift step with the framework''s own Test-ConfigurationDrift' -Tag 'KnownDefect' {
+        $result = Start-ArcTroubleshooter -ServerName 'TEST-SRV' -OutputPath $TestDrive
+        # Only the defect's own message, per ModuleMode.Tests.ps1: any other
+        # failure makes this tagged test pass, which turns the KnownDefect step red.
+        $result.Error.Message | Should -Not -Match 'Test-ConfigurationDrift'
     }
 }
 
