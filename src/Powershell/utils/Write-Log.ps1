@@ -49,9 +49,12 @@ function Write-FrameworkLog {
         # Precedence: explicit argument, then $global:AzureArcFramework_LogLevel /
         # _LogPath, then (path only) a caller-scope $LogPath, then the defaults below.
         # Get-Variable reads the globals without failing when they are unset, which a
-        # direct $global: reference does under the module's StrictMode.
-        if ([string]::IsNullOrEmpty($Level)) {
-            $Level = Get-Variable -Scope Global -Name AzureArcFramework_LogLevel -ValueOnly -ErrorAction SilentlyContinue
+        # direct $global: reference does under the module's StrictMode. The level is
+        # resolved into a local: $Level keeps its ValidateSet, so assigning an unset
+        # ('') or unrecognised global level to it would throw.
+        $effectiveLevel = $Level
+        if ([string]::IsNullOrEmpty($effectiveLevel)) {
+            $effectiveLevel = [string](Get-Variable -Scope Global -Name AzureArcFramework_LogLevel -ValueOnly -ErrorAction SilentlyContinue)
         }
         if ([string]::IsNullOrEmpty($LogPath)) {
             $LogPath = Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ValueOnly -ErrorAction SilentlyContinue
@@ -69,18 +72,18 @@ function Write-FrameworkLog {
         if ([string]::IsNullOrEmpty($LogPath)) {
             $LogPath = Join-Path $env:TEMP "AzureArcFramework/Default.log"
         }
-        if ([string]::IsNullOrEmpty($Level)) {
-            $Level = 'Information'
+        if ([string]::IsNullOrEmpty($effectiveLevel)) {
+            $effectiveLevel = 'Information'
         }
 
-        # Normalize common level synonyms used across scripts
-        switch -Regex ($Level) {
-            '^(info|information)$' { $Level = 'Information' }
-            '^(warn|warning)$' { $Level = 'Warning' }
-            '^(err|error|fatal)$' { $Level = 'Error' }
-            '^(debug)$' { $Level = 'Debug' }
-            '^(verbose)$' { $Level = 'Verbose' }
-            default { $Level = 'Information' }
+        # Normalize common level synonyms used across scripts; anything else is Information.
+        switch -Regex ($effectiveLevel) {
+            '^(info|information)$' { $effectiveLevel = 'Information' }
+            '^(warn|warning)$' { $effectiveLevel = 'Warning' }
+            '^(err|error|fatal)$' { $effectiveLevel = 'Error' }
+            '^(debug)$' { $effectiveLevel = 'Debug' }
+            '^(verbose)$' { $effectiveLevel = 'Verbose' }
+            default { $effectiveLevel = 'Information' }
         }
 
         # Ensure log directory exists
@@ -90,7 +93,7 @@ function Write-FrameworkLog {
         }
 
         $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss.fff"
-        $logEntry = "[{0}] [{1}] [{2}] {3}" -f $timestamp, $Level.ToUpper(), $Component, $Message
+        $logEntry = "[{0}] [{1}] [{2}] {3}" -f $timestamp, $effectiveLevel.ToUpper(), $Component, $Message
     }
 
     process {
@@ -104,7 +107,7 @@ function Write-FrameworkLog {
             }
 
             # Write to appropriate output stream
-            switch ($Level) {
+            switch ($effectiveLevel) {
                 'Error' {
                     Write-Warning $Message
                     Write-Information $logEntry -InformationAction Continue

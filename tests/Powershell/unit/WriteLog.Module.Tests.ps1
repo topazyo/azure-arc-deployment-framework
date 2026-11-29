@@ -31,6 +31,34 @@ $default = [System.IO.Path]::Combine($env:TEMP, 'AzureArcFramework', 'Default.lo
         $case.Object.DefaultHasEntry | Should -BeTrue
     }
 
+    It 'logs a bare call (no -Level, no -LogPath) with the log globals unset at Information' {
+        # The most common call form in src. $Level carries a ValidateSet, so resolving
+        # an unset global into it would throw instead of logging.
+        $case = Invoke-WriteLogCase -Name 'bare' -ScriptText @'
+$marker = "bare-call-$([guid]::NewGuid().ToString('N'))"
+Write-Log -Message $marker -InformationAction SilentlyContinue
+$default = [System.IO.Path]::Combine($env:TEMP, 'AzureArcFramework', 'Default.log')
+[pscustomobject]@{
+    DefaultHasEntry = [System.IO.File]::Exists($default) -and [System.IO.File]::ReadAllText($default).Contains("[INFORMATION] [General] $marker")
+}
+'@
+        $case.Result.Outcome | Should -Be 'Returned' -Because "$($case.Result.Message)"
+        $case.Object.DefaultHasEntry | Should -BeTrue
+    }
+
+    It 'logs at Information when the global log level is not a recognised level' {
+        $case = Invoke-WriteLogCase -Name 'unknown-level' -ScriptText @'
+$global:AzureArcFramework_LogPath = [System.IO.Path]::Combine((Get-Location).Path, 'global.log')
+$global:AzureArcFramework_LogLevel = 'Trace'
+Write-Log -Message 'entry at an unknown global level' -InformationAction SilentlyContinue
+[pscustomobject]@{
+    GlobalLog = if ([System.IO.File]::Exists($global:AzureArcFramework_LogPath)) { [System.IO.File]::ReadAllText($global:AzureArcFramework_LogPath) } else { '' }
+}
+'@
+        $case.Result.Outcome | Should -Be 'Returned' -Because "$($case.Result.Message)"
+        $case.Object.GlobalLog | Should -Match '\[INFORMATION\] \[General\] entry at an unknown global level'
+    }
+
     It 'writes to the global log path at the global log level when no argument is given' {
         $case = Invoke-WriteLogCase -Name 'global' -ScriptText @'
 $global:AzureArcFramework_LogPath = [System.IO.Path]::Combine((Get-Location).Path, 'global.log')

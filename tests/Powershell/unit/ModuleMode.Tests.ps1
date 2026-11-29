@@ -238,6 +238,11 @@ Describe 'Module mode: Write-Log' {
     It 'returns once logging is configured' {
         $script:P.Result.Outcome | Should -Be 'Returned'
     }
+    # The smoke call is a bare Write-Log -Message; with the globals unset it must log,
+    # not merely fail with something other than the AR-14 message.
+    It 'returns with the log globals unset' {
+        $script:S.Result.Outcome | Should -Be 'Returned' -Because "$($script:S.Result.Message)"
+    }
     # AR-14: Write-Log ignored a set $global:AzureArcFramework_LogPath. Fixed by PR-30.
     It 'writes the entry to the configured framework log' {
         # A harness failure must not satisfy this tag; the untagged tests above report it.
