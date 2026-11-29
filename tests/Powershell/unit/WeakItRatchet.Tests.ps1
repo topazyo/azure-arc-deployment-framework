@@ -1,28 +1,30 @@
 # Tests for tests/Powershell/_support/Test-WeakIt.ps1 (AR-81). Every case builds a
 # small suite under TestDrive and runs the ratchet in a child process, so exit codes
 # are the ones CI sees. The fixture Its live in here-strings and are never run.
+# Cmdlets are module-qualified: an earlier file in the run (Validation.Tests.ps1)
+# replaces New-Item, Add-Content, Test-Path and others with global functions.
 
 BeforeAll {
-    $script:RatchetScript = (Resolve-Path (Join-Path $PSScriptRoot '..\_support\Test-WeakIt.ps1')).ProviderPath
+    $script:RatchetScript = (Microsoft.PowerShell.Management\Resolve-Path (Microsoft.PowerShell.Management\Join-Path $PSScriptRoot '..\_support\Test-WeakIt.ps1')).ProviderPath
     $script:HostExe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
 
     function Invoke-Ratchet {
         param([string]$Root, [switch]$Update)
         $arguments = @('-NoProfile', '-NonInteractive', '-File', $script:RatchetScript,
-            '-TestRoot', $Root, '-BaselinePath', (Join-Path $Root 'baseline.json'))
+            '-TestRoot', $Root, '-BaselinePath', (Microsoft.PowerShell.Management\Join-Path $Root 'baseline.json'))
         if ($Update) { $arguments += '-Update' }
-        $output = & $script:HostExe @arguments 2>&1 | Out-String
+        $output = & $script:HostExe @arguments 2>&1 | Microsoft.PowerShell.Utility\Out-String
         [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
     }
 
     function New-Suite {
         param([string]$Name, [hashtable]$Files)
-        $root = Join-Path $TestDrive $Name
-        $null = New-Item -ItemType Directory -Path $root -Force
+        $root = Microsoft.PowerShell.Management\Join-Path $TestDrive $Name
+        $null = Microsoft.PowerShell.Management\New-Item -ItemType Directory -Path $root -Force
         foreach ($entry in $Files.GetEnumerator()) {
-            $path = Join-Path $root $entry.Key
-            $null = New-Item -ItemType Directory -Path (Split-Path $path) -Force
-            Set-Content -LiteralPath $path -Value $entry.Value -Encoding UTF8
+            $path = Microsoft.PowerShell.Management\Join-Path $root $entry.Key
+            $null = Microsoft.PowerShell.Management\New-Item -ItemType Directory -Path (Microsoft.PowerShell.Management\Split-Path $path) -Force
+            Microsoft.PowerShell.Management\Set-Content -LiteralPath $path -Value $entry.Value -Encoding UTF8
         }
         return $root
     }
@@ -49,7 +51,7 @@ Describe 'Test-WeakIt.ps1 ratchet' {
     It 'fails on a new weak-only It and names it' {
         $root = New-Suite 'new-weak' @{ 'unit/A.Tests.ps1' = $script:BaseFile }
         $null = Invoke-Ratchet $root -Update
-        Set-Content -LiteralPath (Join-Path $root 'unit/B.Tests.ps1') -Encoding UTF8 -Value @'
+        Microsoft.PowerShell.Management\Set-Content -LiteralPath (Microsoft.PowerShell.Management\Join-Path $root 'unit/B.Tests.ps1') -Encoding UTF8 -Value @'
 Describe 'Gadget' { It 'does not throw' { { Get-Gadget } | Should -Not -Throw } }
 '@
         $result = Invoke-Ratchet $root
@@ -60,7 +62,7 @@ Describe 'Gadget' { It 'does not throw' { { Get-Gadget } | Should -Not -Throw } 
     It 'fails on a new It with no assertion' {
         $root = New-Suite 'new-empty' @{ 'unit/A.Tests.ps1' = $script:BaseFile }
         $null = Invoke-Ratchet $root -Update
-        Add-Content -LiteralPath (Join-Path $root 'unit/A.Tests.ps1') -Value "Describe 'Empty' { It 'runs' { `$null = Get-Widget } }"
+        Microsoft.PowerShell.Management\Add-Content -LiteralPath (Microsoft.PowerShell.Management\Join-Path $root 'unit/A.Tests.ps1') -Value "Describe 'Empty' { It 'runs' { `$null = Get-Widget } }"
         $result = Invoke-Ratchet $root
         $result.ExitCode | Should -Be 1
         $result.Output | Should -Match 'New weak It \(no-assertion\): unit/A\.Tests\.ps1:\d+ :: Empty > runs'
@@ -70,7 +72,7 @@ Describe 'Gadget' { It 'does not throw' { { Get-Gadget } | Should -Not -Throw } 
         $root = New-Suite 'dup' @{ 'unit/A.Tests.ps1' = $script:BaseFile }
         $null = Invoke-Ratchet $root -Update
         $copy = $script:BaseFile -replace "It 'returns the id'.*", ''
-        Add-Content -LiteralPath (Join-Path $root 'unit/A.Tests.ps1') -Value $copy
+        Microsoft.PowerShell.Management\Add-Content -LiteralPath (Microsoft.PowerShell.Management\Join-Path $root 'unit/A.Tests.ps1') -Value $copy
         $result = Invoke-Ratchet $root
         $result.ExitCode | Should -Be 1
         $result.Output | Should -Match 'New weak It \(weak-only\): unit/A\.Tests\.ps1:\d+ :: Widget > output > returns something'
@@ -79,7 +81,7 @@ Describe 'Gadget' { It 'does not throw' { { Get-Gadget } | Should -Not -Throw } 
     It 'accepts a new It that makes a real assertion' {
         $root = New-Suite 'new-strong' @{ 'unit/A.Tests.ps1' = $script:BaseFile }
         $null = Invoke-Ratchet $root -Update
-        Set-Content -LiteralPath (Join-Path $root 'unit/B.Tests.ps1') -Encoding UTF8 -Value @'
+        Microsoft.PowerShell.Management\Set-Content -LiteralPath (Microsoft.PowerShell.Management\Join-Path $root 'unit/B.Tests.ps1') -Encoding UTF8 -Value @'
 Describe 'Gadget' { It 'counts' { (Get-Gadget).Count | Should -BeGreaterOrEqual 1 } }
 '@
         (Invoke-Ratchet $root).ExitCode | Should -Be 0
@@ -88,7 +90,7 @@ Describe 'Gadget' { It 'counts' { (Get-Gadget).Count | Should -BeGreaterOrEqual 
     It 'reports a stale entry when a weak It is fixed, so the baseline only goes down' {
         $root = New-Suite 'stale' @{ 'unit/A.Tests.ps1' = $script:BaseFile }
         $null = Invoke-Ratchet $root -Update
-        Set-Content -LiteralPath (Join-Path $root 'unit/A.Tests.ps1') -Encoding UTF8 -Value ($script:BaseFile -replace 'Should -Not -BeNullOrEmpty', 'Should -HaveCount 1')
+        Microsoft.PowerShell.Management\Set-Content -LiteralPath (Microsoft.PowerShell.Management\Join-Path $root 'unit/A.Tests.ps1') -Encoding UTF8 -Value ($script:BaseFile -replace 'Should -Not -BeNullOrEmpty', 'Should -HaveCount 1')
         $result = Invoke-Ratchet $root
         $result.ExitCode | Should -Be 1
         $result.Output | Should -Match 'Stale baseline entry \(now 0, baseline 1\): unit/A\.Tests\.ps1 :: Widget > output > returns something'
@@ -99,7 +101,7 @@ Describe 'Gadget' { It 'counts' { (Get-Gadget).Count | Should -BeGreaterOrEqual 
     It 'fails when a test file does not parse' {
         $root = New-Suite 'parse' @{ 'unit/A.Tests.ps1' = $script:BaseFile }
         $null = Invoke-Ratchet $root -Update
-        Set-Content -LiteralPath (Join-Path $root 'unit/Broken.Tests.ps1') -Encoding UTF8 -Value "Describe 'x' { It 'y' { "
+        Microsoft.PowerShell.Management\Set-Content -LiteralPath (Microsoft.PowerShell.Management\Join-Path $root 'unit/Broken.Tests.ps1') -Encoding UTF8 -Value "Describe 'x' { It 'y' { "
         $result = Invoke-Ratchet $root
         $result.ExitCode | Should -Be 1
         $result.Output | Should -Match 'Parse error in unit/Broken\.Tests\.ps1'
@@ -108,8 +110,8 @@ Describe 'Gadget' { It 'counts' { (Get-Gadget).Count | Should -BeGreaterOrEqual 
     It 'fails when the baseline total disagrees with its entries' {
         $root = New-Suite 'tamper' @{ 'unit/A.Tests.ps1' = $script:BaseFile }
         $null = Invoke-Ratchet $root -Update
-        $baselineFile = Join-Path $root 'baseline.json'
-        (Get-Content -LiteralPath $baselineFile -Raw) -replace '"total": 1', '"total": 5' | Set-Content -LiteralPath $baselineFile -Encoding UTF8
+        $baselineFile = Microsoft.PowerShell.Management\Join-Path $root 'baseline.json'
+        (Microsoft.PowerShell.Management\Get-Content -LiteralPath $baselineFile -Raw) -replace '"total": 1', '"total": 5' | Microsoft.PowerShell.Management\Set-Content -LiteralPath $baselineFile -Encoding UTF8
         $result = Invoke-Ratchet $root
         $result.ExitCode | Should -Be 1
         $result.Output | Should -Match 'Baseline is inconsistent: total is 5 but its entries sum to 1'
@@ -155,7 +157,12 @@ Describe 'D' {
     }
 }
 '@ }
-        $script:Classified = @(& $script:RatchetScript -TestRoot $root -PassThru)
+        # A child process (scriptblock form returns deserialized objects), so global
+        # stubs leaked by earlier test files cannot shadow the cmdlets the ratchet uses.
+        $script:Classified = @(& $script:HostExe -NoProfile -NonInteractive -Command {
+                param($Script, $Root)
+                & $Script -TestRoot $Root -PassThru
+            } -args $script:RatchetScript, $root)
     }
 
     It 'flags exactly the weak and assertion-free Its' {
