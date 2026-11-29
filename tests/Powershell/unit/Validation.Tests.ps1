@@ -407,6 +407,40 @@ Describe 'Test-ResourceProviderStatus.ps1 Tests' {
         Write-Host "DEBUG ResourceProvider ScriptPath=$script:ScriptPathResourceProvider"
         $script:mockSubscriptionId = "mock-subscription-id-from-registry"
         $script:mockResourceGroupName = "mock-rg-from-registry"
+
+        # BeforeEach (and some Its) replace these commands with global and script
+        # functions. Record the global definitions that exist now so AfterAll can put
+        # back exactly these; otherwise the stubs shadow the real cmdlets in every test
+        # file that runs later. Code in a module resolves commands through the module
+        # and global scopes only, so this reads the global layer and not this file's
+        # script-scope "must be mocked" stubs.
+        $script:RPOverriddenCommands = @('Get-Module', 'Get-AzContext', 'Set-AzContext', 'Get-ItemProperty',
+            'Get-AzResourceProvider', 'Write-Log', 'Add-Content', 'Test-Path', 'New-Item')
+        $globalView = New-Module -ScriptBlock { } -Function @()
+        $script:RPSavedGlobalFunctions = @{}
+        foreach ($name in $script:RPOverriddenCommands) {
+            $existing = & $globalView { param($Name) Get-Command -Name $Name -CommandType Function -ErrorAction SilentlyContinue } $name
+            if ($existing) { $script:RPSavedGlobalFunctions[$name] = $existing.ScriptBlock }
+        }
+    }
+
+    AfterAll {
+        # Remove every function layer (script and global) named like an overridden
+        # command, then restore the saved global definitions. Scope-qualified
+        # Remove-Item (Function:global:X) silently removes nothing, so remove the
+        # nearest visible definition until none is left. Cmdlets are module-qualified
+        # because Test-Path, New-Item and Add-Content are still stubbed here.
+        foreach ($name in $script:RPOverriddenCommands) {
+            $removed = 0
+            while (Microsoft.PowerShell.Core\Get-Command -Name $name -CommandType Function -ErrorAction SilentlyContinue) {
+                if ($removed -ge 10) { throw "Could not remove the function overrides of $name." }
+                Microsoft.PowerShell.Management\Remove-Item -Path "Function:\$name"
+                $removed++
+            }
+            if ($script:RPSavedGlobalFunctions.ContainsKey($name)) {
+                Microsoft.PowerShell.Management\Set-Item -Path "Function:global:$name" -Value $script:RPSavedGlobalFunctions[$name]
+            }
+        }
     }
 
     $defaultRequiredProviders = @('Microsoft.HybridCompute', 'Microsoft.GuestConfiguration', 'Microsoft.AzureArcData', 'Microsoft.Insights', 'Microsoft.Security')
