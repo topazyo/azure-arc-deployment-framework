@@ -2057,6 +2057,7 @@ Describe 'Start-ArcTroubleshooter.ps1 Coverage' {
         (@($result.Components | ForEach-Object { $_.Phase }) -join ',') | Should -Be 'SystemState,ArcDiagnostics,ConfigurationDrift'
         $result.Analysis.RiskScore | Should -Be 0.1
         $result.FinalState.Success | Should -BeTrue
+        Should -Invoke Invoke-ArcDiagnosticCollection -Times 1 -Exactly -ParameterFilter { $ServerName -eq 'TEST-SRV' }
         Should -Invoke Test-ConfigurationDrift -Times 1 -Exactly -ParameterFilter { $ServerName -eq 'TEST-SRV' -and -not $BaselinePath }
         Should -Invoke Start-ArcRemediation -Times 0 -Exactly
     }
@@ -2092,8 +2093,12 @@ Describe 'Start-ArcTroubleshooter.ps1 Coverage' {
 # param()). The same defect is pinned in module mode at ModuleMode.Tests.ps1:78.
 # Self-contained on purpose: the KnownDefect CI step runs this Describe without
 # the one above, so every command it needs is a local stub or a Mock here.
-# PR-42 adds core/Test-ConfigurationDrift.ps1: it must dot-source that file in
-# this BeforeAll and remove the tag; until the test loads it, the It stays red.
+# PR-42 adds core/Test-ConfigurationDrift.ps1. It must dot-source that file in
+# this BeforeAll, remove the tag, and add `$result.Status | Should -Be
+# 'Completed'`; until the test loads the file, the It stays red. It must also
+# keep this It hermetic: mock the host readers and remoting the real function
+# uses, and give it a TestDrive baseline and log path (the script version logs
+# to .\Logs\drift.log by default).
 Describe 'Start-ArcTroubleshooter.ps1 drift step without a test stub (AR-12)' {
     BeforeAll {
         . (Join-Path $script:SrcRoot 'core\Start-ArcTroubleshooter.ps1')
@@ -2113,8 +2118,9 @@ Describe 'Start-ArcTroubleshooter.ps1 drift step without a test stub (AR-12)' {
 
     It 'completes the drift step with the framework''s own Test-ConfigurationDrift' -Tag 'KnownDefect' {
         $result = Start-ArcTroubleshooter -ServerName 'TEST-SRV' -OutputPath $TestDrive
+        # Only the defect's own message, per ModuleMode.Tests.ps1: any other
+        # failure makes this tagged test pass, which turns the KnownDefect step red.
         $result.Error.Message | Should -Not -Match 'Test-ConfigurationDrift'
-        $result.Status | Should -Be 'Completed'
     }
 }
 
