@@ -170,9 +170,13 @@ Describe 'Module mode: Test-DeploymentHealth' {
     It 'does not fail on unset framework log globals' {
         "$($script:S.Result.Message)" | Should -Not -Match $script:Ar14Pattern
     }
-    # KnownDefect: StrictMode read of a missing 'Details' property. Fixed by PR-35.
-    It 'does not fail on a missing Details property' -Tag 'KnownDefect' {
-        Get-EmbeddedErrorText $script:P.Object | Should -Not -Match "property 'Details' cannot be found"
+    # PR-32 (AR-05): the Arc probes fail closed instead of returning canned "Connected".
+    # The KnownDefect for the 'Details' read (PR-35) moved to DeploymentHealth.Module.Tests.ps1,
+    # where the probes are mocked; unmocked, this call stops before that read.
+    It 'reports that the Arc agent status probe is not implemented' {
+        $script:P.Result.Outcome | Should -Be 'Returned'
+        $script:P.Object.Success | Should -BeFalse
+        $script:P.Object.Error | Should -Be 'Get-ArcAgentStatus is not implemented.'
     }
 }
 

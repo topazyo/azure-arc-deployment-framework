@@ -155,6 +155,32 @@ if (-not (Get-Command -Name 'Install-ArcAgentInternal' -ErrorAction SilentlyCont
     }
 }
 
+# Test-DeploymentHealth calls these; Deploy-ArcAgent.ps1 used to define canned
+# "Connected" fallbacks for them (AR-05). Fail closed until real probes exist.
+if (-not (Get-Command -Name 'Get-ArcAgentStatus' -ErrorAction SilentlyContinue)) {
+    function Get-ArcAgentStatus {
+        [CmdletBinding()]
+        param(
+            [Parameter(Mandatory)]
+            [string]$ServerName
+        )
+
+        throw 'Get-ArcAgentStatus is not implemented.'
+    }
+}
+
+if (-not (Get-Command -Name 'Test-ArcConnection' -ErrorAction SilentlyContinue)) {
+    function Test-ArcConnection {
+        [CmdletBinding()]
+        param(
+            [Parameter(Mandatory)]
+            [string]$ServerName
+        )
+
+        throw 'Test-ArcConnection is not implemented.'
+    }
+}
+
 if (-not (Get-Command -Name 'Get-SystemState' -ErrorAction SilentlyContinue)) {
     function Get-SystemState {
         [CmdletBinding()]

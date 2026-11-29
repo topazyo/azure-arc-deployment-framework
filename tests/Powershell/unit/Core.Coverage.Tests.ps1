@@ -1626,6 +1626,11 @@ Describe 'Deploy-ArcAgent.ps1 Coverage' {
             param([string]$ServerName, [switch]$ValidateAMA)
             @{ Success = $true; Status = 'Completed' }
         }
+        # Deploy-ArcAgent.ps1 no longer defines canned-success fallbacks for these (AR-05,
+        # PR-32); define the Mock targets here. Each It mocks the ones its path reaches.
+        function Backup-ArcConfiguration { param([string]$ServerName) throw 'Backup-ArcConfiguration must be mocked.' }
+        function Restore-ArcConfiguration { param([string]$ServerName, [hashtable]$Backup) throw 'Restore-ArcConfiguration must be mocked.' }
+        function Install-ArcAgentInternal { param([string]$ServerName, [hashtable]$Config) throw 'Install-ArcAgentInternal must be mocked.' }
     }
 
     BeforeEach {
@@ -1634,8 +1639,8 @@ Describe 'Deploy-ArcAgent.ps1 Coverage' {
         }
     }
 
-    # AR-79: failure injection for the two install guards (Deploy-ArcAgent.ps1:206-208 and
-    # :220-222). Each asserts the guard's own error and that no later step ran; the later
+    # AR-79: failure injection for the two install guards in Deploy-ArcAgent.ps1 (the Success
+    # checks after Install-ArcAgentInternal and Install-AMAExtension). Each asserts the guard's own error and that no later step ran; the later
     # steps are mocked to succeed, so removing the guard turns the result into Success.
     It 'stops before AMA and validation when the Arc install reports failure' {
         Mock Test-ArcPrerequisites { @{ Success = $true; Checks = @() } }
@@ -2004,8 +2009,9 @@ Describe 'Initialize-ArcDeployment.ps1 Coverage' {
 # ---------------------------------------------------------------------------
 Describe 'Test-DeploymentHealth.ps1 Coverage' {
     BeforeAll {
-        # Get-ArcAgentStatus and Test-ArcConnection are guarded stubs already
-        # defined via Deploy-ArcAgent.ps1 dot-source above; just ensure existence
+        # Nothing in this file defines Get-ArcAgentStatus or Test-ArcConnection for this
+        # Describe (the module's not-implemented stubs are not visible here), so define
+        # global stubs if missing. They leak for the rest of the run; known residual.
         if (-not (Get-Command Get-ArcAgentStatus -ErrorAction SilentlyContinue)) {
             Set-Item 'Function:global:Get-ArcAgentStatus' -Value { param() @{ Status = 'Connected' } }
         }
