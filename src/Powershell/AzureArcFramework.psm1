@@ -36,10 +36,16 @@ catch {
     throw
 }
 
+# Module variables that exist before the dot-source imports, and the scripts they
+# import; see the cleanup after the imports.
+$preImportVariableNames = @(Get-Variable -Scope Script | ForEach-Object Name)
+$importedScriptPaths = [System.Collections.Generic.List[string]]::new()
+
 # Import utilities first (logging, retry helpers, etc.)
 $utilsPath = Join-Path $script:ModuleRoot 'utils'
 Get-ChildItem -Path $utilsPath -Filter '*.ps1' -ErrorAction SilentlyContinue | ForEach-Object {
     try {
+        $importedScriptPaths.Add($_.FullName)
         . $_.FullName
     }
     catch {
@@ -52,6 +58,7 @@ Get-ChildItem -Path $utilsPath -Filter '*.ps1' -ErrorAction SilentlyContinue | F
 $corePath = Join-Path $script:ModuleRoot 'core'
 Get-ChildItem -Path $corePath -Filter '*.ps1' -ErrorAction SilentlyContinue | ForEach-Object {
     try {
+        $importedScriptPaths.Add($_.FullName)
         . $_.FullName
     }
     catch {
@@ -64,6 +71,7 @@ Get-ChildItem -Path $corePath -Filter '*.ps1' -ErrorAction SilentlyContinue | Fo
 $aiPath = Join-Path $script:ModuleRoot 'AI'
 Get-ChildItem -Path $aiPath -Filter '*.ps1' -ErrorAction SilentlyContinue | ForEach-Object {
     try {
+        $importedScriptPaths.Add($_.FullName)
         . $_.FullName
     }
     catch {
@@ -77,6 +85,7 @@ foreach ($relative in @('Install-AMAExtension.ps1', 'Set-DataCollectionRules.ps1
     $candidate = Join-Path (Join-Path $script:ModuleRoot 'monitoring') $relative
     if (Test-Path -LiteralPath $candidate) {
         try {
+            $importedScriptPaths.Add($candidate)
             . $candidate
         }
         catch {
@@ -85,6 +94,25 @@ foreach ($relative in @('Install-AMAExtension.ps1', 'Set-DataCollectionRules.ps1
         }
     }
 }
+
+# Dot-sourcing a script that has a top-level param() block (the script-style tools in
+# AI\) leaves its parameters behind as module variables, such as a $LogPath default
+# that Write-Log's caller-scope fallback would then pick up for every caller outside
+# the module. Remove those parameters; keep any variable that existed before.
+foreach ($importedScriptPath in $importedScriptPaths) {
+    $importTokens = $null
+    $importErrors = $null
+    $importAst = [System.Management.Automation.Language.Parser]::ParseFile($importedScriptPath, [ref]$importTokens, [ref]$importErrors)
+    if (-not $importAst.ParamBlock) { continue }
+    foreach ($importParameter in $importAst.ParamBlock.Parameters) {
+        $importParameterName = $importParameter.Name.VariablePath.UserPath
+        if ($importParameterName -notin $preImportVariableNames -and
+            (Get-Variable -Name $importParameterName -Scope Script -ErrorAction SilentlyContinue)) {
+            Remove-Variable -Name $importParameterName -Scope Script
+        }
+    }
+}
+Remove-Variable -Name preImportVariableNames, importedScriptPaths, importedScriptPath, importTokens, importErrors, importAst, importParameter, importParameterName -Scope Script -ErrorAction SilentlyContinue
 
 # Provide minimal internal helpers so unit tests can Mock them reliably.
 if (-not (Get-Command -Name 'Backup-ArcConfiguration' -ErrorAction SilentlyContinue)) {

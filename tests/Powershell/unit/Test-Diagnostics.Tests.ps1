@@ -1,4 +1,18 @@
 BeforeAll {
+    # None of these calls pass -OutputPath. With $global:AzureArcFramework_LogPath unset,
+    # Start-ArcDiagnostics.ps1:50-55 throws ("Cannot bind argument to parameter 'Path'
+    # because it is null": Resolve-Path on a missing .\Diagnostics returns $null), so run
+    # alone this file failed every test; it passed in the full suite only because earlier
+    # files had set the global. Point the global into TestDrive for this file and restore
+    # it in AfterAll. Keep this after PR-38 fixes that src path: otherwise the global
+    # would point at the relative .\Diagnostics default, which Write-Log honours.
+    $script:SavedFrameworkLogGlobals = @{}
+    foreach ($name in 'AzureArcFramework_LogPath', 'AzureArcFramework_LogLevel') {
+        $saved = Get-Variable -Scope Global -Name $name -ErrorAction SilentlyContinue
+        if ($saved) { $script:SavedFrameworkLogGlobals[$name] = $saved.Value }
+    }
+    $global:AzureArcFramework_LogPath = Join-Path $TestDrive 'ArcDiagnostics.log'
+
     Import-Module (Join-Path $PSScriptRoot '..\..\..\src\Powershell\AzureArcFramework.psd1') -Force
     . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\core\Start-ArcDiagnostics.ps1')
     . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\utils\Write-Log.ps1')
@@ -35,6 +49,17 @@ BeforeAll {
     Mock Get-AMAConfig { @{ Version = "1.0" } }
     Mock Get-DataCollectionStatus { @{ Status = "Active"; LastHeartbeat = (Get-Date) } }
     Mock Get-DCRAssociationStatus { @{ State = "Enabled" } }
+}
+
+AfterAll {
+    foreach ($name in 'AzureArcFramework_LogPath', 'AzureArcFramework_LogLevel') {
+        if ($script:SavedFrameworkLogGlobals.ContainsKey($name)) {
+            Set-Variable -Scope Global -Name $name -Value $script:SavedFrameworkLogGlobals[$name]
+        }
+        elseif (Get-Variable -Scope Global -Name $name -ErrorAction SilentlyContinue) {
+            Remove-Variable -Scope Global -Name $name
+        }
+    }
 }
 
 Describe 'Start-ArcDiagnostics' {

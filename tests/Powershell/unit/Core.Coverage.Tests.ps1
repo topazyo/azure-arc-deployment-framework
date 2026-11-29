@@ -3112,6 +3112,15 @@ Describe 'Get-LastHeartbeat.ps1 sub-function direct coverage' {
 
 Describe 'ArcDeploymentFramework.psm1 module coverage' {
     BeforeAll {
+        # Initialize-Logging sets $global:AzureArcFramework_LogPath/_LogLevel, and one
+        # test drives it to the src\Logs_Fallback path inside the checkout. Write-Log
+        # honours those globals, so restore them after every test here.
+        $script:SavedFrameworkLogGlobals = @{}
+        foreach ($name in 'AzureArcFramework_LogPath', 'AzureArcFramework_LogLevel') {
+            $saved = Get-Variable -Scope Global -Name $name -ErrorAction SilentlyContinue
+            if ($saved) { $script:SavedFrameworkLogGlobals[$name] = $saved.Value }
+        }
+
         $script:FrameworkModulePath = Join-Path $script:SrcRoot 'core\ArcDeploymentFramework.psm1'
         $script:NewFrameworkDependencyStubs = {
             $moduleRoot = Join-Path $TestDrive 'Modules'
@@ -3128,6 +3137,17 @@ Describe 'ArcDeploymentFramework.psm1 module coverage' {
 
     BeforeEach {
         Remove-Module ArcDeploymentFramework -Force -ErrorAction SilentlyContinue
+    }
+
+    AfterEach {
+        foreach ($name in 'AzureArcFramework_LogPath', 'AzureArcFramework_LogLevel') {
+            if ($script:SavedFrameworkLogGlobals.ContainsKey($name)) {
+                Set-Variable -Scope Global -Name $name -Value $script:SavedFrameworkLogGlobals[$name]
+            }
+            elseif (Get-Variable -Scope Global -Name $name -ErrorAction SilentlyContinue) {
+                Remove-Variable -Scope Global -Name $name
+            }
+        }
     }
 
     It 'imports the module and exposes expected exported commands' {
