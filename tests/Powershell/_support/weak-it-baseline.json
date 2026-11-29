@@ -238,16 +238,6 @@
       "Test-SecurityCompliance.ps1 Coverage > includes DetailedResults when -DetailedOutput is specified": 1,
       "Test-SecurityCompliance.ps1 Coverage > returns early when baseline file is missing": 1
     },
-    "unit/Test-Diagnostics.Tests.ps1": {
-      "Start-ArcDiagnostics > AMA Status > Should collect AMA configuration": 1,
-      "Start-ArcDiagnostics > Arc Agent Status > Should collect Arc agent configuration": 1,
-      "Start-ArcDiagnostics > Connectivity Tests > Should include proxy configuration": 1,
-      "Start-ArcDiagnostics > Connectivity Tests > Should test all required endpoints": 1,
-      "Start-ArcDiagnostics > Detailed Analysis > Should perform detailed analysis when requested": 1,
-      "Start-ArcDiagnostics > Log Collection > Should collect AMA logs when applicable": 1,
-      "Start-ArcDiagnostics > Log Collection > Should collect relevant logs": 1,
-      "Start-ArcDiagnostics > System State Collection > Should handle system state collection failures": 1
-    },
     "unit/Utils.Coverage.Tests.ps1": {
       "Backup-OperationState ServiceConfiguration and Compress branches > backs up ServiceConfiguration item using Get-CimInstance": 1,
       "Backup-OperationState ServiceConfiguration and Compress branches > backs up with -Compress -KeepUncompressed does not call Remove-Item on dir": 1,

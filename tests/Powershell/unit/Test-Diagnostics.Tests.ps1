@@ -1,11 +1,9 @@
 BeforeAll {
-    # None of these calls pass -OutputPath. With $global:AzureArcFramework_LogPath unset,
-    # Start-ArcDiagnostics.ps1:50-55 throws ("Cannot bind argument to parameter 'Path'
-    # because it is null": Resolve-Path on a missing .\Diagnostics returns $null), so run
-    # alone this file failed every test; it passed in the full suite only because earlier
-    # files had set the global. Point the global into TestDrive for this file and restore
-    # it in AfterAll. Keep this after PR-38 fixes that src path: otherwise the global
-    # would point at the relative .\Diagnostics default, which Write-Log honours.
+    # Every call passes -OutputPath into TestDrive: the default '.\Diagnostics' resolves
+    # inside the checkout, and the main path exports its JSON report there. The framework
+    # log global is still preset into TestDrive: with it unset, Start-ArcDiagnostics.ps1:50-55
+    # resolves a not-yet-existing -OutputPath to $null and Join-Path throws (AR-11 area,
+    # PR-38). Both globals are restored in AfterAll.
     $script:SavedFrameworkLogGlobals = @{}
     foreach ($name in 'AzureArcFramework_LogPath', 'AzureArcFramework_LogLevel') {
         $saved = Get-Variable -Scope Global -Name $name -ErrorAction SilentlyContinue
@@ -13,13 +11,18 @@ BeforeAll {
     }
     $global:AzureArcFramework_LogPath = Join-Path $TestDrive 'ArcDiagnostics.log'
 
+    # AR-74: run the real collection path. ARC_DIAG_TESTDATA=1 makes Start-ArcDiagnostics
+    # return canned data without calling any collector (AR-67, removed from src by PR-45),
+    # so clear it for this file and restore the caller's value in AfterAll.
+    $script:SavedDiagTestData = $env:ARC_DIAG_TESTDATA
+    $env:ARC_DIAG_TESTDATA = $null
+
     Import-Module (Join-Path $PSScriptRoot '..\..\..\src\Powershell\AzureArcFramework.psd1') -Force
     . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\core\Start-ArcDiagnostics.ps1')
     . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\utils\Write-Log.ps1')
 
     $testServer = "TestServer"
     $testWorkspaceId = "TestWorkspaceId"
-    $env:ARC_DIAG_TESTDATA = '1'
 
     # Ensure helper commands exist for mocking
     $commandsToStub = @(
@@ -34,21 +37,36 @@ BeforeAll {
         }
     }
 
-    # Baseline mocks to keep diagnostics self-contained (overridden in contexts as needed)
-    Mock Get-SystemState { @{ OS = @{ Version = "10.0.17763"; BuildNumber = "17763" }; Hardware = @{ CPU = @{ LoadPercentage = 10 }; Memory = @{ AvailableGB = 16 } } } }
-    Mock Get-ArcAgentConfig { @{ Version = "1.0"; Settings = @{} } }
-    Mock Get-LastHeartbeat { (Get-Date).AddMinutes(-5) }
-    Mock Test-ArcConnectivity { @{ Success = $true } }
-    Mock Test-AMAConnectivity { @{ Success = $true } }
+    # Baseline mocks for every collector, so no test queries the host's services, the
+    # \\server\c$ shares or the network (overridden in contexts as needed). The values are
+    # sentinels that differ from the ARC_DIAG_TESTDATA canned data, so an assertion on them
+    # passes only when the collector really ran.
+    Mock Get-Service { }
+    Mock Get-Service -ParameterFilter { $Name -eq 'himds' } {
+        [PSCustomObject]@{ Name = 'himds'; Status = 'Stopped'; StartType = 'Manual' }
+    }
+    Mock Get-Service -ParameterFilter { $Name -eq 'AzureMonitorAgent' } {
+        [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Running'; StartType = 'Disabled' }
+    }
+    Mock Get-SystemState { @{ OS = @{ Version = "10.0.20348"; BuildNumber = "20348" }; Hardware = @{ CPU = @{ LoadPercentage = 37 }; Memory = @{ AvailableGB = 12 } } } }
+    Mock Get-ArcAgentConfig { @{ Version = "mock-arc-config"; Settings = @{} } }
+    Mock Get-LastHeartbeat { [datetime]'2026-01-02T03:04:05' }
+    Mock Test-ArcConnectivity { @{ Success = $true; Source = 'mock-arc-connectivity' } }
+    Mock Test-AMAConnectivity { @{ Success = $true; Source = 'mock-ama-connectivity' } }
     Mock Get-ProxyConfiguration { @{ ProxyServer = $null; ProxyPort = $null } }
     Mock Test-NetworkPaths { @() }
     Mock Get-ArcAgentLogs { @() }
     Mock Get-AMALogs { @() }
     Mock Get-SystemLogs { @() }
     Mock Get-SecurityLogs { @() }
-    Mock Get-AMAConfig { @{ Version = "1.0" } }
-    Mock Get-DataCollectionStatus { @{ Status = "Active"; LastHeartbeat = (Get-Date) } }
-    Mock Get-DCRAssociationStatus { @{ State = "Enabled" } }
+    Mock Get-AMAConfig { @{ Version = "mock-ama-config" } }
+    Mock Get-DataCollectionStatus { @{ Status = "mock-collection-status"; LastHeartbeat = [datetime]'2026-01-02T03:04:05' } }
+    Mock Get-DCRAssociationStatus { @{ State = "mock-dcr-state" } }
+    Mock Test-CertificateTrust { @{ Valid = $true; Source = 'mock-certificate-chain' } }
+    Mock Get-DetailedProxyConfig { @{ Source = 'mock-detailed-proxy' } }
+    Mock Get-FirewallConfiguration { @{ Source = 'mock-firewall' } }
+    Mock Get-PerformanceMetrics { @{ Source = 'mock-performance' } }
+    Mock Test-SecurityBaseline { @{ Status = 'mock-security-baseline' } }
 }
 
 AfterAll {
@@ -60,6 +78,7 @@ AfterAll {
             Remove-Variable -Scope Global -Name $name
         }
     }
+    $env:ARC_DIAG_TESTDATA = $script:SavedDiagTestData
 }
 
 Describe 'Start-ArcDiagnostics' {
@@ -68,8 +87,8 @@ Describe 'Start-ArcDiagnostics' {
             Mock Get-SystemState {
                 return @{
                     OS = @{
-                        Version = "10.0.17763"
-                        BuildNumber = "17763"
+                        Version = "10.0.20348"
+                        BuildNumber = "20348"
                     }
                     Hardware = @{
                         CPU = @{ LoadPercentage = 50 }
@@ -80,68 +99,68 @@ Describe 'Start-ArcDiagnostics' {
         }
 
         It 'Should collect system state information' {
-            $result = Start-ArcDiagnostics -ServerName $testServer
+            $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
             $result.SystemState | Should -Not -BeNullOrEmpty
-            $result.SystemState.OS.Version | Should -Be "10.0.17763"
+            $result.SystemState.OS.Version | Should -Be "10.0.20348"
+            $result.SystemState.Hardware.CPU.LoadPercentage | Should -Be 50
+            # No -ParameterFilter: Get-SystemState is the parameterless stub above, so its
+            # mock binds no $ServerName.
+            Should -Invoke Get-SystemState -Times 1 -Exactly
         }
 
+        # Today a failing collector aborts the whole collection and is reported in the
+        # top-level Error. PR-38 (AR-11) moves each section into its own try, so it must
+        # update this It and 'Should handle and log errors appropriately' to the per-section
+        # status it introduces.
         It 'Should handle system state collection failures' {
-            $env:ARC_DIAG_TESTDATA = '0'
             Mock Get-SystemState { throw "Collection error" }
 
-            try {
-                $result = Start-ArcDiagnostics -ServerName $testServer
-            }
-            finally {
-                $env:ARC_DIAG_TESTDATA = '1'
-            }
-            $result.Error | Should -Not -BeNullOrEmpty
+            $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
+            $result.Error.Message | Should -Be 'Collection error'
         }
     }
 
     Context 'Arc Agent Status' {
-        BeforeEach {
-            Mock Get-Service {
-                return [PSCustomObject]@{
-                    Name = "himds"
-                    Status = "Running"
-                    StartType = "Automatic"
-                }
-            }
-        }
-
         It 'Should check Arc agent service status' {
-            $result = Start-ArcDiagnostics -ServerName $testServer
-            $result.ArcStatus.ServiceStatus | Should -Be "Running"
+            $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
+            $result.ArcStatus.ServiceStatus | Should -Be "Stopped"
+            $result.ArcStatus.StartType | Should -Be "Manual"
+            Should -Invoke Get-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'himds' }
         }
 
         It 'Should collect Arc agent configuration' {
             Mock Get-ArcAgentConfig {
                 return @{
-                    Version = "1.0"
+                    Version = "mock-arc-config-2"
                     Settings = @{}
                 }
             }
 
-            $result = Start-ArcDiagnostics -ServerName $testServer
+            $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
             $result.ArcStatus.Configuration | Should -Not -BeNullOrEmpty
+            $result.ArcStatus.Configuration.Version | Should -Be "mock-arc-config-2"
+            Should -Invoke Get-ArcAgentConfig -Times 1 -Exactly -ParameterFilter { $ServerName -eq $testServer }
+        }
+
+        It 'Should record the last heartbeat' {
+            $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
+            $result.ArcStatus.LastHeartbeat | Should -Be ([datetime]'2026-01-02T03:04:05')
         }
     }
 
     Context 'AMA Status' {
-        BeforeEach {
-            Mock Get-Service {
-                return [PSCustomObject]@{
-                    Name = "AzureMonitorAgent"
-                    Status = "Running"
-                    StartType = "Automatic"
-                }
-            }
+        It 'Should check AMA service status when workspace provided' {
+            $result = Start-ArcDiagnostics -ServerName $testServer -WorkspaceId $testWorkspaceId -OutputPath $TestDrive
+            $result.AMAStatus.ServiceStatus | Should -Be "Running"
+            $result.AMAStatus.StartType | Should -Be "Disabled"
+            Should -Invoke Get-Service -Times 1 -Exactly -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
         }
 
-        It 'Should check AMA service status when workspace provided' {
-            $result = Start-ArcDiagnostics -ServerName $testServer -WorkspaceId $testWorkspaceId
-            $result.AMAStatus.ServiceStatus | Should -Be "Running"
+        It 'Should skip AMA status when no workspace is provided' {
+            $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
+            $result.AMAStatus.Count | Should -Be 0
+            Should -Invoke Get-Service -Times 0 -Exactly -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
+            Should -Invoke Get-AMAConfig -Times 0 -Exactly
         }
 
         It 'Should collect AMA configuration' {
@@ -152,20 +171,30 @@ Describe 'Start-ArcDiagnostics' {
                 }
             }
 
-            $result = Start-ArcDiagnostics -ServerName $testServer -WorkspaceId $testWorkspaceId
+            $result = Start-ArcDiagnostics -ServerName $testServer -WorkspaceId $testWorkspaceId -OutputPath $TestDrive
             $result.AMAStatus.Configuration | Should -Not -BeNullOrEmpty
+            $result.AMAStatus.Configuration.WorkspaceId | Should -Be $testWorkspaceId
         }
 
         It 'Should check data collection status' {
             Mock Get-DataCollectionStatus {
                 return @{
                     Status = "Active"
-                    LastHeartbeat = (Get-Date)
+                    LastHeartbeat = [datetime]'2026-01-02T03:04:05'
                 }
             }
 
-            $result = Start-ArcDiagnostics -ServerName $testServer -WorkspaceId $testWorkspaceId
+            $result = Start-ArcDiagnostics -ServerName $testServer -WorkspaceId $testWorkspaceId -OutputPath $TestDrive
             $result.AMAStatus.DataCollection.Status | Should -Be "Active"
+            $result.AMAStatus.DataCollection.LastHeartbeat | Should -Be ([datetime]'2026-01-02T03:04:05')
+            Should -Invoke Get-DataCollectionStatus -Times 1 -Exactly -ParameterFilter {
+                $ServerName -eq $testServer -and $WorkspaceId -eq $testWorkspaceId
+            }
+        }
+
+        It 'Should check DCR association status' {
+            $result = Start-ArcDiagnostics -ServerName $testServer -WorkspaceId $testWorkspaceId -OutputPath $TestDrive
+            $result.AMAStatus.DCRStatus.State | Should -Be "mock-dcr-state"
         }
     }
 
@@ -184,9 +213,10 @@ Describe 'Start-ArcDiagnostics' {
                 )
             }
 
-            $result = Start-ArcDiagnostics -ServerName $testServer
+            $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
             $result.Connectivity | Should -Not -BeNullOrEmpty
-            $result.Connectivity.Arc | Should -Not -BeNullOrEmpty
+            $result.Connectivity.Arc.Source | Should -Be 'mock-arc-connectivity'
+            @($result.Connectivity.NetworkPaths).Endpoint | Should -Be @('Arc Management', 'Log Analytics')
         }
 
         It 'Should include proxy configuration' {
@@ -197,8 +227,10 @@ Describe 'Start-ArcDiagnostics' {
                 }
             }
 
-            $result = Start-ArcDiagnostics -ServerName $testServer
+            $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
             $result.Connectivity.Proxy | Should -Not -BeNullOrEmpty
+            $result.Connectivity.Proxy.ProxyServer | Should -Be "proxy.contoso.com"
+            $result.Connectivity.Proxy.ProxyPort | Should -Be 8080
         }
     }
 
@@ -211,8 +243,9 @@ Describe 'Start-ArcDiagnostics' {
                 }
             }
 
-            $result = Start-ArcDiagnostics -ServerName $testServer
+            $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
             $result.Logs.Arc | Should -Not -BeNullOrEmpty
+            $result.Logs.Arc.LastLines | Should -Be @("Log entry 1", "Log entry 2")
         }
 
         It 'Should collect AMA logs when applicable' {
@@ -223,20 +256,27 @@ Describe 'Start-ArcDiagnostics' {
                 }
             }
 
-            $result = Start-ArcDiagnostics -ServerName $testServer -WorkspaceId $testWorkspaceId
+            $result = Start-ArcDiagnostics -ServerName $testServer -WorkspaceId $testWorkspaceId -OutputPath $TestDrive
             $result.Logs.AMA | Should -Not -BeNullOrEmpty
+            $result.Logs.AMA.LastLines | Should -Be @("AMA log 1", "AMA log 2")
         }
     }
 
     Context 'Detailed Analysis' {
         It 'Should perform detailed analysis when requested' {
-            Mock Test-CertificateTrust { return @{ Valid = $true } }
-            Mock Get-DetailedProxyConfig { return @{ } }
-            Mock Get-FirewallConfiguration { return @{ } }
-            Mock Get-PerformanceMetrics { return @{ } }
-
-            $result = Start-ArcDiagnostics -ServerName $testServer -DetailedScan
+            $result = Start-ArcDiagnostics -ServerName $testServer -DetailedScan -OutputPath $TestDrive
             $result.DetailedAnalysis | Should -Not -BeNullOrEmpty
+            $result.DetailedAnalysis.CertificateChain.Source | Should -Be 'mock-certificate-chain'
+            $result.DetailedAnalysis.SecurityBaseline.Status | Should -Be 'mock-security-baseline'
+        }
+    }
+
+    Context 'Report' {
+        It 'Should complete without an error and export the JSON report' {
+            $reportDir = Join-Path $TestDrive 'report'
+            $result = Start-ArcDiagnostics -ServerName $testServer -WorkspaceId $testWorkspaceId -DetailedScan -OutputPath $reportDir
+            $result.PSObject.Properties.Name | Should -Not -Contain 'Error'
+            @(Get-ChildItem -Path $reportDir -Filter "ArcDiagnostics_$($testServer)_*.json").Count | Should -Be 1
         }
     }
 
@@ -244,27 +284,51 @@ Describe 'Start-ArcDiagnostics' {
         It 'Should log diagnostic activities' {
             Mock Write-Log { }
 
-            Start-ArcDiagnostics -ServerName $testServer
-            Should -Invoke Write-Log -ParameterFilter { 
+            Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
+            Should -Invoke Write-Log -ParameterFilter {
                 $Level -eq 'Information' -and $Message -match 'Starting diagnostic collection'
             }
         }
 
         It 'Should handle and log errors appropriately' {
-            $env:ARC_DIAG_TESTDATA = '0'
             Mock Write-Log { }
             Mock Get-SystemState { throw "Test error" }
 
-            try {
-                $result = Start-ArcDiagnostics -ServerName $testServer
-            }
-            finally {
-                $env:ARC_DIAG_TESTDATA = '1'
-            }
-            Should -Invoke Write-Log -ParameterFilter { 
+            $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
+            Should -Invoke Write-Log -ParameterFilter {
                 $Level -eq 'Error' -and $Message -match 'Test error'
             }
             $result.Error | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    # Tests tagged KnownDefect pin a defect and must fail until it is fixed (the CI
+    # KnownDefect step enforces this). Each asserts only its own defect's marker, so any
+    # other failure makes it pass and turns that step red instead of hiding behind the tag.
+    Context 'Known defects' {
+        # KnownDefect AR-67: ARC_DIAG_TESTDATA=1 makes the production function return
+        # canned data. Fixed by PR-45, which must remove the tag and assert the mocked
+        # collector output instead.
+        It 'ignores the ARC_DIAG_TESTDATA test hook' -Tag 'KnownDefect' {
+            $env:ARC_DIAG_TESTDATA = '1'
+            try {
+                $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
+            }
+            finally {
+                $env:ARC_DIAG_TESTDATA = $null
+            }
+            # 'Arc log 1' exists only in the canned data at Start-ArcDiagnostics.ps1:136.
+            $result.Logs.Arc | Should -Not -Contain 'Arc log 1'
+        }
+
+        # KnownDefect AR-11: with the himds service absent, Get-Service returns nothing and
+        # Get-OptionalPropertyValue's mandatory InputObject rejects $null (Start-ArcDiagnostics.ps1:189),
+        # which aborts the whole collection. Fixed by PR-38 (null-safe :187-189).
+        It 'collects diagnostics when the himds service is absent' -Tag 'KnownDefect' {
+            Mock Get-Service -ParameterFilter { $Name -eq 'himds' } { }
+
+            $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
+            $result.Error.Message | Should -Not -Match "argument to parameter 'InputObject' because it is null"
         }
     }
 }
