@@ -6,7 +6,7 @@
 # A Pester It is "weak" when it has no assertion at all, or when every assertion
 # it makes is one of these, which pass for almost any output:
 #   Should -Not -BeNullOrEmpty    Should -Not -BeNull    Should -Not -Throw
-#   Should -BeOfType              Should -BeGreaterOrEqual 0
+#   Should -BeOfType (-HaveType)  Should -BeGreaterOrEqual 0 (-GE 0)
 # Any other Should operator (including Should -Invoke), Assert-MockCalled and
 # Assert-VerifiableMock count as real assertions. A `throw` inside an It is not
 # counted: in this suite it appears only in Mock bodies.
@@ -16,14 +16,18 @@
 #     occurs more often than the baseline allows;
 #   - the baseline lists a weak It that is gone or no longer weak (stale: lower
 #     the baseline with -Update in the same PR, so a fixed It cannot regress);
-#   - a test file fails to parse, no test files are found, or the baseline is
-#     missing or inconsistent (its total differs from the sum of its entries).
+#   - with -BaseBaselinePath, an entry is new or higher than in the base
+#     branch's baseline (so -Update cannot be used to admit a new weak It);
+#   - a test file fails to parse, no test files are found, or a baseline is
+#     missing or not valid.
 # -Update rewrites the baseline from the current tree; review its diff.
 # -PassThru emits one object per weak It and skips the baseline entirely.
 #
 # Baseline keys are the test file path relative to -TestRoot (forward slashes)
-# and the Describe/Context/It names joined with ' > '. An It with -ForEach or
-# -TestCases is one key. Renaming a weak It therefore needs -Update.
+# and the Describe/Context/It names joined with ' > ', compared without regard
+# to case. An It with -ForEach or -TestCases is one key. A weak It cannot be
+# renamed or moved: the new key would be new to the base baseline. Give it a
+# real assertion instead.
 
 [CmdletBinding()]
 param(
@@ -32,6 +36,10 @@ param(
     [string]$TestRoot,
 
     [string]$BaselinePath,
+
+    # The base branch's baseline (CI passes it on pull requests). When given,
+    # no entry may exceed its count there.
+    [string]$BaseBaselinePath,
 
     [switch]$Update,
 
@@ -42,8 +50,6 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (-not $TestRoot) { $TestRoot = Join-Path $PSScriptRoot '..' }
 if (-not $BaselinePath) { $BaselinePath = Join-Path $PSScriptRoot 'weak-it-baseline.json' }
-
-$astNs = 'System.Management.Automation.Language'
 
 function Get-BlockName {
     # First positional argument (or -Name) of Describe/Context/It, unexpanded.
@@ -97,22 +103,31 @@ function Get-ParameterArgument {
 
 function Test-IsZeroLiteral {
     param($Ast)
+    # Unwrap (0) and ((0)).
+    while ($Ast -is [System.Management.Automation.Language.ParenExpressionAst] -and
+        $Ast.Pipeline -is [System.Management.Automation.Language.PipelineAst] -and
+        $Ast.Pipeline.PipelineElements.Count -eq 1 -and
+        $Ast.Pipeline.PipelineElements[0] -is [System.Management.Automation.Language.CommandExpressionAst]) {
+        $Ast = $Ast.Pipeline.PipelineElements[0].Expression
+    }
     return ($Ast -is [System.Management.Automation.Language.ConstantExpressionAst] -and
         $Ast.Value -is [ValueType] -and $Ast.Value -eq 0)
 }
 
 function Test-IsWeakShould {
+    # Operator aliases from Pester 5.7.1: HaveType = BeOfType, GE = BeGreaterOrEqual.
     param($ShouldAst)
     $names = @($ShouldAst.CommandElements |
         Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] } |
         ForEach-Object { $_.ParameterName.ToLowerInvariant() })
     $not = $names -contains 'not'
-    if ($names -contains 'beoftype') { return $true }
+    if ($names -contains 'beoftype' -or $names -contains 'havetype') { return $true }
     if ($not -and ($names -contains 'benullorempty' -or $names -contains 'benull' -or $names -contains 'throw')) {
         return $true
     }
-    if (-not $not -and $names -contains 'begreaterorequal') {
+    if (-not $not -and ($names -contains 'begreaterorequal' -or $names -contains 'ge')) {
         $arg = Get-ParameterArgument $ShouldAst 'BeGreaterOrEqual'
+        if (-not $arg) { $arg = Get-ParameterArgument $ShouldAst 'GE' }
         if (-not $arg) { $arg = Get-ParameterArgument $ShouldAst 'ExpectedValue' }
         if (Test-IsZeroLiteral $arg) { return $true }
     }
@@ -222,21 +237,53 @@ if ($PassThru) {
     return
 }
 
-# current[file][path] = count, both levels ordinal-sorted.
-$current = [System.Collections.Generic.SortedDictionary[string, object]]::new([System.StringComparer]::Ordinal)
+# current[file][path] = count. Keys compare case-insensitively, as check mode
+# reads them, so two names differing only in case share one entry.
+$current = [System.Collections.Generic.SortedDictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
 foreach ($item in $weak) {
     if (-not $current.ContainsKey($item.File)) {
-        $current[$item.File] = [System.Collections.Generic.SortedDictionary[string, int]]::new([System.StringComparer]::Ordinal)
+        $current[$item.File] = [System.Collections.Generic.SortedDictionary[string, int]]::new([System.StringComparer]::OrdinalIgnoreCase)
     }
     $byPath = $current[$item.File]
     if ($byPath.ContainsKey($item.Path)) { $byPath[$item.Path]++ } else { $byPath[$item.Path] = 1 }
+}
+
+function Get-FullPath {
+    # [System.IO.File] resolves relative paths against the process directory,
+    # which need not be the PowerShell location.
+    param([string]$Path)
+    return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+}
+
+function Read-Baseline {
+    # Returns @{ "<file>`n<path>" = count } (case-insensitive keys).
+    param([string]$Path)
+    $full = Get-FullPath $Path
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
+        Exit-WithFailure "baseline not found: $full (create it with -Update)."
+    }
+    $map = @{}
+    try {
+        $data = [System.IO.File]::ReadAllText($full, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+        if ($null -eq $data -or -not $data.PSObject.Properties['files'] -or $null -eq $data.files) {
+            throw "it has no 'files' object"
+        }
+        foreach ($fileProp in $data.files.PSObject.Properties) {
+            foreach ($pathProp in $fileProp.Value.PSObject.Properties) {
+                $map["$($fileProp.Name)`n$($pathProp.Name)"] = [int]$pathProp.Value
+            }
+        }
+    }
+    catch {
+        Exit-WithFailure "baseline $full is not valid: $($_.Exception.Message)"
+    }
+    return $map
 }
 
 if ($Update) {
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add('{')
     $lines.Add('  "comment": ' + (ConvertTo-JsonString 'Weak Pester Its allowed by tests/Powershell/_support/Test-WeakIt.ps1. Regenerate with -Update; never add entries by hand.') + ',')
-    $lines.Add('  "total": ' + $weak.Count + ',')
     $lines.Add('  "files": {')
     $fileKeys = @($current.Keys)
     for ($f = 0; $f -lt $fileKeys.Count; $f++) {
@@ -251,34 +298,30 @@ if ($Update) {
     }
     $lines.Add('  }')
     $lines.Add('}')
-    [System.IO.File]::WriteAllText($BaselinePath, (($lines -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
-    Write-Host "Weak-It baseline written: $($weak.Count) weak It(s) in $($current.Count) file(s) -> $BaselinePath"
+    $target = Get-FullPath $BaselinePath
+    [System.IO.File]::WriteAllText($target, (($lines -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
+    Write-Host "Weak-It baseline written: $($weak.Count) weak It(s) in $($current.Count) file(s) -> $target"
     exit 0
 }
 
-if (-not (Test-Path -LiteralPath $BaselinePath -PathType Leaf)) {
-    Exit-WithFailure "baseline not found: $BaselinePath (create it with -Update)."
-}
-try {
-    $baseline = Get-Content -LiteralPath $BaselinePath -Raw | ConvertFrom-Json
-    $null = $baseline.total, $baseline.files
-}
-catch {
-    Exit-WithFailure "baseline $BaselinePath is not valid: $($_.Exception.Message)"
-}
-$allowed = @{}
-$sum = 0
-foreach ($fileProp in $baseline.files.PSObject.Properties) {
-    foreach ($pathProp in $fileProp.Value.PSObject.Properties) {
-        $allowed["$($fileProp.Name)`n$($pathProp.Name)"] = [int]$pathProp.Value
-        $sum += [int]$pathProp.Value
+$allowed = Read-Baseline $BaselinePath
+$problems = [System.Collections.Generic.List[string]]::new()
+
+if ($BaseBaselinePath) {
+    # The baseline may only go down: every entry must exist in the base branch's
+    # baseline with at least the same count. Without this, -Update could add a
+    # new weak It to the baseline and the check would pass.
+    $baseAllowed = Read-Baseline $BaseBaselinePath
+    foreach ($key in $allowed.Keys) {
+        $baseCount = 0
+        if ($baseAllowed.ContainsKey($key)) { $baseCount = $baseAllowed[$key] }
+        if ($allowed[$key] -gt $baseCount) {
+            $parts = $key -split "`n", 2
+            $problems.Add("Baseline raised (base $baseCount, now $($allowed[$key])): $($parts[0]) :: $($parts[1]). The baseline may only go down; give the It a real assertion.")
+        }
     }
 }
 
-$problems = [System.Collections.Generic.List[string]]::new()
-if ($sum -ne [int]$baseline.total) {
-    $problems.Add("Baseline is inconsistent: total is $($baseline.total) but its entries sum to $sum. Regenerate it with -Update.")
-}
 $seen = @{}
 foreach ($item in $weak) {
     $key = "$($item.File)`n$($item.Path)"
@@ -303,5 +346,7 @@ if ($problems.Count -gt 0) {
     Exit-WithFailure "$($problems.Count) problem(s). Give new Its a real assertion; run Test-WeakIt.ps1 -Update only to lower the baseline."
 }
 $noAssertion = @($weak | Where-Object { $_.Reason -eq 'no-assertion' }).Count
-Write-Host "Weak-It ratchet: $($weak.Count) weak It(s) ($noAssertion with no assertion) across $($files.Count) test file(s); matches the baseline."
+$compared = ''
+if ($BaseBaselinePath) { $compared = ' and does not exceed the base baseline' }
+Write-Host "Weak-It ratchet: $($weak.Count) weak It(s) ($noAssertion with no assertion) across $($files.Count) test file(s); matches the baseline$compared."
 exit 0

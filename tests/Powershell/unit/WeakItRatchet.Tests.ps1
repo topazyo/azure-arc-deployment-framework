@@ -9,10 +9,11 @@ BeforeAll {
     $script:HostExe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
 
     function Invoke-Ratchet {
-        param([string]$Root, [switch]$Update)
+        param([string]$Root, [switch]$Update, [string]$Base)
         $arguments = @('-NoProfile', '-NonInteractive', '-File', $script:RatchetScript,
             '-TestRoot', $Root, '-BaselinePath', (Microsoft.PowerShell.Management\Join-Path $Root 'baseline.json'))
         if ($Update) { $arguments += '-Update' }
+        if ($Base) { $arguments += @('-BaseBaselinePath', $Base) }
         $output = & $script:HostExe @arguments 2>&1 | Microsoft.PowerShell.Utility\Out-String
         [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
     }
@@ -107,14 +108,47 @@ Describe 'Gadget' { It 'counts' { (Get-Gadget).Count | Should -BeGreaterOrEqual 
         $result.Output | Should -Match 'Parse error in unit/Broken\.Tests\.ps1'
     }
 
-    It 'fails when the baseline total disagrees with its entries' {
-        $root = New-Suite 'tamper' @{ 'unit/A.Tests.ps1' = $script:BaseFile }
-        $null = Invoke-Ratchet $root -Update
-        $baselineFile = Microsoft.PowerShell.Management\Join-Path $root 'baseline.json'
-        (Microsoft.PowerShell.Management\Get-Content -LiteralPath $baselineFile -Raw) -replace '"total": 1', '"total": 5' | Microsoft.PowerShell.Management\Set-Content -LiteralPath $baselineFile -Encoding UTF8
+    It 'fails when the baseline has no files object' {
+        $root = New-Suite 'invalid' @{ 'unit/A.Tests.ps1' = $script:BaseFile }
+        Microsoft.PowerShell.Management\Set-Content -LiteralPath (Microsoft.PowerShell.Management\Join-Path $root 'baseline.json') -Encoding UTF8 -Value '{ "comment": "x" }'
         $result = Invoke-Ratchet $root
         $result.ExitCode | Should -Be 1
-        $result.Output | Should -Match 'Baseline is inconsistent: total is 5 but its entries sum to 1'
+        $result.Output | Should -Match "is not valid: it has no 'files' object"
+    }
+
+    It 'fails when -Update admitted a new weak It that the base baseline does not have' {
+        $root = New-Suite 'raised' @{ 'unit/A.Tests.ps1' = $script:BaseFile }
+        $null = Invoke-Ratchet $root -Update
+        $base = Microsoft.PowerShell.Management\Join-Path $TestDrive 'raised-base.json'
+        Microsoft.PowerShell.Management\Copy-Item -LiteralPath (Microsoft.PowerShell.Management\Join-Path $root 'baseline.json') -Destination $base
+        Microsoft.PowerShell.Management\Set-Content -LiteralPath (Microsoft.PowerShell.Management\Join-Path $root 'unit/B.Tests.ps1') -Encoding UTF8 -Value @'
+Describe 'Gadget' { It 'has a type' { Get-Gadget | Should -HaveType [object] } }
+'@
+        (Invoke-Ratchet $root -Update).ExitCode | Should -Be 0
+        (Invoke-Ratchet $root).ExitCode | Should -Be 0
+        $result = Invoke-Ratchet $root -Base $base
+        $result.ExitCode | Should -Be 1
+        $result.Output | Should -Match 'Baseline raised \(base 0, now 1\): unit/B\.Tests\.ps1 :: Gadget > has a type'
+    }
+
+    It 'accepts a baseline that is lower than the base baseline' {
+        $root = New-Suite 'lowered' @{ 'unit/A.Tests.ps1' = $script:BaseFile }
+        $null = Invoke-Ratchet $root -Update
+        $base = Microsoft.PowerShell.Management\Join-Path $TestDrive 'lowered-base.json'
+        Microsoft.PowerShell.Management\Copy-Item -LiteralPath (Microsoft.PowerShell.Management\Join-Path $root 'baseline.json') -Destination $base
+        Microsoft.PowerShell.Management\Set-Content -LiteralPath (Microsoft.PowerShell.Management\Join-Path $root 'unit/A.Tests.ps1') -Encoding UTF8 -Value ($script:BaseFile -replace 'Should -Not -BeNullOrEmpty', 'Should -HaveCount 1')
+        (Invoke-Ratchet $root -Update).ExitCode | Should -Be 0
+        $result = Invoke-Ratchet $root -Base $base
+        $result.ExitCode | Should -Be 0
+        $result.Output | Should -Match 'Weak-It ratchet: 0 weak It\(s\).*does not exceed the base baseline'
+    }
+
+    It 'fails when the base baseline is missing' {
+        $root = New-Suite 'no-base' @{ 'unit/A.Tests.ps1' = $script:BaseFile }
+        $null = Invoke-Ratchet $root -Update
+        $result = Invoke-Ratchet $root -Base (Microsoft.PowerShell.Management\Join-Path $TestDrive 'absent.json')
+        $result.ExitCode | Should -Be 1
+        $result.Output | Should -Match 'baseline not found: .*absent\.json'
     }
 
     It 'fails when the baseline is missing' {
@@ -145,6 +179,11 @@ Describe 'D' {
         It 'w-mixed-weak' { $x | Should -Not -BeNullOrEmpty; $x | Should -BeOfType [int] }
         It 'w-none' { Mock Get-Thing { throw 'boom' }; $null = Get-Thing }
         It -Skip 'w-after-switch' { }
+        It -Tag 'x' 'w-tag-first' { }
+        It 'w-havetype' { $x | Should -HaveType [string] }
+        It 'w-ge-alias' { $x | Should -GE 0 }
+        It 'w-ge-paren' { $x | Should -BeGreaterOrEqual (0) }
+        It 'w-ge-expected' { $x | Should -BeGreaterOrEqual -ExpectedValue 0 }
     }
     Context 'strong' {
         It 's-be' { $x | Should -Be 1 }
@@ -154,6 +193,8 @@ Describe 'D' {
         It 's-throw' { { 1 } | Should -Throw }
         It 's-not-be' { $x | Should -Not -Be 3 }
         It 's-weak-plus-strong' { $x | Should -Not -BeNullOrEmpty; $x.Id | Should -Be 2 }
+        It 's-ge-alias-two' { $x | Should -GE 2 }
+        It 's-weak-plus-mockcalled' { $x | Should -Not -BeNull; Assert-MockCalled Get-Thing -Times 1 }
     }
 }
 '@ }
@@ -166,8 +207,9 @@ Describe 'D' {
     }
 
     It 'flags exactly the weak and assertion-free Its' {
-        $names = @($script:Classified | ForEach-Object { ($_.Path -split ' > ')[-1] } | Sort-Object)
-        $names -join ',' | Should -Be 'w-after-switch,w-ge-zero,w-mixed-weak,w-none,w-notnull,w-notnullorempty,w-notthrow,w-oftype'
+        [string[]]$names = @($script:Classified | ForEach-Object { ($_.Path -split ' > ')[-1] })
+        [System.Array]::Sort($names, [System.StringComparer]::Ordinal)
+        $names -join ',' | Should -Be 'w-after-switch,w-ge-alias,w-ge-expected,w-ge-paren,w-ge-zero,w-havetype,w-mixed-weak,w-none,w-notnull,w-notnullorempty,w-notthrow,w-oftype,w-tag-first'
     }
 
     It 'gives the reason and the full Describe > Context > It path' {
@@ -175,5 +217,6 @@ Describe 'D' {
         $none.Reason | Should -Be 'no-assertion'
         $none.File | Should -Be 'unit/C.Tests.ps1'
         ($script:Classified | Where-Object { $_.Path -eq 'D > weak > w-oftype' }).Reason | Should -Be 'weak-only'
+        ($script:Classified | Where-Object { $_.Path -eq 'D > weak > w-tag-first' }).Reason | Should -Be 'no-assertion'
     }
 }

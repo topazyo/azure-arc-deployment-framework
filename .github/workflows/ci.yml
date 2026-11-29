@@ -148,6 +148,40 @@ jobs:
           # Pester leaves $LASTEXITCODE non-zero for the expected failures; the checks above are the verdict.
           exit 0
 
+      - name: Check for new weak Pester tests
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          # Parse-only ratchet (AR-81); it never runs the tests. Fails when an It
+          # with no assertion, or with only weak ones (-Not -BeNullOrEmpty,
+          # -Not -Throw, ...), is not in the baseline, or when a baseline entry is
+          # stale. Lower the baseline with Test-WeakIt.ps1 -Update in the same PR.
+          # On pull requests the baseline is also compared with the base branch's,
+          # so -Update cannot admit a new weak It. Runs before the host check so
+          # that check also covers this step.
+          $ratchetArgs = @{}
+          if ($env:BASE_REF) {
+            $rel = 'tests/Powershell/_support/weak-it-baseline.json'
+            git fetch --no-tags --depth=1 origin "refs/heads/$env:BASE_REF"
+            if ($LASTEXITCODE -ne 0) { Write-Host "Could not fetch base branch $env:BASE_REF."; exit 1 }
+            git cat-file -e "FETCH_HEAD:$rel"
+            if ($LASTEXITCODE -eq 0) {
+              [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+              $baseLines = @(git show "FETCH_HEAD:$rel")
+              if ($LASTEXITCODE -ne 0) { Write-Host "Could not read $rel from $env:BASE_REF."; exit 1 }
+              $basePath = Join-Path $env:RUNNER_TEMP 'weak-it-baseline.base.json'
+              [System.IO.File]::WriteAllText($basePath, ($baseLines -join "`n"), [System.Text.UTF8Encoding]::new($false))
+              $ratchetArgs.BaseBaselinePath = $basePath
+            }
+            else {
+              # Only the PR that introduces the baseline has none on its base.
+              Write-Host "Base branch $env:BASE_REF has no $rel; skipping the base comparison."
+            }
+          }
+          ./tests/Powershell/_support/Test-WeakIt.ps1 @ratchetArgs
+
       - name: Verify Pester left the checkout and host unchanged
         if: ${{ !cancelled() }}
         shell: pwsh
@@ -163,16 +197,6 @@ jobs:
             -IgnoreUntracked 'test-results-ps.xml', 'test-results-ps-known-defect.xml' `
             -WatchRoot $env:TEMP, $frameworkData `
             -ResidualRoot (Join-Path $frameworkData 'Logs')
-
-      - name: Check for new weak Pester tests
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        run: |
-          # Parse-only ratchet (AR-81); it never runs the tests. Fails when an It
-          # with no assertion, or with only weak ones (-Not -BeNullOrEmpty,
-          # -Not -Throw, ...), is not in the baseline, or when a baseline entry is
-          # stale. Lower the baseline with Test-WeakIt.ps1 -Update in the same PR.
-          ./tests/Powershell/_support/Test-WeakIt.ps1
 
       - name: Upload PowerShell test results
         uses: actions/upload-artifact@v4
