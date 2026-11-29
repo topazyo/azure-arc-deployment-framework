@@ -41,11 +41,71 @@ if (-not $Global:MockedWriteLogMessages) { $Global:MockedWriteLogMessages = [Sys
 Write-Host "DEBUG Raw Drift Path=$Global:ConfigurationDriftScriptPath"
 Write-Host "DEBUG Raw RP Path=$Global:ResourceProviderScriptPath"
 
+# The Describes below replace commands with global functions, which would otherwise
+# shadow the real cmdlets in every test file that runs after this one. Record the
+# global command table before they run; each of them restores it in AfterAll, and the
+# last Describe checks that the table is as this file found it.
+BeforeAll {
+    $script:OverriddenCommandNames = @('Write-Log', 'Get-ItemProperty', 'Get-Service', 'Get-NetFirewallRule',
+        'auditpol', 'Get-Module', 'Get-AzContext', 'Set-AzContext', 'Get-AzResourceProvider', 'Add-Content',
+        'Test-Path', 'New-Item')
+    # Code in a module resolves commands through the module and global scopes only, so
+    # this sees the global table a later test file sees, not this file's script-scope
+    # "must be mocked" stubs.
+    $script:GlobalView = New-Module -ScriptBlock { } -Function @()
+
+    function Get-GlobalFunctionTable {
+        # Name -> script block of every global function in this session. The Function:
+        # drive lists session state only; Get-Command would also list (and by exact
+        # name may import) commands of modules that are installed but not loaded.
+        $table = @{}
+        foreach ($fn in (& $script:GlobalView { Microsoft.PowerShell.Management\Get-ChildItem -Path Function:\ })) {
+            $table[$fn.Name] = $fn.ScriptBlock
+        }
+        return $table
+    }
+
+    function Restore-GlobalFunctionState {
+        # Scope-qualified Remove-Item (Function:global:X) silently removes nothing, so
+        # remove the nearest visible definition until none is left in session state,
+        # then put back the global definition recorded before the first Describe.
+        # Cmdlets are module-qualified because Test-Path, New-Item and Add-Content may
+        # still be stubbed when this runs. Every name is restored before any failure
+        # is reported, so one stuck name cannot leave the others stubbed.
+        if ($null -eq $script:GlobalFunctionsAtStart) {
+            throw 'The global function table was not recorded; the file-level BeforeAll failed.'
+        }
+        $failures = [System.Collections.Generic.List[string]]::new()
+        foreach ($name in $script:OverriddenCommandNames) {
+            $removed = 0
+            while ((Microsoft.PowerShell.Management\Test-Path -LiteralPath "Function:\$name") -and $removed -lt 10) {
+                Microsoft.PowerShell.Management\Remove-Item -LiteralPath "Function:\$name"
+                $removed++
+            }
+            if (Microsoft.PowerShell.Management\Test-Path -LiteralPath "Function:\$name") {
+                $failures.Add($name)
+                continue
+            }
+            if ($script:GlobalFunctionsAtStart.ContainsKey($name)) {
+                Microsoft.PowerShell.Management\Set-Item -Path "Function:global:$name" -Value $script:GlobalFunctionsAtStart[$name]
+            }
+        }
+        if ($failures.Count -gt 0) {
+            throw "Could not remove the function overrides of: $($failures -join ', ')."
+        }
+    }
+
+    $script:GlobalFunctionsAtStart = Get-GlobalFunctionTable
+}
+
 Describe 'Get-ValidationStep.ps1 Tests' {
     BeforeAll {
         $script:ScriptPathGetValidation = $Global:GetValidationStepScriptPath
         . $script:ScriptPathGetValidation
     }
+
+    # BeforeEach below replaces Write-Log with a global function.
+    AfterAll { Restore-GlobalFunctionState }
 
     BeforeEach {
         $Global:MockedWriteLogMessages.Clear()
@@ -114,6 +174,9 @@ Describe 'Test-ConfigurationDrift.ps1 Tests' {
         $script:ScriptPath = $Global:ConfigurationDriftScriptPath
         Write-Host "DEBUG Drift ScriptPath=$script:ScriptPath"
     }
+
+    # BeforeEach and some Its below replace commands with global functions.
+    AfterAll { Restore-GlobalFunctionState }
 
     # Define expected values based on Test-ConfigurationDrift.ps1's hardcoded checks
     $ExpectedValues = @{
@@ -409,6 +472,9 @@ Describe 'Test-ResourceProviderStatus.ps1 Tests' {
         $script:mockResourceGroupName = "mock-rg-from-registry"
     }
 
+    # BeforeEach and some Its below replace commands with global functions.
+    AfterAll { Restore-GlobalFunctionState }
+
     $defaultRequiredProviders = @('Microsoft.HybridCompute', 'Microsoft.GuestConfiguration', 'Microsoft.AzureArcData', 'Microsoft.Insights', 'Microsoft.Security')
     $Global:DefaultRequiredProviders = $defaultRequiredProviders
 
@@ -551,5 +617,21 @@ Describe 'Test-ResourceProviderStatus.ps1 Tests' {
         $failedProviderDetail.RegistrationState | Should -Be "ERROR_RETRIEVING_STATUS"
         $failedProviderDetail.Status | Should -Be "Failed"
         ($Global:MockedWriteLogMessages -join "`n") | Should -Match "Failed to get status for provider 'Microsoft.Insights'. Error: Simulated error getting Microsoft.Insights"
+    }
+}
+
+# Runs after every Describe above (declaration order). Compares every global function,
+# not only the names this file is known to override, so a new override without a
+# restore fails here instead of in whichever test file happens to run next.
+Describe 'Validation.Tests.ps1 leaves the global command table as it found it' {
+    It 'has the same global functions, with the same definitions, as before its first Describe' {
+        $now = Get-GlobalFunctionTable
+        $names = @(@($script:GlobalFunctionsAtStart.Keys) + @($now.Keys) | Sort-Object -Unique)
+        $changed = foreach ($name in $names) {
+            $before = $script:GlobalFunctionsAtStart[$name]
+            $after = $now[$name]
+            if (($null -eq $before) -ne ($null -eq $after) -or "$before" -ne "$after") { $name }
+        }
+        @($changed) -join ', ' | Should -Be ''
     }
 }
