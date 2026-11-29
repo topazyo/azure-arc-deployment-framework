@@ -1617,12 +1617,62 @@ Describe 'Deploy-ArcAgent.ps1 Coverage' {
             }
         }
         . (Join-Path $script:SrcRoot 'core\Deploy-ArcAgent.ps1')
+        # Self-contained (AR-135): the Its below mock Test-DeploymentHealth, which only an
+        # earlier Describe's BeforeAll defined, so run alone (-FullName '*Deploy-ArcAgent*')
+        # three of them failed with "Could not find Command Test-DeploymentHealth". The stub
+        # returns what that earlier global stub returns, so Its that leave it unmocked (e.g.
+        # 'returns Failed with rollback when arc install fails') behave as in the full suite.
+        function Test-DeploymentHealth {
+            param([string]$ServerName, [switch]$ValidateAMA)
+            @{ Success = $true; Status = 'Completed' }
+        }
     }
 
     BeforeEach {
         Set-Item -Path Function:global:Write-Log -Value {
             param([string]$Message, [string]$Level = 'INFO', [string]$Path, [string]$Component)
         }
+    }
+
+    # AR-79: failure injection for the two install guards (Deploy-ArcAgent.ps1:206-208 and
+    # :220-222). Each asserts the guard's own error and that no later step ran; the later
+    # steps are mocked to succeed, so removing the guard turns the result into Success.
+    It 'stops before AMA and validation when the Arc install reports failure' {
+        Mock Test-ArcPrerequisites { @{ Success = $true; Checks = @() } }
+        Mock Backup-ArcConfiguration { @{ Path = "$TestDrive\backup" } }
+        Mock Install-ArcAgentInternal { @{ Success = $false; Error = 'Install failed' } }
+        Mock Install-AMAExtension { @{ Success = $true } }
+        Mock Set-DataCollectionRules { @{ Status = 'Success'; Changes = @() } }
+        Mock Test-DeploymentHealth { @{ Success = $true } }
+        Mock Restore-ArcConfiguration { $true }
+
+        $result = Deploy-ArcAgent -ServerName 'TEST-SRV' -DeployAMA -WorkspaceId 'ws-1' -WorkspaceKey 'key-1'
+        $result.Status | Should -Be 'Failed'
+        $result.Error | Should -Be 'Arc deployment failed: Install failed'
+        @($result.Steps.Name) | Should -Not -Contain 'ArcInstallation'
+        Should -Invoke Install-AMAExtension -Times 0 -Exactly
+        Should -Invoke Test-DeploymentHealth -Times 0 -Exactly
+        Should -Invoke Restore-ArcConfiguration -Times 1 -Exactly
+    }
+
+    It 'stops before DCR and validation when the AMA install reports failure' {
+        Mock Test-ArcPrerequisites { @{ Success = $true; Checks = @() } }
+        Mock Backup-ArcConfiguration { @{ Path = "$TestDrive\backup" } }
+        Mock Install-ArcAgentInternal { @{ Success = $true } }
+        Mock Install-AMAExtension { @{ Success = $false; Error = 'Extension failed' } }
+        Mock Set-DataCollectionRules { @{ Status = 'Success'; Changes = @() } }
+        Mock Test-DeploymentHealth { @{ Success = $true } }
+        Mock Restore-ArcConfiguration { $true }
+
+        $result = Deploy-ArcAgent -ServerName 'TEST-SRV' -DeployAMA -WorkspaceId 'ws-1' -WorkspaceKey 'key-1'
+        $result.Status | Should -Be 'Failed'
+        $result.Error | Should -Be 'AMA deployment failed: Extension failed'
+        $result.AMADeployed | Should -BeFalse
+        @($result.Steps.Name) | Should -Contain 'ArcInstallation'
+        @($result.Steps.Name) | Should -Not -Contain 'AMAInstallation'
+        Should -Invoke Set-DataCollectionRules -Times 0 -Exactly
+        Should -Invoke Test-DeploymentHealth -Times 0 -Exactly
+        Should -Invoke Restore-ArcConfiguration -Times 1 -Exactly
     }
 
     It 'returns Success when all steps pass' {
