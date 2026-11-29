@@ -1619,8 +1619,13 @@ Describe 'Deploy-ArcAgent.ps1 Coverage' {
         . (Join-Path $script:SrcRoot 'core\Deploy-ArcAgent.ps1')
         # Self-contained (AR-135): the Its below mock Test-DeploymentHealth, which only an
         # earlier Describe's BeforeAll defined, so run alone (-FullName '*Deploy-ArcAgent*')
-        # three of them failed with "Could not find Command Test-DeploymentHealth".
-        function Test-DeploymentHealth { param([string]$ServerName, [switch]$ValidateAMA) }
+        # three of them failed with "Could not find Command Test-DeploymentHealth". The stub
+        # returns what that earlier global stub returns, so Its that leave it unmocked (e.g.
+        # 'returns Failed with rollback when arc install fails') behave as in the full suite.
+        function Test-DeploymentHealth {
+            param([string]$ServerName, [switch]$ValidateAMA)
+            @{ Success = $true; Status = 'Completed' }
+        }
     }
 
     BeforeEach {
@@ -1630,8 +1635,8 @@ Describe 'Deploy-ArcAgent.ps1 Coverage' {
     }
 
     # AR-79: failure injection for the two install guards (Deploy-ArcAgent.ps1:206-208 and
-    # :220-222). Each asserts the guard's own error and that no later step ran, so removing
-    # the guard fails the It even though a later step would also fail the deployment.
+    # :220-222). Each asserts the guard's own error and that no later step ran; the later
+    # steps are mocked to succeed, so removing the guard turns the result into Success.
     It 'stops before AMA and validation when the Arc install reports failure' {
         Mock Test-ArcPrerequisites { @{ Success = $true; Checks = @() } }
         Mock Backup-ArcConfiguration { @{ Path = "$TestDrive\backup" } }

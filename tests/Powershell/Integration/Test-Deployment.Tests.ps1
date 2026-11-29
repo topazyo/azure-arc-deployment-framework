@@ -92,11 +92,13 @@ Describe 'Deploy-ArcAgent' {
         }
 
         # AR-79: failure injection for the two install guards (Deploy-ArcAgent.ps1:206-208 and
-        # :220-222), through the Install-ArcAgent seam that Install-ArcAgentInternal calls.
-        # The Its above inject a throw, which bypasses the Success checks.
+        # :220-222). The Its above inject a throw, which bypasses the Success checks. These mock
+        # Install-ArcAgentInternal directly rather than the Install-ArcAgent it delegates to in
+        # the canned fallback (:76-84), which PR-32 deletes; PR-32 keeps the command name as a
+        # Mock target.
         It 'Should stop before AMA and validation when the Arc install reports failure' {
             Mock Test-ArcPrerequisites { return @{ Success = $true } }
-            Mock Install-ArcAgent { return @{ Success = $false; Error = 'Install failed' } }
+            Mock Install-ArcAgentInternal { return @{ Success = $false; Error = 'Install failed' } }
             Mock Install-AMAExtension { return @{ Success = $true } }
             Mock Set-DataCollectionRules { return @{ Status = "Success" } }
             Mock Test-DeploymentHealth { return @{ Success = $true } }
@@ -115,7 +117,7 @@ Describe 'Deploy-ArcAgent' {
 
         It 'Should stop before DCR and validation when the AMA install reports failure' {
             Mock Test-ArcPrerequisites { return @{ Success = $true } }
-            Mock Install-ArcAgent { return @{ Success = $true } }
+            Mock Install-ArcAgentInternal { return @{ Success = $true } }
             Mock Install-AMAExtension { return @{ Success = $false; Error = 'Extension failed' } }
             Mock Set-DataCollectionRules { return @{ Status = "Success" } }
             Mock Test-DeploymentHealth { return @{ Success = $true } }
