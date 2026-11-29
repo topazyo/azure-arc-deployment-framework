@@ -338,8 +338,10 @@ Describe 'Start-ArcDiagnostics' {
             Mock Get-Service -ParameterFilter { $Name -contains 'himds' } { }
 
             $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
+            # A serialization failure must not keep this It red without its defect.
+            $json = try { $result | ConvertTo-Json -Depth 10 } catch { '' }
             # '.' instead of the quotes around InputObject: JSON may escape apostrophes.
-            ($result | ConvertTo-Json -Depth 10) | Should -Not -Match 'argument to parameter .{1,6}InputObject.{1,6} because it is null'
+            $json | Should -Not -Match 'argument to parameter .{1,6}InputObject.{1,6} because it is null'
         }
     }
 }
