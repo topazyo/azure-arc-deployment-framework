@@ -63,11 +63,13 @@ Describe 'Deploy-ArcAgent in module mode' {
         Mock Backup-ArcConfiguration -ModuleName $script:ModuleName { throw 'backup unavailable' }
         Mock Install-ArcAgentInternal -ModuleName $script:ModuleName { @{ Success = $true } }
 
-        $result = Deploy-ArcAgent -ServerName 'TEST-SRV.invalid'
+        $result = Deploy-ArcAgent -ServerName 'TEST-SRV.invalid' -WarningVariable warnings 3>$null
         $result.Status | Should -Be 'Failed'
         $result.Error | Should -Be 'backup unavailable'
         Should -Invoke Install-ArcAgentInternal -ModuleName $script:ModuleName -Times 0 -Exactly
         Should -Invoke Restore-ArcConfiguration -ModuleName $script:ModuleName -Times 0 -Exactly
+        # No backup was taken, so there is no skipped rollback to warn about.
+        @($warnings | Where-Object { "$_" -like '*rollback skipped*' }).Count | Should -Be 0
     }
 
     It 'does not roll back to a backup that has no path' {
