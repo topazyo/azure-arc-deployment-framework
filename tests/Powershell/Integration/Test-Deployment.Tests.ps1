@@ -91,6 +91,48 @@ Describe 'Deploy-ArcAgent' {
             $result.Rollback | Should -Not -BeNullOrEmpty
         }
 
+        # AR-79: failure injection for the two install guards (Deploy-ArcAgent.ps1:206-208 and
+        # :220-222), through the Install-ArcAgent seam that Install-ArcAgentInternal calls.
+        # The Its above inject a throw, which bypasses the Success checks.
+        It 'Should stop before AMA and validation when the Arc install reports failure' {
+            Mock Test-ArcPrerequisites { return @{ Success = $true } }
+            Mock Install-ArcAgent { return @{ Success = $false; Error = 'Install failed' } }
+            Mock Install-AMAExtension { return @{ Success = $true } }
+            Mock Set-DataCollectionRules { return @{ Status = "Success" } }
+            Mock Test-DeploymentHealth { return @{ Success = $true } }
+            Mock Backup-ArcConfiguration { return @{ Path = "backup.json" } }
+            Mock Restore-ArcConfiguration { return $true }
+            Mock Write-Log { }
+
+            $result = Deploy-ArcAgent -ServerName 'TestServer' -ConfigurationParams $mockConfig `
+                -DeployAMA -WorkspaceId $mockConfig.WorkspaceId -WorkspaceKey $mockConfig.WorkspaceKey
+            $result.Status | Should -Be "Failed"
+            $result.Error | Should -Be "Arc deployment failed: Install failed"
+            Should -Invoke Install-AMAExtension -Times 0 -Exactly
+            Should -Invoke Test-DeploymentHealth -Times 0 -Exactly
+            Should -Invoke Restore-ArcConfiguration -Times 1 -Exactly
+        }
+
+        It 'Should stop before DCR and validation when the AMA install reports failure' {
+            Mock Test-ArcPrerequisites { return @{ Success = $true } }
+            Mock Install-ArcAgent { return @{ Success = $true } }
+            Mock Install-AMAExtension { return @{ Success = $false; Error = 'Extension failed' } }
+            Mock Set-DataCollectionRules { return @{ Status = "Success" } }
+            Mock Test-DeploymentHealth { return @{ Success = $true } }
+            Mock Backup-ArcConfiguration { return @{ Path = "backup.json" } }
+            Mock Restore-ArcConfiguration { return $true }
+            Mock Write-Log { }
+
+            $result = Deploy-ArcAgent -ServerName 'TestServer' -ConfigurationParams $mockConfig `
+                -DeployAMA -WorkspaceId $mockConfig.WorkspaceId -WorkspaceKey $mockConfig.WorkspaceKey
+            $result.Status | Should -Be "Failed"
+            $result.Error | Should -Be "AMA deployment failed: Extension failed"
+            $result.AMADeployed | Should -Be $false
+            Should -Invoke Set-DataCollectionRules -Times 0 -Exactly
+            Should -Invoke Test-DeploymentHealth -Times 0 -Exactly
+            Should -Invoke Restore-ArcConfiguration -Times 1 -Exactly
+        }
+
         It 'Should deploy AMA when specified' {
             Mock Test-ArcPrerequisites { return @{ Success = $true } }
             Mock Install-ArcAgent { return @{ Success = $true } }
