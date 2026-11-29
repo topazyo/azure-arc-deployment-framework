@@ -55,9 +55,11 @@ BeforeAll {
     $script:GlobalView = New-Module -ScriptBlock { } -Function @()
 
     function Get-GlobalFunctionTable {
-        # Name -> script block of every global function.
+        # Name -> script block of every global function in this session. The Function:
+        # drive lists session state only; Get-Command would also list (and by exact
+        # name may import) commands of modules that are installed but not loaded.
         $table = @{}
-        foreach ($fn in (& $script:GlobalView { Get-Command -CommandType Function })) {
+        foreach ($fn in (& $script:GlobalView { Microsoft.PowerShell.Management\Get-ChildItem -Path Function:\ })) {
             $table[$fn.Name] = $fn.ScriptBlock
         }
         return $table
@@ -65,20 +67,31 @@ BeforeAll {
 
     function Restore-GlobalFunctionState {
         # Scope-qualified Remove-Item (Function:global:X) silently removes nothing, so
-        # remove the nearest visible definition until none is left, then put back the
-        # global definition recorded before the first Describe. Cmdlets are
-        # module-qualified because Test-Path, New-Item and Add-Content may still be
-        # stubbed when this runs.
+        # remove the nearest visible definition until none is left in session state,
+        # then put back the global definition recorded before the first Describe.
+        # Cmdlets are module-qualified because Test-Path, New-Item and Add-Content may
+        # still be stubbed when this runs. Every name is restored before any failure
+        # is reported, so one stuck name cannot leave the others stubbed.
+        if ($null -eq $script:GlobalFunctionsAtStart) {
+            throw 'The global function table was not recorded; the file-level BeforeAll failed.'
+        }
+        $failures = [System.Collections.Generic.List[string]]::new()
         foreach ($name in $script:OverriddenCommandNames) {
             $removed = 0
-            while (Microsoft.PowerShell.Core\Get-Command -Name $name -CommandType Function -ErrorAction SilentlyContinue) {
-                if ($removed -ge 10) { throw "Could not remove the function overrides of $name." }
-                Microsoft.PowerShell.Management\Remove-Item -Path "Function:\$name"
+            while ((Microsoft.PowerShell.Management\Test-Path -LiteralPath "Function:\$name") -and $removed -lt 10) {
+                Microsoft.PowerShell.Management\Remove-Item -LiteralPath "Function:\$name"
                 $removed++
+            }
+            if (Microsoft.PowerShell.Management\Test-Path -LiteralPath "Function:\$name") {
+                $failures.Add($name)
+                continue
             }
             if ($script:GlobalFunctionsAtStart.ContainsKey($name)) {
                 Microsoft.PowerShell.Management\Set-Item -Path "Function:global:$name" -Value $script:GlobalFunctionsAtStart[$name]
             }
+        }
+        if ($failures.Count -gt 0) {
+            throw "Could not remove the function overrides of: $($failures -join ', ')."
         }
     }
 
