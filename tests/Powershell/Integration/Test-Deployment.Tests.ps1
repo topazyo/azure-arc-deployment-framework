@@ -5,6 +5,13 @@ BeforeAll {
     . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\utils\Write-Log.ps1')
     . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\utils\New-RetryBlock.ps1')
 
+    # Deploy-ArcAgent.ps1 no longer defines canned-success fallbacks for these (AR-05,
+    # PR-32), and the module's not-implemented stubs are not visible to a dot-sourced
+    # test. Define the Mock targets here; each It mocks the ones its path reaches.
+    function Backup-ArcConfiguration { param([string]$ServerName) throw 'Backup-ArcConfiguration must be mocked.' }
+    function Restore-ArcConfiguration { param([string]$ServerName, [hashtable]$Backup) throw 'Restore-ArcConfiguration must be mocked.' }
+    function Install-ArcAgentInternal { param([string]$ServerName, [hashtable]$Config) throw 'Install-ArcAgentInternal must be mocked.' }
+
     # Mock configurations
     $mockConfig = @{
         WorkspaceId = "mock-workspace-id"
@@ -33,8 +40,9 @@ Describe 'Deploy-ArcAgent' {
                     )
                 } 
             }
-            Mock Install-ArcAgent { return @{ Success = $true } }
+            Mock Install-ArcAgentInternal { return @{ Success = $true } }
             Mock Test-DeploymentHealth { return @{ Success = $true } }
+            Mock Backup-ArcConfiguration { return @{ Path = "backup.json" } }
 
             $result = Deploy-ArcAgent -ServerName 'TestServer' -ConfigurationParams $mockConfig
             Should -Invoke Test-ArcPrerequisites -Times 1
@@ -58,7 +66,13 @@ Describe 'Deploy-ArcAgent' {
 
         It 'Should validate workspace credentials when deploying AMA' {
             Mock Test-ArcPrerequisites { return @{ Success = $true } }
-            
+            # The success path the first call took through the canned fallbacks, now explicit.
+            Mock Backup-ArcConfiguration { return @{ Path = "backup.json" } }
+            Mock Install-ArcAgentInternal { return @{ Success = $true } }
+            Mock Install-AMAExtension { return @{ Success = $true } }
+            Mock Set-DataCollectionRules { return @{ Status = "Success" } }
+            Mock Test-DeploymentHealth { return @{ Success = $true } }
+
             { Deploy-ArcAgent -ServerName 'TestServer' -DeployAMA -ConfigurationParams $mockConfig } | 
                 Should -Not -Throw
             
@@ -70,7 +84,7 @@ Describe 'Deploy-ArcAgent' {
     Context 'Deployment process' {
         It 'Should handle network errors gracefully' {
             Mock Test-ArcPrerequisites { return @{ Success = $true } }
-            Mock Install-ArcAgent { throw 'Network timeout' }
+            Mock Install-ArcAgentInternal { throw 'Network timeout' }
             Mock Backup-ArcConfiguration { return @{ Path = "backup.json" } }
             Mock Restore-ArcConfiguration { return $true }
 
@@ -81,7 +95,7 @@ Describe 'Deploy-ArcAgent' {
 
         It 'Should perform rollback on failure' {
             Mock Test-ArcPrerequisites { return @{ Success = $true } }
-            Mock Install-ArcAgent { throw 'Installation failed' }
+            Mock Install-ArcAgentInternal { throw 'Installation failed' }
             Mock Backup-ArcConfiguration { return @{ Path = "backup.json" } }
             Mock Restore-ArcConfiguration { return $true }
             Mock Write-Log { }
@@ -93,9 +107,7 @@ Describe 'Deploy-ArcAgent' {
 
         # AR-79: failure injection for the two install guards (Deploy-ArcAgent.ps1:206-208 and
         # :220-222). The Its above inject a throw, which bypasses the Success checks. These mock
-        # Install-ArcAgentInternal directly rather than the Install-ArcAgent it delegates to in
-        # the canned fallback (:76-84), which PR-32 deletes; PR-32 keeps the command name as a
-        # Mock target.
+        # Install-ArcAgentInternal directly; this file defines that Mock target in BeforeAll.
         It 'Should stop before AMA and validation when the Arc install reports failure' {
             Mock Test-ArcPrerequisites { return @{ Success = $true } }
             Mock Install-ArcAgentInternal { return @{ Success = $false; Error = 'Install failed' } }
@@ -137,10 +149,11 @@ Describe 'Deploy-ArcAgent' {
 
         It 'Should deploy AMA when specified' {
             Mock Test-ArcPrerequisites { return @{ Success = $true } }
-            Mock Install-ArcAgent { return @{ Success = $true } }
+            Mock Install-ArcAgentInternal { return @{ Success = $true } }
             Mock Install-AMAExtension { return @{ Success = $true } }
             Mock Set-DataCollectionRules { return @{ Status = "Success" } }
             Mock Test-DeploymentHealth { return @{ Success = $true } }
+            Mock Backup-ArcConfiguration { return @{ Path = "backup.json" } }
 
             $result = Deploy-ArcAgent -ServerName 'TestServer' `
                 -ConfigurationParams $mockConfig `
@@ -156,7 +169,7 @@ Describe 'Deploy-ArcAgent' {
     Context 'Post-deployment validation' {
         It 'Should validate Arc agent status' {
             Mock Test-ArcPrerequisites { return @{ Success = $true } }
-            Mock Install-ArcAgent { return @{ Success = $true } }
+            Mock Install-ArcAgentInternal { return @{ Success = $true } }
             Mock Test-DeploymentHealth { 
                 return @{
                     Success = $true
@@ -166,6 +179,7 @@ Describe 'Deploy-ArcAgent' {
                     )
                 }
             }
+            Mock Backup-ArcConfiguration { return @{ Path = "backup.json" } }
 
             $result = Deploy-ArcAgent -ServerName 'TestServer' -ConfigurationParams $mockConfig
             $result.Status | Should -Be "Success"
@@ -174,7 +188,7 @@ Describe 'Deploy-ArcAgent' {
 
         It 'Should validate AMA deployment when specified' {
             Mock Test-ArcPrerequisites { return @{ Success = $true } }
-            Mock Install-ArcAgent { return @{ Success = $true } }
+            Mock Install-ArcAgentInternal { return @{ Success = $true } }
             Mock Install-AMAExtension { return @{ Success = $true } }
             Mock Test-DeploymentHealth { 
                 return @{
@@ -186,6 +200,7 @@ Describe 'Deploy-ArcAgent' {
                     )
                 }
             }
+            Mock Backup-ArcConfiguration { return @{ Path = "backup.json" } }
 
             $result = Deploy-ArcAgent -ServerName 'TestServer' `
                 -ConfigurationParams $mockConfig `
@@ -201,7 +216,9 @@ Describe 'Deploy-ArcAgent' {
     Context 'Error handling and logging' {
         It 'Should log deployment steps' {
             Mock Test-ArcPrerequisites { return @{ Success = $true } }
-            Mock Install-ArcAgent { return @{ Success = $true } }
+            Mock Install-ArcAgentInternal { return @{ Success = $true } }
+            Mock Backup-ArcConfiguration { return @{ Path = "backup.json" } }
+            Mock Test-DeploymentHealth { return @{ Success = $true } }
             Mock Write-Log { }
 
             Deploy-ArcAgent -ServerName 'TestServer' -ConfigurationParams $mockConfig

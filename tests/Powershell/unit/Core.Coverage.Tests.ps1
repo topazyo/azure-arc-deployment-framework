@@ -1626,6 +1626,11 @@ Describe 'Deploy-ArcAgent.ps1 Coverage' {
             param([string]$ServerName, [switch]$ValidateAMA)
             @{ Success = $true; Status = 'Completed' }
         }
+        # Deploy-ArcAgent.ps1 no longer defines canned-success fallbacks for these (AR-05,
+        # PR-32); define the Mock targets here. Each It mocks the ones its path reaches.
+        function Backup-ArcConfiguration { param([string]$ServerName) throw 'Backup-ArcConfiguration must be mocked.' }
+        function Restore-ArcConfiguration { param([string]$ServerName, [hashtable]$Backup) throw 'Restore-ArcConfiguration must be mocked.' }
+        function Install-ArcAgentInternal { param([string]$ServerName, [hashtable]$Config) throw 'Install-ArcAgentInternal must be mocked.' }
     }
 
     BeforeEach {

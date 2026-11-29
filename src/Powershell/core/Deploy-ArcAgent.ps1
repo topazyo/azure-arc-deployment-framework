@@ -7,6 +7,11 @@ Coordinates prerequisite validation, backup handling, Arc agent installation, an
 optional AMA deployment while recording step-by-step deployment state for the
 target server.
 
+The Arc agent installation is not implemented in Cycle 1: Install-ArcAgentInternal,
+Backup-ArcConfiguration and Restore-ArcConfiguration fail closed, so an unmocked run
+reports Status 'Failed' instead of a false success. Use New-ArcDeployment to build the
+onboarding command for review.
+
 .PARAMETER ServerName
 Target server for deployment.
 
@@ -32,27 +37,6 @@ PSCustomObject
 Deploy-ArcAgent -ServerName 'SERVER01' -ConfigurationParams $config -DeployAMA -WorkspaceId '<workspace-id>' -WorkspaceKey '<workspace-key>'
 #>
 
-if (-not (Get-Command -Name Backup-ArcConfiguration -ErrorAction SilentlyContinue)) {
-    function Backup-ArcConfiguration {
-        param([string]$ServerName)
-        return @{ Path = "" }
-    }
-}
-
-if (-not (Get-Command -Name Restore-ArcConfiguration -ErrorAction SilentlyContinue)) {
-    function Restore-ArcConfiguration {
-        param([string]$ServerName, [hashtable]$Backup)
-        return $true
-    }
-}
-
-if (-not (Get-Command -Name Install-ArcAgent -ErrorAction SilentlyContinue)) {
-    function Install-ArcAgent {
-        param([string]$ServerName, [hashtable]$Config)
-        return @{ Success = $true }
-    }
-}
-
 if (-not (Get-Command -Name Install-AMAExtension -ErrorAction SilentlyContinue)) {
     function Install-AMAExtension {
         param([string]$ServerName, [string]$WorkspaceId, [string]$WorkspaceKey)
@@ -70,30 +54,6 @@ if (-not (Get-Command -Name Set-DataCollectionRules -ErrorAction SilentlyContinu
         }
 
         return @{ Status = "Success" }
-    }
-}
-
-if (-not (Get-Command -Name Install-ArcAgentInternal -ErrorAction SilentlyContinue)) {
-    function Install-ArcAgentInternal {
-        param([string]$ServerName, [hashtable]$Config)
-        if (Get-Command -Name Install-ArcAgent -ErrorAction SilentlyContinue) {
-            return Install-ArcAgent -ServerName $ServerName -Config $Config
-        }
-        return @{ Success = $true }
-    }
-}
-
-if (-not (Get-Command -Name Get-ArcAgentStatus -ErrorAction SilentlyContinue)) {
-    function Get-ArcAgentStatus {
-        param([string]$ServerName)
-        return @{ Status = 'Connected' }
-    }
-}
-
-if (-not (Get-Command -Name Test-ArcConnection -ErrorAction SilentlyContinue)) {
-    function Test-ArcConnection {
-        param([string]$ServerName)
-        return @{ Success = $true; Status = $true }
     }
 }
 
@@ -202,11 +162,13 @@ function Deploy-ArcAgent {
             }
 
             # Deploy Arc Agent
-            $arcDeployment = Install-ArcAgentInternal -ServerName $ServerName -Config $ConfigurationParams
-            if (-not $arcDeployment.Success) {
-                throw "Arc deployment failed: $($arcDeployment.Error)"
+            if ($PSCmdlet.ShouldProcess($ServerName, "Install Azure Arc agent")) {
+                $arcDeployment = Install-ArcAgentInternal -ServerName $ServerName -Config $ConfigurationParams
+                if (-not $arcDeployment.Success) {
+                    throw "Arc deployment failed: $($arcDeployment.Error)"
+                }
+                $deploymentState.Steps += @{ Name = "ArcInstallation"; Status = "Success" }
             }
-            $deploymentState.Steps += @{ Name = "ArcInstallation"; Status = "Success" }
 
             # Deploy AMA if requested
             if ($DeployAMA) {
