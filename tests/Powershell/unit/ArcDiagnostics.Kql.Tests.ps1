@@ -8,7 +8,7 @@ BeforeAll {
 
     # Az.OperationalInsights need not be installed. Give the module its own stub with the
     # real parameter names: a module-scope function shadows any global or Az definition, and
-    # Mock -ModuleName replaces it. It is removed in AfterAll (and dies with the module).
+    # Mock -ModuleName replaces it. AfterAll removes it and fails loudly if it is still there.
     InModuleScope $script:ModuleName {
         function script:Invoke-AzOperationalInsightsQuery {
             param([string]$WorkspaceId, [string]$Query)
@@ -23,7 +23,11 @@ BeforeAll {
 
 AfterAll {
     InModuleScope $script:ModuleName {
-        Remove-Item -Path Function:\Invoke-AzOperationalInsightsQuery -ErrorAction SilentlyContinue
+        Remove-Item -Path Function:\Invoke-AzOperationalInsightsQuery
+    }
+    $left = InModuleScope $script:ModuleName {
+        Get-Command Invoke-AzOperationalInsightsQuery -CommandType Function -ErrorAction SilentlyContinue |
+            Where-Object { "$($_.ScriptBlock)" -match 'test stub: mock it' }
     }
     if ($script:SavedLogPath) {
         Set-Variable -Scope Global -Name AzureArcFramework_LogPath -Value $script:SavedLogPath.Value
@@ -31,6 +35,7 @@ AfterAll {
     else {
         Remove-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue
     }
+    if ($left) { throw 'The module-scoped Invoke-AzOperationalInsightsQuery test stub was not removed.' }
 }
 
 Describe 'Get-DataCollectionStatus query input (N-4)' {
@@ -48,15 +53,20 @@ Describe 'Get-DataCollectionStatus query input (N-4)' {
         @{ Case = 'an empty name'; Name = '' }
         @{ Case = 'a leading hyphen'; Name = '-SRV01' }
         @{ Case = 'a name longer than 253 characters'; Name = 'a' * 254 }
+        @{ Case = 'a non-ASCII letter that folds to an ASCII one'; Name = "SRV$([char]0x212A)01" }
     ) {
-        $result = InModuleScope $script:ModuleName -Parameters @{ Name = $Name } {
+        $out = InModuleScope $script:ModuleName -Parameters @{ Name = $Name } {
             param($Name)
             Get-DataCollectionStatus -ServerName $Name -WorkspaceId 'ws-test'
-        } 3>$null
+        } 3>&1
+        $warnings = @($out | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+        $result = $out | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] }
 
         $result.Status | Should -Be 'Error'
         $result.Message | Should -Match 'not a valid host name'
         Should -Invoke Invoke-AzOperationalInsightsQuery -ModuleName $script:ModuleName -Times 0 -Exactly
+        $warnings.Count | Should -Be 1
+        if ($Name) { $warnings[0].Message.Contains($Name) | Should -BeFalse }
     }
 
     It 'queries a valid host name as an exact string literal' {
@@ -68,6 +78,29 @@ Describe 'Get-DataCollectionStatus query input (N-4)' {
         Should -Invoke Invoke-AzOperationalInsightsQuery -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
             $WorkspaceId -eq 'ws-test' -and $Query -match "\| where Computer == 'SRV-01\.contoso\.com'\r?\n"
         }
+    }
+
+    It 'accepts a host name of exactly 253 characters' {
+        $result = InModuleScope $script:ModuleName {
+            Get-DataCollectionStatus -ServerName ('a' * 253) -WorkspaceId 'ws-test'
+        }
+
+        $result.Status | Should -Be 'Active'
+        Should -Invoke Invoke-AzOperationalInsightsQuery -ModuleName $script:ModuleName -Times 1 -Exactly
+    }
+}
+
+Describe 'ConvertTo-KqlStringLiteralValue (N-4 defence in depth)' {
+    It 'escapes the backslash before the quote' {
+        # Kusto escapes with a backslash, so "a'b\c" must become "a\'b\\c". Escaping the
+        # quote first would give "a\\'b\\c", which closes the literal after "a\\".
+        InModuleScope $script:ModuleName { ConvertTo-KqlStringLiteralValue -Value "a'b\c" } |
+            Should -BeExactly "a\'b\\c"
+    }
+
+    It 'leaves a host name unchanged' {
+        InModuleScope $script:ModuleName { ConvertTo-KqlStringLiteralValue -Value 'SRV-01.contoso.com' } |
+            Should -BeExactly 'SRV-01.contoso.com'
     }
 }
 
@@ -100,10 +133,13 @@ Describe 'Start-ArcDiagnostics with a crafted server name (N-4)' {
     It 'reports the data-collection section as an error and never runs the query' {
         # The export file name is also built from -ServerName, so this name makes the export
         # fail (a separate finding for PR-38); only the query section is asserted here.
-        $result = Start-ArcDiagnostics -ServerName "SRV01' | where 1==1 //" -WorkspaceId 'ws-test' -OutputPath $TestDrive 3>$null
+        $out = Start-ArcDiagnostics -ServerName "SRV01' | where 1==1 //" -WorkspaceId 'ws-test' -OutputPath $TestDrive 3>&1
+        $warnings = @($out | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
+        $result = $out | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] }
 
         $result.AMAStatus.DataCollection.Status | Should -Be 'Error'
         $result.AMAStatus.DataCollection.Message | Should -Not -Match 'where 1==1'
+        @($warnings | Where-Object { $_.Message -match 'where 1==1' }).Count | Should -Be 0
         Should -Invoke Invoke-AzOperationalInsightsQuery -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 }
