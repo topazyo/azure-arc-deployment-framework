@@ -1,8 +1,11 @@
 BeforeAll {
-    # Start-ArcDiagnostics points $global:AzureArcFramework_LogPath at its relative
-    # .\Diagnostics default when the global is unset, and Write-Log honours that global,
-    # so these calls (none pass -OutputPath) would log into the working directory.
-    # Point the global into TestDrive for this file and restore it in AfterAll.
+    # None of these calls pass -OutputPath. With $global:AzureArcFramework_LogPath unset,
+    # Start-ArcDiagnostics.ps1:50-55 throws ("Cannot bind argument to parameter 'Path'
+    # because it is null": Resolve-Path on a missing .\Diagnostics returns $null), so run
+    # alone this file failed every test; it passed in the full suite only because earlier
+    # files had set the global. Point the global into TestDrive for this file and restore
+    # it in AfterAll. Keep this after PR-38 fixes that src path: otherwise the global
+    # would point at the relative .\Diagnostics default, which Write-Log honours.
     $script:SavedFrameworkLogGlobals = @{}
     foreach ($name in 'AzureArcFramework_LogPath', 'AzureArcFramework_LogLevel') {
         $saved = Get-Variable -Scope Global -Name $name -ErrorAction SilentlyContinue
