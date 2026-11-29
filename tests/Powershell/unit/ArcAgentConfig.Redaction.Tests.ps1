@@ -23,7 +23,8 @@ Describe 'Get-ArcAgentConfig secret redaction (AR-56)' {
         # Keep this list identical to the -ForEach rows below.
         $members = [ordered]@{}
         foreach ($name in 'apiKey', 'clientSecret', 'adminPassword', 'passphrase', 'dbPwd',
-            'credentials', 'accessToken', 'connectionString', 'certificate', 'sharedAccessSignature') {
+            'credentials', 'creds', 'accessToken', 'bearer', 'authorization', 'clientAssertion',
+            'connectionString', 'certificate', 'sharedAccessSignature', 'protectedSettings', 'sasUri', 'sasUrl') {
             $members[$name] = "$s-m-$($name.ToLowerInvariant())"
         }
 
@@ -109,10 +110,17 @@ Describe 'Get-ArcAgentConfig secret redaction (AR-56)' {
             @{ Name = 'passphrase' }
             @{ Name = 'dbPwd' }
             @{ Name = 'credentials' }
+            @{ Name = 'creds' }
             @{ Name = 'accessToken' }
+            @{ Name = 'bearer' }
+            @{ Name = 'authorization' }
+            @{ Name = 'clientAssertion' }
             @{ Name = 'connectionString' }
             @{ Name = 'certificate' }
             @{ Name = 'sharedAccessSignature' }
+            @{ Name = 'protectedSettings' }
+            @{ Name = 'sasUri' }
+            @{ Name = 'sasUrl' }
         ) {
             $script:Result.ParsedConfig.ExtensionConfig.members.$Name | Should -BeExactly $script:Redacted
             $script:Json | Should -Not -Match "$($script:Sentinel)-m-$($Name.ToLowerInvariant())"

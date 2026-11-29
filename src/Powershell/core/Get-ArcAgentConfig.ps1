@@ -256,9 +256,10 @@ function Get-ArcAgentConfig {
 Redacts secret-bearing values in a parsed agent configuration object.
 
 .DESCRIPTION
-Walks the objects and arrays that ConvertFrom-Json returns, at any depth. A property or key whose
-name matches the secret-name pattern has its whole value, including any
-subtree, replaced with '*** REDACTED ***'. A secret stored under a name the
+Walks the objects and arrays that ConvertFrom-Json returns, at any depth. A
+property whose name matches the secret-name pattern has its whole value,
+including any subtree, replaced with '*** REDACTED ***'. Dictionaries
+(ConvertFrom-Json -AsHashtable) are not supported. A secret stored under a name the
 pattern does not match is not redacted.
 
 .PARAMETER InputObject
@@ -272,7 +273,8 @@ function ConvertTo-RedactedArcConfig {
         $InputObject
     )
 
-    $secretNamePattern = 'key|secret|password|passphrase|pwd|credential|token|connectionstring|certificate|signature'
+    # No bare 'pass': it would match proxy 'bypass' lists.
+    $secretNamePattern = 'key|secret|password|passphrase|pwd|credential|creds|token|bearer|authorization|assertion|connectionstring|certificate|signature|protectedsettings|sasuri|sasurl'
 
     if ($null -eq $InputObject -or $InputObject -is [string] -or $InputObject -is [System.ValueType]) {
         return $InputObject
