@@ -1,4 +1,15 @@
 BeforeAll {
+    # Start-ArcDiagnostics points $global:AzureArcFramework_LogPath at its relative
+    # .\Diagnostics default when the global is unset, and Write-Log honours that global,
+    # so these calls (none pass -OutputPath) would log into the working directory.
+    # Point the global into TestDrive for this file and restore it in AfterAll.
+    $script:SavedFrameworkLogGlobals = @{}
+    foreach ($name in 'AzureArcFramework_LogPath', 'AzureArcFramework_LogLevel') {
+        $saved = Get-Variable -Scope Global -Name $name -ErrorAction SilentlyContinue
+        if ($saved) { $script:SavedFrameworkLogGlobals[$name] = $saved.Value }
+    }
+    $global:AzureArcFramework_LogPath = Join-Path $TestDrive 'ArcDiagnostics.log'
+
     Import-Module (Join-Path $PSScriptRoot '..\..\..\src\Powershell\AzureArcFramework.psd1') -Force
     . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\core\Start-ArcDiagnostics.ps1')
     . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\utils\Write-Log.ps1')
@@ -35,6 +46,17 @@ BeforeAll {
     Mock Get-AMAConfig { @{ Version = "1.0" } }
     Mock Get-DataCollectionStatus { @{ Status = "Active"; LastHeartbeat = (Get-Date) } }
     Mock Get-DCRAssociationStatus { @{ State = "Enabled" } }
+}
+
+AfterAll {
+    foreach ($name in 'AzureArcFramework_LogPath', 'AzureArcFramework_LogLevel') {
+        if ($script:SavedFrameworkLogGlobals.ContainsKey($name)) {
+            Set-Variable -Scope Global -Name $name -Value $script:SavedFrameworkLogGlobals[$name]
+        }
+        elseif (Get-Variable -Scope Global -Name $name -ErrorAction SilentlyContinue) {
+            Remove-Variable -Scope Global -Name $name
+        }
+    }
 }
 
 Describe 'Start-ArcDiagnostics' {
