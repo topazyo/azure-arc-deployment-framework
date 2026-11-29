@@ -35,17 +35,28 @@ function Write-FrameworkLog {
         [string]$Message,
         [Parameter()]
         [ValidateSet('Information', 'Info', 'INFO', 'Warning', 'Warn', 'WARN', 'WARNING', 'Error', 'ERROR', 'Fatal', 'FATAL', 'Debug', 'DEBUG', 'Verbose', 'VERBOSE')]
-        [string]$Level = ($global:AzureArcFramework_LogLevel | Get-Variable -ErrorAction SilentlyContinue -ValueOnly),
+        [string]$Level = $null,
         [Parameter()]
         [string]$Component = 'General',
         [Parameter()]
         [Alias('Path')]
-        [string]$LogPath = ($global:AzureArcFramework_LogPath | Get-Variable -ErrorAction SilentlyContinue -ValueOnly),
+        [string]$LogPath = $null,
         [Parameter()]
         [switch]$PassThru
     )
 
     begin {
+        # Precedence: explicit argument, then $global:AzureArcFramework_LogLevel /
+        # _LogPath, then (path only) a caller-scope $LogPath, then the defaults below.
+        # Get-Variable reads the globals without failing when they are unset, which a
+        # direct $global: reference does under the module's StrictMode.
+        if ([string]::IsNullOrEmpty($Level)) {
+            $Level = Get-Variable -Scope Global -Name AzureArcFramework_LogLevel -ValueOnly -ErrorAction SilentlyContinue
+        }
+        if ([string]::IsNullOrEmpty($LogPath)) {
+            $LogPath = Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ValueOnly -ErrorAction SilentlyContinue
+        }
+
         # Prefer a caller-provided $LogPath variable (common in script-style tools) if no path was passed
         if ([string]::IsNullOrEmpty($LogPath)) {
             $callerLogPath = Get-Variable -Name LogPath -Scope 1 -ErrorAction SilentlyContinue
