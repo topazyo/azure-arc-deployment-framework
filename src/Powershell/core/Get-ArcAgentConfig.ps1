@@ -14,7 +14,10 @@ Target server to inspect.
 Controls whether the result includes basic, detailed, or full supporting data.
 
 .PARAMETER IncludeSecrets
-Returns sensitive configuration values without redaction.
+Returns the raw configuration file text in ConfigFiles and parsed values
+without redaction. Without it, ConfigFiles holds only each file's path, text
+length and SHA-256, and parsed values whose names look secret-bearing are
+redacted. No in-module caller passes it; never log its output.
 
 .PARAMETER AsObject
 Returns the parsed agent configuration object instead of the full wrapper.
@@ -93,12 +96,33 @@ function Get-ArcAgentConfig {
                 } else { $null }
             }
 
-            # Read configuration files
+            # Read configuration files. The raw text stays in this local table: the
+            # returned ConfigFiles carries it only with -IncludeSecrets, because callers
+            # embed the whole result in diagnostics exports (AR-56).
+            $rawConfigContent = @{}
             foreach ($configFile in $configPaths.GetEnumerator()) {
                 if (Test-Path $configFile.Value) {
                     try {
                         $content = Get-Content -Path $configFile.Value -Raw -ErrorAction Stop
-                        $configResult.ConfigFiles[$configFile.Key] = $content
+                        $rawConfigContent[$configFile.Key] = $content
+                        if ($IncludeSecrets) {
+                            $configResult.ConfigFiles[$configFile.Key] = $content
+                        }
+                        else {
+                            # Hash of the text as read (UTF-8), not the on-disk file hash.
+                            $sha256 = [System.Security.Cryptography.SHA256]::Create()
+                            try {
+                                $hashBytes = $sha256.ComputeHash([System.Text.Encoding]::UTF8.GetBytes([string]$content))
+                            }
+                            finally {
+                                $sha256.Dispose()
+                            }
+                            $configResult.ConfigFiles[$configFile.Key] = @{
+                                Path = $configFile.Value
+                                Length = ([string]$content).Length
+                                ContentSha256 = -join ($hashBytes | ForEach-Object { $_.ToString('x2') })
+                            }
+                        }
                         $configResult.ConfigFound = $true
                     }
                     catch {
@@ -110,25 +134,27 @@ function Get-ArcAgentConfig {
                 }
             }
 
-            # Parse JSON configuration files
-            foreach ($configFile in $configResult.ConfigFiles.GetEnumerator()) {
-                if ($configFile.Value -notmatch "Error|not found") {
-                    try {
-                        $parsedConfig = $configFile.Value | ConvertFrom-Json -ErrorAction Stop
+            # Parse the files that were read
+            foreach ($configFile in $rawConfigContent.GetEnumerator()) {
+                try {
+                    $parsedConfig = $configFile.Value | ConvertFrom-Json -ErrorAction Stop
 
-                        # Remove secrets if not requested
-                        if (-not $IncludeSecrets -and $configFile.Key -eq 'AgentConfig') {
-                            if ($parsedConfig.PSObject.Properties.Name -contains 'authentication') {
-                                $parsedConfig.authentication.PSObject.Properties |
-                                    Where-Object { $_.Name -match 'key|secret|password|credential' } |
-                                    ForEach-Object { $_.Value = '*** REDACTED ***' }
-                            }
-                        }
-
-                        $configResult.ParsedConfig[$configFile.Key] = $parsedConfig
+                    # Remove secrets from every file, at any depth, if not requested
+                    if (-not $IncludeSecrets) {
+                        $parsedConfig = ConvertTo-RedactedArcConfig -InputObject $parsedConfig
                     }
-                    catch {
-                        $configResult.ParsedConfig[$configFile.Key] = "Error parsing JSON: $_"
+
+                    $configResult.ParsedConfig[$configFile.Key] = $parsedConfig
+                }
+                catch {
+                    # The parser's message can quote the malformed text (Windows PowerShell 5.1:
+                    # "Invalid JSON primitive: <token>"; PowerShell 7: the property path), so
+                    # the default output keeps only the exception type.
+                    $configResult.ParsedConfig[$configFile.Key] = if ($IncludeSecrets) {
+                        "Error parsing JSON: $_"
+                    }
+                    else {
+                        "Error parsing JSON ($($_.Exception.GetType().Name))"
                     }
                 }
             }
@@ -223,6 +249,49 @@ function Get-ArcAgentConfig {
 
         return [PSCustomObject]$configResult
     }
+}
+
+<#
+.SYNOPSIS
+Redacts secret-bearing values in a parsed agent configuration object.
+
+.DESCRIPTION
+Walks the objects and arrays that ConvertFrom-Json returns, at any depth. A property or key whose
+name matches the secret-name pattern has its whole value, including any
+subtree, replaced with '*** REDACTED ***'. A secret stored under a name the
+pattern does not match is not redacted.
+
+.PARAMETER InputObject
+Parsed configuration (ConvertFrom-Json output). Objects are changed in place.
+#>
+function ConvertTo-RedactedArcConfig {
+    [CmdletBinding()]
+    param (
+        [Parameter()]
+        [AllowNull()]
+        $InputObject
+    )
+
+    $secretNamePattern = 'key|secret|password|passphrase|pwd|credential|token|connectionstring|certificate|signature'
+
+    if ($null -eq $InputObject -or $InputObject -is [string] -or $InputObject -is [System.ValueType]) {
+        return $InputObject
+    }
+
+    if ($InputObject -is [System.Collections.IEnumerable]) {
+        # The leading comma keeps a one-element or empty array an array.
+        return , @(foreach ($item in $InputObject) { ConvertTo-RedactedArcConfig -InputObject $item })
+    }
+
+    foreach ($property in @($InputObject.PSObject.Properties)) {
+        if ($property.Name -match $secretNamePattern) {
+            $property.Value = '*** REDACTED ***'
+        }
+        else {
+            $property.Value = ConvertTo-RedactedArcConfig -InputObject $property.Value
+        }
+    }
+    return $InputObject
 }
 
 <#
