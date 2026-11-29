@@ -41,11 +41,58 @@ if (-not $Global:MockedWriteLogMessages) { $Global:MockedWriteLogMessages = [Sys
 Write-Host "DEBUG Raw Drift Path=$Global:ConfigurationDriftScriptPath"
 Write-Host "DEBUG Raw RP Path=$Global:ResourceProviderScriptPath"
 
+# The Describes below replace commands with global functions, which would otherwise
+# shadow the real cmdlets in every test file that runs after this one. Record the
+# global command table before they run; each of them restores it in AfterAll, and the
+# last Describe checks that the table is as this file found it.
+BeforeAll {
+    $script:OverriddenCommandNames = @('Write-Log', 'Get-ItemProperty', 'Get-Service', 'Get-NetFirewallRule',
+        'auditpol', 'Get-Module', 'Get-AzContext', 'Set-AzContext', 'Get-AzResourceProvider', 'Add-Content',
+        'Test-Path', 'New-Item')
+    # Code in a module resolves commands through the module and global scopes only, so
+    # this sees the global table a later test file sees, not this file's script-scope
+    # "must be mocked" stubs.
+    $script:GlobalView = New-Module -ScriptBlock { } -Function @()
+
+    function Get-GlobalFunctionTable {
+        # Name -> script block of every global function.
+        $table = @{}
+        foreach ($fn in (& $script:GlobalView { Get-Command -CommandType Function })) {
+            $table[$fn.Name] = $fn.ScriptBlock
+        }
+        return $table
+    }
+
+    function Restore-GlobalFunctionState {
+        # Scope-qualified Remove-Item (Function:global:X) silently removes nothing, so
+        # remove the nearest visible definition until none is left, then put back the
+        # global definition recorded before the first Describe. Cmdlets are
+        # module-qualified because Test-Path, New-Item and Add-Content may still be
+        # stubbed when this runs.
+        foreach ($name in $script:OverriddenCommandNames) {
+            $removed = 0
+            while (Microsoft.PowerShell.Core\Get-Command -Name $name -CommandType Function -ErrorAction SilentlyContinue) {
+                if ($removed -ge 10) { throw "Could not remove the function overrides of $name." }
+                Microsoft.PowerShell.Management\Remove-Item -Path "Function:\$name"
+                $removed++
+            }
+            if ($script:GlobalFunctionsAtStart.ContainsKey($name)) {
+                Microsoft.PowerShell.Management\Set-Item -Path "Function:global:$name" -Value $script:GlobalFunctionsAtStart[$name]
+            }
+        }
+    }
+
+    $script:GlobalFunctionsAtStart = Get-GlobalFunctionTable
+}
+
 Describe 'Get-ValidationStep.ps1 Tests' {
     BeforeAll {
         $script:ScriptPathGetValidation = $Global:GetValidationStepScriptPath
         . $script:ScriptPathGetValidation
     }
+
+    # BeforeEach below replaces Write-Log with a global function.
+    AfterAll { Restore-GlobalFunctionState }
 
     BeforeEach {
         $Global:MockedWriteLogMessages.Clear()
@@ -114,6 +161,9 @@ Describe 'Test-ConfigurationDrift.ps1 Tests' {
         $script:ScriptPath = $Global:ConfigurationDriftScriptPath
         Write-Host "DEBUG Drift ScriptPath=$script:ScriptPath"
     }
+
+    # BeforeEach and some Its below replace commands with global functions.
+    AfterAll { Restore-GlobalFunctionState }
 
     # Define expected values based on Test-ConfigurationDrift.ps1's hardcoded checks
     $ExpectedValues = @{
@@ -407,41 +457,10 @@ Describe 'Test-ResourceProviderStatus.ps1 Tests' {
         Write-Host "DEBUG ResourceProvider ScriptPath=$script:ScriptPathResourceProvider"
         $script:mockSubscriptionId = "mock-subscription-id-from-registry"
         $script:mockResourceGroupName = "mock-rg-from-registry"
-
-        # BeforeEach (and some Its) replace these commands with global and script
-        # functions. Record the global definitions that exist now so AfterAll can put
-        # back exactly these; otherwise the stubs shadow the real cmdlets in every test
-        # file that runs later. Code in a module resolves commands through the module
-        # and global scopes only, so this reads the global layer and not this file's
-        # script-scope "must be mocked" stubs.
-        $script:RPOverriddenCommands = @('Get-Module', 'Get-AzContext', 'Set-AzContext', 'Get-ItemProperty',
-            'Get-AzResourceProvider', 'Write-Log', 'Add-Content', 'Test-Path', 'New-Item')
-        $globalView = New-Module -ScriptBlock { } -Function @()
-        $script:RPSavedGlobalFunctions = @{}
-        foreach ($name in $script:RPOverriddenCommands) {
-            $existing = & $globalView { param($Name) Get-Command -Name $Name -CommandType Function -ErrorAction SilentlyContinue } $name
-            if ($existing) { $script:RPSavedGlobalFunctions[$name] = $existing.ScriptBlock }
-        }
     }
 
-    AfterAll {
-        # Remove every function layer (script and global) named like an overridden
-        # command, then restore the saved global definitions. Scope-qualified
-        # Remove-Item (Function:global:X) silently removes nothing, so remove the
-        # nearest visible definition until none is left. Cmdlets are module-qualified
-        # because Test-Path, New-Item and Add-Content are still stubbed here.
-        foreach ($name in $script:RPOverriddenCommands) {
-            $removed = 0
-            while (Microsoft.PowerShell.Core\Get-Command -Name $name -CommandType Function -ErrorAction SilentlyContinue) {
-                if ($removed -ge 10) { throw "Could not remove the function overrides of $name." }
-                Microsoft.PowerShell.Management\Remove-Item -Path "Function:\$name"
-                $removed++
-            }
-            if ($script:RPSavedGlobalFunctions.ContainsKey($name)) {
-                Microsoft.PowerShell.Management\Set-Item -Path "Function:global:$name" -Value $script:RPSavedGlobalFunctions[$name]
-            }
-        }
-    }
+    # BeforeEach and some Its below replace commands with global functions.
+    AfterAll { Restore-GlobalFunctionState }
 
     $defaultRequiredProviders = @('Microsoft.HybridCompute', 'Microsoft.GuestConfiguration', 'Microsoft.AzureArcData', 'Microsoft.Insights', 'Microsoft.Security')
     $Global:DefaultRequiredProviders = $defaultRequiredProviders
@@ -588,24 +607,18 @@ Describe 'Test-ResourceProviderStatus.ps1 Tests' {
     }
 }
 
-# Runs after the Describe above (same file, declaration order). That Describe replaces
-# cmdlets with global functions; test files that run later must get the real commands.
-Describe 'Validation.Tests.ps1 leaves no global command overrides behind' {
-    BeforeAll {
-        # Code in a module resolves commands through the module and global scopes
-        # only, so this sees exactly what a later test file would see.
-        $script:GlobalView = New-Module -ScriptBlock { } -Function @()
-    }
-
-    It 'leaves no global function named <_>' -ForEach @(
-        'Get-Module', 'Get-AzContext', 'Set-AzContext', 'Get-ItemProperty',
-        'Get-AzResourceProvider', 'Add-Content', 'Test-Path', 'New-Item') {
-        $leaked = & $script:GlobalView { param($Name) Get-Command -Name $Name -CommandType Function -ErrorAction SilentlyContinue } $_
-        $leaked | Should -BeNullOrEmpty
-    }
-
-    It 'restores the global Write-Log that existed before the resource-provider tests' {
-        $globalWriteLog = & $script:GlobalView { Get-Command -Name Write-Log -CommandType Function -ErrorAction SilentlyContinue }
-        "$($globalWriteLog.ScriptBlock)" | Should -Not -Match 'RP_STATUS_LOG'
+# Runs after every Describe above (declaration order). Compares every global function,
+# not only the names this file is known to override, so a new override without a
+# restore fails here instead of in whichever test file happens to run next.
+Describe 'Validation.Tests.ps1 leaves the global command table as it found it' {
+    It 'has the same global functions, with the same definitions, as before its first Describe' {
+        $now = Get-GlobalFunctionTable
+        $names = @(@($script:GlobalFunctionsAtStart.Keys) + @($now.Keys) | Sort-Object -Unique)
+        $changed = foreach ($name in $names) {
+            $before = $script:GlobalFunctionsAtStart[$name]
+            $after = $now[$name]
+            if (($null -eq $before) -ne ($null -eq $after) -or "$before" -ne "$after") { $name }
+        }
+        @($changed) -join ', ' | Should -Be ''
     }
 }
