@@ -2097,8 +2097,8 @@ Describe 'Start-ArcTroubleshooter.ps1 Coverage' {
 # this BeforeAll, remove the tag, and add `$result.Status | Should -Be
 # 'Completed'`; until the test loads the file, the It stays red. It must also
 # keep this It hermetic: mock the host readers and remoting the real function
-# uses, and give it a TestDrive baseline and log path (the script version logs
-# to .\Logs\drift.log by default).
+# uses, and give it a TestDrive baseline and log path (the script version's
+# -LogPath defaults to C:\ProgramData\AzureArcFramework\Logs\ConfigurationDrift.log).
 Describe 'Start-ArcTroubleshooter.ps1 drift step without a test stub (AR-12)' {
     BeforeAll {
         . (Join-Path $script:SrcRoot 'core\Start-ArcTroubleshooter.ps1')
