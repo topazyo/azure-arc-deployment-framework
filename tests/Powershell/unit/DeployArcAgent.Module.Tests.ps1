@@ -74,10 +74,11 @@ Describe 'Deploy-ArcAgent in module mode' {
         Mock Backup-ArcConfiguration -ModuleName $script:ModuleName { @{ Id = 'backup-without-path' } }
         Mock Install-ArcAgentInternal -ModuleName $script:ModuleName { @{ Success = $false; Error = 'install failed' } }
 
-        $result = Deploy-ArcAgent -ServerName 'TEST-SRV.invalid'
+        $result = Deploy-ArcAgent -ServerName 'TEST-SRV.invalid' -WarningVariable warnings 3>$null
         $result.Status | Should -Be 'Failed'
         $result.Error | Should -Be 'Arc deployment failed: install failed'
         Should -Invoke Restore-ArcConfiguration -ModuleName $script:ModuleName -Times 0 -Exactly
+        @($warnings | ForEach-Object { "$_" }) | Should -Contain 'Deployment failed. The backup has no restorable Path; rollback skipped.'
     }
 
     # AR-115: the data collection rules must get the same workspace ID as the AMA install,

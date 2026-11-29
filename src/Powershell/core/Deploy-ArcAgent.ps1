@@ -222,6 +222,9 @@ function Deploy-ArcAgent {
                 $rollback = Restore-ArcConfiguration -ServerName $ServerName -Backup $backup
                 $deploymentState.Rollback = $rollback
             }
+            elseif ($null -ne $backup) {
+                Write-Warning "Deployment failed. The backup has no restorable Path; rollback skipped."
+            }
 
             Write-Log -Message "Deployment failed: $($deploymentState.Error)" -Level "Error"
 
