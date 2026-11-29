@@ -164,6 +164,16 @@ jobs:
             -WatchRoot $env:TEMP, $frameworkData `
             -ResidualRoot (Join-Path $frameworkData 'Logs')
 
+      - name: Check for new weak Pester tests
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          # Parse-only ratchet (AR-81); it never runs the tests. Fails when an It
+          # with no assertion, or with only weak ones (-Not -BeNullOrEmpty,
+          # -Not -Throw, ...), is not in the baseline, or when a baseline entry is
+          # stale. Lower the baseline with Test-WeakIt.ps1 -Update in the same PR.
+          ./tests/Powershell/_support/Test-WeakIt.ps1
+
       - name: Upload PowerShell test results
         uses: actions/upload-artifact@v4
         if: always()
