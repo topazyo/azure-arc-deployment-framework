@@ -200,8 +200,9 @@ Describe 'Module mode: Invoke-AIPatternAnalysis' {
         Get-EmbeddedErrorText $script:P.Object | Should -Be ''
         $script:P.Object.LogSource | Should -BeLike '*\app.log'
     }
-    # KnownDefect AR-14. Fixed by PR-30.
-    It 'does not fail on unset framework log globals' -Tag 'KnownDefect' {
+    # No AR-14 tag here: with a readable log file this export completes with the log
+    # globals unset (CI run 46216538433); AR-14 showed only on an error path.
+    It 'does not fail on unset framework log globals' {
         "$($script:S.Result.Message)" | Should -Not -Match $script:Ar14Pattern
     }
 }
