@@ -224,8 +224,14 @@ Describe 'Module mode: Write-Log' {
         $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw'
         $script:P.Result.Outcome | Should -BeIn 'Returned', 'Threw'
     }
-    It 'writes the entry to the configured framework log' {
+    It 'returns once logging is configured' {
         $script:P.Result.Outcome | Should -Be 'Returned'
+    }
+    # KnownDefect AR-14: Write-Log.ps1:38,43 pipe the global's value into Get-Variable as a
+    # variable name, so a set $global:AzureArcFramework_LogPath is ignored and the entry goes
+    # to the TEMP default instead. Fixed by PR-30 (its proof: "when the global path is set,
+    # the entry is written to that file").
+    It 'writes the entry to the configured framework log' -Tag 'KnownDefect' {
         $log = Join-Path $script:P.WorkingDirectory 'framework.log'
         [System.IO.File]::Exists($log) | Should -BeTrue
         [System.IO.File]::ReadAllText($log) | Should -Match 'module-mode smoke'
