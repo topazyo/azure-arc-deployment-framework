@@ -24,7 +24,7 @@ $script:ModuleModeCalls = [ordered]@{
     'Start-ArcRemediation'            = "Start-ArcRemediation -ServerName 'TEST-SRV.invalid' -AnalysisResults @([pscustomobject]@{ Category = 'Smoke'; Severity = 'Low' }) -WhatIf"
     'Test-DeploymentHealth'           = "Test-DeploymentHealth -ServerName 'TEST-SRV.invalid'"
     'Start-AIEnhancedTroubleshooting' = "Start-AIEnhancedTroubleshooting -ServerName 'TEST-SRV.invalid' -WhatIf"
-    'Invoke-AIPatternAnalysis'        = "`$null = New-Item -ItemType Directory -Path 'logs' -Force; Invoke-AIPatternAnalysis -LogPath (Join-Path (Get-Location).Path 'logs')"
+    'Invoke-AIPatternAnalysis'        = "Set-Content -Path 'app.log' -Value '2026-01-01 00:00:00 INFO smoke'; Invoke-AIPatternAnalysis -LogPath (Join-Path (Get-Location).Path 'app.log')"
     'Get-PredictiveInsights'          = "Get-PredictiveInsights -ServerName 'TEST-SRV.invalid' -PythonExecutable (Join-Path (Get-Location).Path 'no-such-python.exe') -TimeoutSeconds 10 -MaxRetries 0"
     'Write-Log'                       = "Write-Log -Message 'module-mode smoke'"
     'New-RetryBlock'                  = "New-RetryBlock -ScriptBlock { 42 } -RetryCount 0 -RetryDelaySeconds 0"

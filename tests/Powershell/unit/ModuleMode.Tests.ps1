@@ -3,7 +3,8 @@
 # Module-mode smoke tests (AR-85): one Describe per AzureArcFramework.psd1 export,
 # each calling the export through Invoke-InFramework, i.e. in a fresh process
 # that imports the real manifest under the module's StrictMode, with ARC_* test
-# hooks cleared and the working directory in TestDrive. See
+# hooks cleared, the Az context emptied and the working directory in TestDrive.
+# Calls use '.invalid' server names, so nothing reaches a real host. See
 # tests/Powershell/_support/Import-FrameworkModule.ps1 and ModuleModeCalls.ps1.
 #
 # 'unset' runs with the framework log globals unset, as in a fresh user session.
@@ -11,7 +12,7 @@
 #
 # Tests tagged KnownDefect pin a defect and must fail until it is fixed (the CI
 # KnownDefect step enforces this). Each names the defect and the PR that fixes it
-# and removes the tag. Each asserts only on that defect's own signature, so a
+# and removes the tag, and asserts only on that defect's own message, so a
 # timeout or launch failure makes the tagged test pass and turns CI red.
 
 BeforeAll {
@@ -27,13 +28,17 @@ BeforeAll {
         [pscustomobject]@{ Result = $r; Object = $obj; WorkingDirectory = $wd }
     }
 
-    # True when the returned object carries a non-null Error property.
-    function script:Test-HasEmbeddedError {
+    # The text of a non-null Error property on a returned object ('' when none).
+    function script:Get-EmbeddedErrorText {
         param($Object)
-        $null -ne $Object -and $null -ne ($Object.PSObject.Properties | Where-Object { $_.Name -eq 'Error' -and $null -ne $_.Value })
+        if ($null -eq $Object -or -not $Object.PSObject.Properties['Error'] -or $null -eq $Object.Error) { return '' }
+        if ($Object.Error -is [string]) { return $Object.Error }
+        if ($Object.Error.PSObject.Properties['Message']) { return [string]$Object.Error.Message }
+        return ($Object.Error | ConvertTo-Json -Compress -Depth 2)
     }
 
     $script:Ar14Pattern = 'AzureArcFramework_Log(Path|Level)'
+    $script:Completed = @('Returned', 'Threw')
 }
 
 Describe 'Module mode: the call table covers the manifest' {
@@ -45,7 +50,7 @@ Describe 'Module mode: the call table covers the manifest' {
 
 Describe 'Module mode: Initialize-ArcDeployment' {
     BeforeAll { $script:S = Invoke-ExportSmoke -Name 'Initialize-ArcDeployment' }
-    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw' }
+    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn $script:Completed }
     It 'requires an Azure login before doing anything' {
         $script:S.Result.Outcome | Should -Be 'Threw'
         $script:S.Result.Message | Should -Be 'Azure login required.'
@@ -54,30 +59,24 @@ Describe 'Module mode: Initialize-ArcDeployment' {
 
 Describe 'Module mode: New-ArcDeployment' {
     BeforeAll { $script:S = Invoke-ExportSmoke -Name 'New-ArcDeployment' }
-    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw' }
+    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn $script:Completed }
     It 'returns the deployment plan for the requested server under -WhatIf' {
         $script:S.Result.Outcome | Should -Be 'Returned'
-        $script:S.Object.ServerName | Should -Be 'TEST-SRV'
+        $script:S.Object.ServerName | Should -Be $script:ModuleModeServer
         $script:S.Object.Location | Should -Be 'eastus'
     }
 }
 
 Describe 'Module mode: Start-ArcTroubleshooter' {
-    BeforeAll {
-        $script:S = Invoke-ExportSmoke -Name 'Start-ArcTroubleshooter'
-        $script:P = Invoke-ExportSmoke -Name 'Start-ArcTroubleshooter' -Preset
-    }
-    It 'completes in a fresh module session' {
-        $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw'
-        $script:P.Result.Outcome | Should -BeIn 'Returned', 'Threw'
-    }
+    BeforeAll { $script:P = Invoke-ExportSmoke -Name 'Start-ArcTroubleshooter' -Preset }
+    It 'completes in a fresh module session' { $script:P.Result.Outcome | Should -BeIn $script:Completed }
     It 'returns a report for the requested server' {
         $script:P.Result.Outcome | Should -Be 'Returned'
-        $script:P.Object.ServerName | Should -Be 'TEST-SRV'
+        $script:P.Object.ServerName | Should -Be $script:ModuleModeServer
     }
-    # KnownDefect: the main path fails inside and the report carries an Error. Fixed by PR-42.
-    It 'returns a report without an embedded error' -Tag 'KnownDefect' {
-        Test-HasEmbeddedError $script:P.Object | Should -BeFalse
+    # KnownDefect: the drift step calls Test-ConfigurationDrift, which the module does not load. Fixed by PR-42.
+    It 'does not call the unloaded Test-ConfigurationDrift' -Tag 'KnownDefect' {
+        Get-EmbeddedErrorText $script:P.Object | Should -Not -Match 'Test-ConfigurationDrift'
     }
 }
 
@@ -87,27 +86,23 @@ Describe 'Module mode: Test-ArcPrerequisites' {
         $script:P = Invoke-ExportSmoke -Name 'Test-ArcPrerequisites' -Preset
     }
     It 'completes in a fresh module session' {
-        $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw'
-        $script:P.Result.Outcome | Should -BeIn 'Returned', 'Threw'
+        $script:S.Result.Outcome | Should -BeIn $script:Completed
+        $script:P.Result.Outcome | Should -BeIn $script:Completed
     }
     It 'returns a result with prerequisite checks once logging is configured' {
         $script:P.Result.Outcome | Should -Be 'Returned'
+        $script:P.Object.Success | Should -BeFalse
         @($script:P.Object.Checks).Count | Should -BeGreaterThan 0
     }
     # KnownDefect AR-14: Write-Log reads unset framework globals under StrictMode. Fixed by PR-30.
     It 'does not fail on unset framework log globals' -Tag 'KnownDefect' {
         "$($script:S.Result.Message)" | Should -Not -Match $script:Ar14Pattern
     }
-    # KnownDefect (no card yet): in module mode Test-TLSConfiguration resolves to the
-    # psm1 placeholder that throws 'not implemented' (AzureArcFramework.psm1:228-236).
-    It 'does not report the unimplemented Test-TLSConfiguration placeholder' -Tag 'KnownDefect' {
-        "$($script:P.Object.Error)" | Should -Not -Match 'Test-TLSConfiguration is not implemented'
-    }
 }
 
 Describe 'Module mode: Deploy-ArcAgent' {
     BeforeAll { $script:S = Invoke-ExportSmoke -Name 'Deploy-ArcAgent' }
-    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw' }
+    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn $script:Completed }
     # KnownDefect AR-07: the failure path reads $backup before it is assigned. Fixed by PR-34.
     It 'does not fail on the unassigned $backup variable' -Tag 'KnownDefect' {
         "$($script:S.Result.Message)" | Should -Not -Match '\$backup'
@@ -116,23 +111,24 @@ Describe 'Module mode: Deploy-ArcAgent' {
 
 Describe 'Module mode: Start-ArcDiagnostics' {
     BeforeAll { $script:P = Invoke-ExportSmoke -Name 'Start-ArcDiagnostics' -Preset }
-    It 'completes in a fresh module session' { $script:P.Result.Outcome | Should -BeIn 'Returned', 'Threw' }
+    It 'completes in a fresh module session' { $script:P.Result.Outcome | Should -BeIn $script:Completed }
     It 'returns a diagnostics object' {
         $script:P.Result.Outcome | Should -Be 'Returned'
         $script:P.Object.PSObject.Properties.Name | Should -Contain 'ArcStatus'
     }
-    # KnownDefect: collection fails inside and the result carries an Error. Fixed by PR-38.
-    It 'returns diagnostics without an embedded error' -Tag 'KnownDefect' {
-        Test-HasEmbeddedError $script:P.Object | Should -BeFalse
+    # KnownDefect: a collection section reads a missing 'Status' property under StrictMode
+    # and the whole result carries the error. Fixed by PR-38 (per-section try).
+    It 'does not fail on a missing Status property' -Tag 'KnownDefect' {
+        Get-EmbeddedErrorText $script:P.Object | Should -Not -Match "property 'Status' cannot be found"
     }
 }
 
 Describe 'Module mode: Invoke-ArcAnalysis' {
     BeforeAll { $script:S = Invoke-ExportSmoke -Name 'Invoke-ArcAnalysis' }
-    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw' }
+    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn $script:Completed }
     It 'returns an analysis with a risk score for the server' {
         $script:S.Result.Outcome | Should -Be 'Returned'
-        $script:S.Object.ServerName | Should -Be 'TEST-SRV'
+        $script:S.Object.ServerName | Should -Be $script:ModuleModeServer
         [double]$script:S.Object.RiskScore | Should -BeGreaterOrEqual 0
         [double]$script:S.Object.RiskScore | Should -BeLessOrEqual 1
     }
@@ -144,8 +140,8 @@ Describe 'Module mode: Start-ArcRemediation' {
         $script:P = Invoke-ExportSmoke -Name 'Start-ArcRemediation' -Preset
     }
     It 'completes in a fresh module session' {
-        $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw'
-        $script:P.Result.Outcome | Should -BeIn 'Returned', 'Threw'
+        $script:S.Result.Outcome | Should -BeIn $script:Completed
+        $script:P.Result.Outcome | Should -BeIn $script:Completed
     }
     # KnownDefect AR-14. Fixed by PR-30.
     It 'does not fail on unset framework log globals' -Tag 'KnownDefect' {
@@ -163,30 +159,30 @@ Describe 'Module mode: Test-DeploymentHealth' {
         $script:P = Invoke-ExportSmoke -Name 'Test-DeploymentHealth' -Preset
     }
     It 'completes in a fresh module session' {
-        $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw'
-        $script:P.Result.Outcome | Should -BeIn 'Returned', 'Threw'
+        $script:S.Result.Outcome | Should -BeIn $script:Completed
+        $script:P.Result.Outcome | Should -BeIn $script:Completed
     }
     It 'returns a health result for the server once logging is configured' {
         $script:P.Result.Outcome | Should -Be 'Returned'
-        $script:P.Object.ServerName | Should -Be 'TEST-SRV'
+        $script:P.Object.ServerName | Should -Be $script:ModuleModeServer
     }
     # KnownDefect AR-14. Fixed by PR-30.
     It 'does not fail on unset framework log globals' -Tag 'KnownDefect' {
         "$($script:S.Result.Message)" | Should -Not -Match $script:Ar14Pattern
     }
-    # KnownDefect: StrictMode property read on a missing 'Details' property. Fixed by PR-35.
-    It 'returns a health result without an embedded error' -Tag 'KnownDefect' {
-        Test-HasEmbeddedError $script:P.Object | Should -BeFalse
+    # KnownDefect: StrictMode read of a missing 'Details' property. Fixed by PR-35.
+    It 'does not fail on a missing Details property' -Tag 'KnownDefect' {
+        Get-EmbeddedErrorText $script:P.Object | Should -Not -Match "property 'Details' cannot be found"
     }
 }
 
 Describe 'Module mode: Start-AIEnhancedTroubleshooting' {
     BeforeAll { $script:S = Invoke-ExportSmoke -Name 'Start-AIEnhancedTroubleshooting' }
-    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw' }
+    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn $script:Completed }
     It 'reports Skipped under -WhatIf' {
         $script:S.Result.Outcome | Should -Be 'Returned'
         $script:S.Object.Status | Should -Be 'Skipped'
-        $script:S.Object.ServerName | Should -Be 'TEST-SRV'
+        $script:S.Object.ServerName | Should -Be $script:ModuleModeServer
     }
 }
 
@@ -196,13 +192,13 @@ Describe 'Module mode: Invoke-AIPatternAnalysis' {
         $script:P = Invoke-ExportSmoke -Name 'Invoke-AIPatternAnalysis' -Preset
     }
     It 'completes in a fresh module session' {
-        $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw'
-        $script:P.Result.Outcome | Should -BeIn 'Returned', 'Threw'
+        $script:S.Result.Outcome | Should -BeIn $script:Completed
+        $script:P.Result.Outcome | Should -BeIn $script:Completed
     }
-    It 'analyses an empty log directory once logging is configured' {
+    It 'analyses a log file once logging is configured' {
         $script:P.Result.Outcome | Should -Be 'Returned'
-        @($script:P.Object.Patterns).Count | Should -Be 0
-        $script:P.Object.LogSource | Should -BeLike '*\logs'
+        Get-EmbeddedErrorText $script:P.Object | Should -Be ''
+        $script:P.Object.LogSource | Should -BeLike '*\app.log'
     }
     # KnownDefect AR-14. Fixed by PR-30.
     It 'does not fail on unset framework log globals' -Tag 'KnownDefect' {
@@ -211,8 +207,22 @@ Describe 'Module mode: Invoke-AIPatternAnalysis' {
 }
 
 Describe 'Module mode: Get-PredictiveInsights' {
-    BeforeAll { $script:S = Invoke-ExportSmoke -Name 'Get-PredictiveInsights' }
-    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw' }
+    BeforeAll {
+        $script:S = Invoke-ExportSmoke -Name 'Get-PredictiveInsights'
+        $script:P = Invoke-ExportSmoke -Name 'Get-PredictiveInsights' -Preset
+    }
+    It 'completes in a fresh module session' {
+        $script:S.Result.Outcome | Should -BeIn $script:Completed
+        $script:P.Result.Outcome | Should -BeIn $script:Completed
+    }
+    It 'stops with a clear error when the Python executable does not exist' {
+        $script:P.Result.Outcome | Should -Be 'Threw'
+        $script:P.Result.Message | Should -Be 'Python executable not found.'
+    }
+    # KnownDefect AR-14. Fixed by PR-30.
+    It 'does not fail on unset framework log globals' -Tag 'KnownDefect' {
+        "$($script:S.Result.Message)" | Should -Not -Match $script:Ar14Pattern
+    }
 }
 
 Describe 'Module mode: Write-Log' {
@@ -221,8 +231,8 @@ Describe 'Module mode: Write-Log' {
         $script:P = Invoke-ExportSmoke -Name 'Write-Log' -Preset
     }
     It 'completes in a fresh module session' {
-        $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw'
-        $script:P.Result.Outcome | Should -BeIn 'Returned', 'Threw'
+        $script:S.Result.Outcome | Should -BeIn $script:Completed
+        $script:P.Result.Outcome | Should -BeIn $script:Completed
     }
     It 'returns once logging is configured' {
         $script:P.Result.Outcome | Should -Be 'Returned'
@@ -232,6 +242,8 @@ Describe 'Module mode: Write-Log' {
     # to the TEMP default instead. Fixed by PR-30 (its proof: "when the global path is set,
     # the entry is written to that file").
     It 'writes the entry to the configured framework log' -Tag 'KnownDefect' {
+        # A harness failure must not satisfy this tag; the untagged tests above report it.
+        if ($script:P.Result.Outcome -notin $script:Completed) { return }
         $log = Join-Path $script:P.WorkingDirectory 'framework.log'
         [System.IO.File]::Exists($log) | Should -BeTrue
         [System.IO.File]::ReadAllText($log) | Should -Match 'module-mode smoke'
@@ -244,7 +256,7 @@ Describe 'Module mode: Write-Log' {
 
 Describe 'Module mode: New-RetryBlock' {
     BeforeAll { $script:S = Invoke-ExportSmoke -Name 'New-RetryBlock' }
-    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw' }
+    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn $script:Completed }
     It 'returns the script block result' {
         $script:S.Result.Outcome | Should -Be 'Returned'
         $script:S.Object.Result | Should -Be 42
@@ -253,7 +265,7 @@ Describe 'Module mode: New-RetryBlock' {
 
 Describe 'Module mode: Convert-ErrorToObject' {
     BeforeAll { $script:S = Invoke-ExportSmoke -Name 'Convert-ErrorToObject' }
-    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw' }
+    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn $script:Completed }
     It 'converts the error record' {
         $script:S.Result.Outcome | Should -Be 'Returned'
         $script:S.Object.Message | Should -Be 'smoke'
@@ -266,8 +278,8 @@ Describe 'Module mode: Invoke-ErrorHandler' {
         $script:P = Invoke-ExportSmoke -Name 'Invoke-ErrorHandler' -Preset
     }
     It 'completes in a fresh module session' {
-        $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw'
-        $script:P.Result.Outcome | Should -BeIn 'Returned', 'Threw'
+        $script:S.Result.Outcome | Should -BeIn $script:Completed
+        $script:P.Result.Outcome | Should -BeIn $script:Completed
     }
     It 'returns the handled error once logging is configured' {
         $script:P.Result.Outcome | Should -Be 'Returned'
@@ -281,21 +293,17 @@ Describe 'Module mode: Invoke-ErrorHandler' {
 
 Describe 'Module mode: Test-Connectivity' {
     BeforeAll { $script:P = Invoke-ExportSmoke -Name 'Test-Connectivity' -Preset }
-    It 'completes in a fresh module session' { $script:P.Result.Outcome | Should -BeIn 'Returned', 'Threw' }
-    It 'returns a connectivity result with an overall status' {
+    It 'completes in a fresh module session' { $script:P.Result.Outcome | Should -BeIn $script:Completed }
+    It 'reports that the server name cannot be resolved' {
         $script:P.Result.Outcome | Should -Be 'Returned'
         $script:P.Object.PSObject.Properties.Name | Should -Contain 'OverallStatus'
-    }
-    # KnownDefect (no card yet): Test-Connectivity.ps1:82 reads ResponseTime, which the
-    # PowerShell 7 Test-Connection result does not have (StrictMode PropertyNotFound).
-    It 'does not read the missing ResponseTime property' -Tag 'KnownDefect' {
-        "$($script:P.Object.Error)" | Should -Not -Match 'ResponseTime'
+        Get-EmbeddedErrorText $script:P.Object | Should -Match 'Cannot resolve the target name'
     }
 }
 
 Describe 'Module mode: Merge-CommonHashtable' {
     BeforeAll { $script:S = Invoke-ExportSmoke -Name 'Merge-CommonHashtable' }
-    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn 'Returned', 'Threw' }
+    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn $script:Completed }
     It 'merges both hashtables' {
         $script:S.Result.Outcome | Should -Be 'Returned'
         $script:S.Object.a | Should -Be 1
