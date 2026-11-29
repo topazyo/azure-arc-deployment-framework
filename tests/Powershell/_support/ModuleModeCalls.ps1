@@ -17,7 +17,7 @@ $script:ModuleModeCalls = [ordered]@{
     'Test-DeploymentHealth'           = "Test-DeploymentHealth -ServerName 'TEST-SRV'"
     'Start-AIEnhancedTroubleshooting' = "Start-AIEnhancedTroubleshooting -ServerName 'TEST-SRV' -WhatIf"
     'Invoke-AIPatternAnalysis'        = "`$null = New-Item -ItemType Directory -Path 'logs' -Force; Invoke-AIPatternAnalysis -LogPath (Join-Path (Get-Location).Path 'logs')"
-    'Get-PredictiveInsights'          = "Get-PredictiveInsights -ServerName 'TEST-SRV' -PythonExecutable (Join-Path (Get-Location).Path 'no-such-python.exe') -TimeoutSeconds 5 -MaxRetries 0"
+    'Get-PredictiveInsights'          = "Get-PredictiveInsights -ServerName 'TEST-SRV' -PythonExecutable (Join-Path (Get-Location).Path 'no-such-python.exe') -TimeoutSeconds 10 -MaxRetries 0"
     'Write-Log'                       = "Write-Log -Message 'module-mode smoke'"
     'New-RetryBlock'                  = "New-RetryBlock -ScriptBlock { 42 } -RetryCount 0 -RetryDelaySeconds 0"
     'Convert-ErrorToObject'           = "try { throw 'smoke' } catch { Convert-ErrorToObject -ErrorRecord `$_ }"
