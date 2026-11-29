@@ -296,11 +296,27 @@ function Get-DataCollectionStatus {
         [string]$WorkspaceId
     )
 
+    # $ServerName goes into a KQL string literal below (N-4). Accept only a host name:
+    # letters, digits, dots and hyphens, at most 253 characters, not starting with '.' or
+    # '-'. \A and \z, not ^ and $: in .NET, $ also matches before a trailing newline.
+    # The rejected value is not echoed, so it cannot forge log or warning lines.
+    if ($ServerName -notmatch '\A[A-Za-z0-9][A-Za-z0-9.-]{0,252}\z') {
+        $message = 'ServerName is not a valid host name (letters, digits, dots and hyphens; at most 253 characters); the Log Analytics query was not run.'
+        Write-Warning "Failed to retrieve data collection status: $message"
+        return @{
+            Status = 'Error'
+            Message = $message
+        }
+    }
+
     try {
+        # Defence in depth: escape for a single-quoted KQL string literal, where the
+        # backslash escapes both itself and the quote. A valid host name has neither.
+        $kqlServerName = $ServerName.Replace('\', '\\').Replace("'", "\'")
         $query = @"
             Heartbeat
             | where TimeGenerated > ago(1h)
-            | where Computer == '$ServerName'
+            | where Computer == '$kqlServerName'
             | summarize LastHeartbeat = max(TimeGenerated)
 "@
         $result = Invoke-AzOperationalInsightsQuery -WorkspaceId $WorkspaceId -Query $query
