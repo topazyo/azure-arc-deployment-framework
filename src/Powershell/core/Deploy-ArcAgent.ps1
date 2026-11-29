@@ -9,8 +9,7 @@ target server.
 
 The Arc agent installation is not implemented in Cycle 1: Install-ArcAgentInternal,
 Backup-ArcConfiguration and Restore-ArcConfiguration fail closed, so an unmocked run
-reports Status 'Failed' instead of a false success. Use New-ArcDeployment to build the
-onboarding command for review.
+does not report success. Use New-ArcDeployment to build the onboarding command for review.
 
 .PARAMETER ServerName
 Target server for deployment.

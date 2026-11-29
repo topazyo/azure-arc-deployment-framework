@@ -105,8 +105,8 @@ Describe 'Deploy-ArcAgent' {
             $result.Rollback | Should -Not -BeNullOrEmpty
         }
 
-        # AR-79: failure injection for the two install guards (Deploy-ArcAgent.ps1:206-208 and
-        # :220-222). The Its above inject a throw, which bypasses the Success checks. These mock
+        # AR-79: failure injection for the two install guards in Deploy-ArcAgent.ps1 (the
+        # Success checks after Install-ArcAgentInternal and Install-AMAExtension). The Its above inject a throw, which bypasses the Success checks. These mock
         # Install-ArcAgentInternal directly; this file defines that Mock target in BeforeAll.
         It 'Should stop before AMA and validation when the Arc install reports failure' {
             Mock Test-ArcPrerequisites { return @{ Success = $true } }
