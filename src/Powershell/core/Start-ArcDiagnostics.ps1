@@ -290,17 +290,47 @@ function Get-AMAConfig {
     }
 }
 
+function ConvertTo-KqlStringLiteralValue {
+    # Escape a value for use inside a single-quoted KQL string literal. In Kusto the
+    # backslash escapes the enclosing quote and itself (no SQL-style '' doubling), so
+    # the backslash is escaped first; otherwise "'" would become "\\'" and close the literal.
+    param (
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string]$Value
+    )
+
+    return $Value.Replace('\', '\\').Replace("'", "\'")
+}
+
 function Get-DataCollectionStatus {
     param (
         [string]$ServerName,
         [string]$WorkspaceId
     )
 
+    # $ServerName goes into a KQL string literal below (N-4). Accept only a host name:
+    # ASCII letters, digits, dots and hyphens, at most 253 characters, not starting with
+    # '.' or '-'. \A and \z, not ^ and $: in .NET, $ also matches before a trailing
+    # newline. -cnotmatch, not -notmatch: case-insensitive matching lets [A-Za-z] accept
+    # non-ASCII letters such as the Kelvin sign (U+212A). This function's own warning
+    # and result do not echo a rejected value.
+    if ($ServerName -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9.-]{0,252}\z') {
+        $message = 'ServerName is not a valid host name (letters, digits, dots and hyphens; at most 253 characters); the Log Analytics query was not run.'
+        Write-Warning "Failed to retrieve data collection status: $message"
+        return @{
+            Status = 'Error'
+            Message = $message
+        }
+    }
+
     try {
+        # Defence in depth: a valid host name has neither a quote nor a backslash.
+        $kqlServerName = ConvertTo-KqlStringLiteralValue -Value $ServerName
         $query = @"
             Heartbeat
             | where TimeGenerated > ago(1h)
-            | where Computer == '$ServerName'
+            | where Computer == '$kqlServerName'
             | summarize LastHeartbeat = max(TimeGenerated)
 "@
         $result = Invoke-AzOperationalInsightsQuery -WorkspaceId $WorkspaceId -Query $query
