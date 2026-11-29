@@ -553,3 +553,25 @@ Describe 'Test-ResourceProviderStatus.ps1 Tests' {
         ($Global:MockedWriteLogMessages -join "`n") | Should -Match "Failed to get status for provider 'Microsoft.Insights'. Error: Simulated error getting Microsoft.Insights"
     }
 }
+
+# Runs after the Describe above (same file, declaration order). That Describe replaces
+# cmdlets with global functions; test files that run later must get the real commands.
+Describe 'Validation.Tests.ps1 leaves no global command overrides behind' {
+    BeforeAll {
+        # Code in a module resolves commands through the module and global scopes
+        # only, so this sees exactly what a later test file would see.
+        $script:GlobalView = New-Module -ScriptBlock { } -Function @()
+    }
+
+    It 'leaves no global function named <_>' -ForEach @(
+        'Get-Module', 'Get-AzContext', 'Set-AzContext', 'Get-ItemProperty',
+        'Get-AzResourceProvider', 'Add-Content', 'Test-Path', 'New-Item') {
+        $leaked = & $script:GlobalView { param($Name) Get-Command -Name $Name -CommandType Function -ErrorAction SilentlyContinue } $_
+        $leaked | Should -BeNullOrEmpty
+    }
+
+    It 'restores the global Write-Log that existed before the resource-provider tests' {
+        $globalWriteLog = & $script:GlobalView { Get-Command -Name Write-Log -CommandType Function -ErrorAction SilentlyContinue }
+        "$($globalWriteLog.ScriptBlock)" | Should -Not -Match 'RP_STATUS_LOG'
+    }
+}
