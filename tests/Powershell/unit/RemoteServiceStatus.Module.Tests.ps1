@@ -79,8 +79,11 @@ Describe 'Get-RemoteServiceStatus in module mode (AR-59)' {
     }
 
     It 'rejects a service name that could change the WQL filter' {
-        { InModuleScope $script:ModuleName { Get-RemoteServiceStatus -ServerName 'localhost' -Name "x' OR Name='y" } } |
-            Should -Throw -ErrorId 'ParameterArgumentValidationError' -ExpectedMessage "*parameter 'Name'*"
+        $err = { InModuleScope $script:ModuleName { Get-RemoteServiceStatus -ServerName 'localhost' -Name "x' OR Name='y" } } |
+            Should -Throw -PassThru
+        # Through InModuleScope the id ends in ',InModuleScope'; the validation part is what counts.
+        $err.FullyQualifiedErrorId | Should -BeLike 'ParameterArgumentValidationError,*'
+        $err.Exception.Message | Should -BeLike "*parameter 'Name'*"
         Should -Invoke Get-CimInstance -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
@@ -185,9 +188,21 @@ Describe 'Service reads of the module''s consumers go to the target (AR-59)' {
                 param($Server)
                 Get-AMAConfig -ServerName $Server
             }
+            # One result: the early exits used to return it AND let the end block emit it again.
+            @($result).Count | Should -Be 1
             $result.ServiceStatus | Should -BeExactly 'Running'
             $result.ServiceStartType | Should -BeExactly 'Automatic'
             $result.Error | Should -BeExactly 'Configuration files not found'
+        }
+
+        It 'reports an AMA service the target does not have as not installed, in one result' {
+            Mock Get-CimInstance -ModuleName $script:ModuleName -ParameterFilter { $ComputerName -eq $script:Remote } { }
+            $result = InModuleScope $script:ModuleName -Parameters @{ Server = $script:Remote } {
+                param($Server)
+                Get-AMAConfig -ServerName $Server
+            }
+            @($result).Count | Should -Be 1
+            $result.Error | Should -BeExactly 'AMA service not installed'
         }
 
         It 'reports a failed service query as an error, not as a service that is not installed' {
