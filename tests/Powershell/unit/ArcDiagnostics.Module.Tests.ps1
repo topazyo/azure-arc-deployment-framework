@@ -162,6 +162,18 @@ Describe 'Start-ArcDiagnostics in module mode when a collector fails (AR-11)' {
         (Get-ReportFile -Directory $out).Count | Should -Be 1
     }
 
+    It 'writes the report even when the collection fails outside a collector' {
+        Mock Write-Progress -ModuleName $script:ModuleName { throw 'progress display failed' }
+        $out = New-OutputDirectory
+
+        $r = Start-ArcDiagnostics -ServerName $script:Server -OutputPath $out
+
+        $r.Error.Message | Should -BeExactly 'progress display failed'
+        $reports = Get-ReportFile -Directory $out
+        $reports.Count | Should -Be 1
+        (Get-Content -LiteralPath $reports[0].FullName -Raw | ConvertFrom-Json).Error.Message | Should -BeExactly 'progress display failed'
+    }
+
     It 'reports a collector error that is not a missing implementation as Error' {
         Mock Get-ArcAgentLogs -ModuleName $script:ModuleName { throw 'Access to the Arc log share was denied.' }
 
