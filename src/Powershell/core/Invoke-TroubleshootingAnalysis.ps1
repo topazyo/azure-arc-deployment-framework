@@ -246,9 +246,9 @@ function Find-ArcAgentIssues {
 }
 
 # "<Status>: <text>" when a collector could not fill the section (Start-ArcDiagnostics'
-# Invoke-DiagnosticCollector records Error or NotImplemented with a Message; NotSupported for a
-# remote service query PowerShell cannot make; Test-ArcConnectivity's own failure is Status Error
-# with the text in Error), otherwise $null.
+# Invoke-DiagnosticCollector records Error or NotImplemented with a Message; NotSupported is
+# accepted for a probe that cannot run from here; Test-ArcConnectivity's own failure is Status
+# Error with the text in Error), otherwise $null.
 function Get-CollectionFailure {
     param ($Section)
     $status = Get-TroubleshootingValue $Section 'Status'

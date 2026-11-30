@@ -117,9 +117,9 @@ function Start-ArcDiagnostics {
             }
         }
 
-        # One service's state, read null-safely: Get-Service returns nothing for an absent
-        # service, and the module runs under StrictMode, where reading a property of $null
-        # or a missing property throws (AR-11).
+        # One service's state on the target (AR-59). An absent service reads as $null
+        # (AR-11); a query that fails throws, so the section reports Error rather than
+        # an absent service.
         function Get-DiagnosticServiceState {
             [CmdletBinding()]
             param (
@@ -129,29 +129,11 @@ function Start-ArcDiagnostics {
                 [string]$ServerName
             )
 
-            $getServiceParams = @{ Name = $Name; ErrorAction = 'SilentlyContinue' }
-            if ((Get-Command Get-Service).Parameters.ContainsKey('ComputerName')) {
-                $getServiceParams.ComputerName = $ServerName
-            }
-            elseif (@($env:COMPUTERNAME, 'localhost', '.') -notcontains $ServerName) {
-                # PowerShell 7's Get-Service has no -ComputerName: without it this would read the
-                # LOCAL machine's service and report it as the target's.
-                return @{
-                    Status = 'NotSupported'
-                    Message = "Get-Service cannot query a remote computer in this PowerShell; the $Name service on $ServerName was not read."
-                }
-            }
-            $service = Get-Service @getServiceParams | Select-Object -First 1
+            $service = Get-RemoteServiceStatus -ServerName $ServerName -Name $Name
             if ($null -eq $service) {
-                return @{ ServiceStatus = $null; StartType = $null; Dependencies = @() }
+                return @{ ServiceStatus = $null; StartType = $null }
             }
-
-            $dependentServices = $service.PSObject.Properties['DependentServices']
-            return @{
-                ServiceStatus = $service.Status
-                StartType = $service.StartType
-                Dependencies = @(if ($null -ne $dependentServices) { $dependentServices.Value })
-            }
+            return @{ ServiceStatus = $service.Status; StartType = $service.StartType }
         }
 
         if (-not (Test-Path $OutputPath)) {
