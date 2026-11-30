@@ -235,7 +235,8 @@ Describe 'Start-ArcDiagnostics in module mode when a collector fails (AR-11)' {
         @{ Label = 'full read'; WorkspaceIdInSettings = $true }
         @{ Label = 'settings without workspaceId'; WorkspaceIdInSettings = $false }
     ) {
-        $s = $script:Sentinel
+        # Its own sentinel, so a broken Arc redaction cannot redden this row.
+        $s = 'AMASNTL' + [guid]::NewGuid().ToString('N')
         Mock Get-Service -ModuleName $script:ModuleName -ParameterFilter { $Name -contains 'AzureMonitorAgent' } {
             [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Running'; StartType = 'Automatic' }
         }
@@ -263,6 +264,11 @@ Describe 'Start-ArcDiagnostics in module mode when a collector fails (AR-11)' {
             # The whole Get-AMAConfig path ran, agent and monitoring files included.
             @($r.AMAStatus.Configuration).WorkspaceId | Should -Contain 'ws-from-settings'
             @($r.AMAStatus.Configuration).ConfigFound | Should -Contain $true
+        }
+        else {
+            # Under StrictMode, Get-AMAConfig's dot-read of the missing workspaceId throws before
+            # its workspaceKey redaction (review F1b), so the raw key sits in its result.
+            "$(@($r.AMAStatus.Configuration).Error)" | Should -Match 'workspaceId'
         }
         $reports = Get-ReportFile -Directory $out
         $reports.Count | Should -Be 1
