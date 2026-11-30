@@ -133,6 +133,14 @@ function Start-ArcDiagnostics {
             if ((Get-Command Get-Service).Parameters.ContainsKey('ComputerName')) {
                 $getServiceParams.ComputerName = $ServerName
             }
+            elseif (@($env:COMPUTERNAME, 'localhost', '.') -notcontains $ServerName) {
+                # PowerShell 7's Get-Service has no -ComputerName: without it this would read the
+                # LOCAL machine's service and report it as the target's.
+                return @{
+                    Status = 'NotSupported'
+                    Message = "Get-Service cannot query a remote computer in this PowerShell; the $Name service on $ServerName was not read."
+                }
+            }
             $service = Get-Service @getServiceParams | Select-Object -First 1
             if ($null -eq $service) {
                 return @{ ServiceStatus = $null; StartType = $null; Dependencies = @() }

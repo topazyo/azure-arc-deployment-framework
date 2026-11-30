@@ -74,8 +74,8 @@ Describe 'Module mode: Start-ArcTroubleshooter' {
         $script:P.Result.Outcome | Should -Be 'Returned'
         $script:P.Object.ServerName | Should -Be $script:ModuleModeServer
     }
-    # KnownDefect: the drift step calls Test-ConfigurationDrift, which the module does not load. Fixed by PR-42.
-    It 'does not call the unloaded Test-ConfigurationDrift' -Tag 'KnownDefect' {
+    # AR-12 (the drift step called a Test-ConfigurationDrift the module did not load), fixed by PR-42.
+    It 'does not call the unloaded Test-ConfigurationDrift' {
         Get-EmbeddedErrorText $script:P.Object | Should -Not -Match 'Test-ConfigurationDrift'
     }
 }
