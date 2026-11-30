@@ -21,10 +21,16 @@ BeforeAll {
         }
     }
 
-    # Start-ArcDiagnostics keeps a preset framework log path; point it into TestDrive.
-    $script:SavedLogPath = Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue
+    # Start-ArcDiagnostics keeps a preset framework log path; point it into TestDrive. Save the
+    # value, not the variable object: assigning the global below would change that object too.
+    $script:HadLogPath = $null -ne (Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue)
+    $script:SavedLogPath = if ($script:HadLogPath) { Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ValueOnly } else { $null }
     $script:TestLogPath = Join-Path $TestDrive 'ArcDiagnostics.Module.log'
     $global:AzureArcFramework_LogPath = $script:TestLogPath
+
+    # ARC_DIAG_TESTDATA=1 makes Start-ArcDiagnostics return canned data (AR-67, until PR-45).
+    $script:SavedDiagTestData = $env:ARC_DIAG_TESTDATA
+    $env:ARC_DIAG_TESTDATA = $null
 
     $script:Server = 'TEST-SRV.invalid'
     $script:AgentRoot = "\\$($script:Server)\c$\Program Files\Azure Connected Machine Agent"
@@ -73,6 +79,11 @@ BeforeAll {
     Mock Get-AMALogs -ModuleName $m { throw 'Get-AMALogs is not implemented.' }
     Mock Get-SystemLogs -ModuleName $m { throw 'Get-SystemLogs is not implemented.' }
     Mock Get-SecurityLogs -ModuleName $m { throw 'Get-SecurityLogs is not implemented.' }
+    Mock Test-CertificateTrust -ModuleName $m { throw 'Test-CertificateTrust is not implemented.' }
+    Mock Get-DetailedProxyConfig -ModuleName $m { throw 'Get-DetailedProxyConfig is not implemented.' }
+    Mock Get-FirewallConfiguration -ModuleName $m { throw 'Get-FirewallConfiguration is not implemented.' }
+    Mock Get-PerformanceMetrics -ModuleName $m { throw 'Get-PerformanceMetrics is not implemented.' }
+    Mock Test-SecurityBaseline -ModuleName $m { throw 'Test-SecurityBaseline is not implemented.' }
 
     # The module's Get-ArcAgentConfig reads only the agent root and agentconfig.json; every other
     # UNC path under the test server does not exist, and an unexpected read fails the test.
@@ -94,12 +105,13 @@ AfterAll {
         Get-Command Get-Service -CommandType Function -ErrorAction SilentlyContinue |
             Where-Object { "$($_.ScriptBlock)" -match 'test stub: mock it' }
     }
-    if ($script:SavedLogPath) {
-        Set-Variable -Scope Global -Name AzureArcFramework_LogPath -Value $script:SavedLogPath.Value
+    if ($script:HadLogPath) {
+        Set-Variable -Scope Global -Name AzureArcFramework_LogPath -Value $script:SavedLogPath
     }
     else {
         Remove-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue
     }
+    $env:ARC_DIAG_TESTDATA = $script:SavedDiagTestData
     if ($left) { throw 'The module-scoped Get-Service test stub was not removed.' }
 }
 
@@ -216,6 +228,74 @@ Describe 'Start-ArcDiagnostics in module mode when a collector fails (AR-11)' {
         $r.AMAStatus.DataCollection.Status | Should -BeExactly 'Active'
         $r.Logs.AMA.Status | Should -BeExactly 'NotImplemented'
     }
+
+    # Get-AMAConfig returns the AMA files with at most a top-level workspaceKey redacted, and the
+    # report is written on every run: only a content-free summary may reach it.
+    It 'keeps AMA configuration content out of the report (<Label>)' -ForEach @(
+        @{ Label = 'full read'; WorkspaceIdInSettings = $true }
+        @{ Label = 'settings without workspaceId'; WorkspaceIdInSettings = $false }
+    ) {
+        $s = $script:Sentinel
+        Mock Get-Service -ModuleName $script:ModuleName -ParameterFilter { $Name -contains 'AzureMonitorAgent' } {
+            [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Running'; StartType = 'Automatic' }
+        }
+        $settings = if ($WorkspaceIdInSettings) {
+            [PSCustomObject]@{ workspaceId = 'ws-from-settings'; workspaceKey = "$s-workspacekey" }
+        }
+        else {
+            [PSCustomObject]@{ workspaceKey = "$s-workspacekey" }
+        }
+        $script:AmaFiles = @{
+            SettingsJson = $settings
+            AgentJson = [PSCustomObject]@{ endpoint = "$s-agent" }
+            ConfigJson = $null
+            MonitoringConfigJson = [PSCustomObject]@{
+                dataCollectionRules = @([PSCustomObject]@{ id = 'dcr-1'; name = 'dcr'; streams = @('s'); dataSources = [PSCustomObject]@{ token = "$s-dcr" } })
+            }
+        }
+        Mock Invoke-Command -ModuleName $script:ModuleName { $script:AmaFiles }
+        $out = New-OutputDirectory
+
+        $r = Start-ArcDiagnostics -ServerName $script:Server -WorkspaceId 'ws-test' -OutputPath $out
+
+        @($r.AMAStatus.Configuration).ServerName | Should -Contain $script:Server
+        if ($WorkspaceIdInSettings) {
+            # The whole Get-AMAConfig path ran, agent and monitoring files included.
+            @($r.AMAStatus.Configuration).WorkspaceId | Should -Contain 'ws-from-settings'
+            @($r.AMAStatus.Configuration).ConfigFound | Should -Contain $true
+        }
+        $reports = Get-ReportFile -Directory $out
+        $reports.Count | Should -Be 1
+        Get-Content -LiteralPath $reports[0].FullName -Raw | Should -Not -Match $s
+        $r | ConvertTo-Json -Depth 20 | Should -Not -Match $s
+    }
+
+    It 'records AMA, connectivity and detailed-scan failures item by item' {
+        Mock Test-AMAConnectivity -ModuleName $script:ModuleName { throw 'AMA endpoint unreachable' }
+        Mock Get-DCRAssociationStatus -ModuleName $script:ModuleName { throw 'DCR lookup failed' }
+
+        $r = Start-ArcDiagnostics -ServerName $script:Server -WorkspaceId 'ws-test' -DetailedScan -OutputPath (New-OutputDirectory)
+
+        $r.PSObject.Properties.Name | Should -Not -Contain 'Error'
+        $r.Connectivity.AMA.Status | Should -BeExactly 'Error'
+        $r.Connectivity.AMA.Message | Should -BeExactly 'AMA endpoint unreachable'
+        $r.Connectivity.Arc.Success | Should -BeTrue
+        $r.AMAStatus.DCRStatus.Status | Should -BeExactly 'Error'
+        $r.AMAStatus.DataCollection.Status | Should -BeExactly 'Active'
+        $r.DetailedAnalysis.CertificateChain.Status | Should -BeExactly 'NotImplemented'
+        $r.DetailedAnalysis.SecurityBaseline.Status | Should -BeExactly 'NotImplemented'
+    }
+
+    It 'still collects and writes the report when the framework log cannot be written' {
+        Mock Write-Log -ModuleName $script:ModuleName { throw 'log unavailable' }
+        $out = New-OutputDirectory
+
+        $r = Start-ArcDiagnostics -ServerName $script:Server -OutputPath $out 3>$null
+
+        $r.PSObject.Properties.Name | Should -Not -Contain 'Error'
+        $r.Logs.Arc.Status | Should -BeExactly 'NotImplemented'
+        (Get-ReportFile -Directory $out).Count | Should -Be 1
+    }
 }
 
 Describe 'Start-ArcDiagnostics in module mode: the report file' {
@@ -238,6 +318,18 @@ Describe 'Start-ArcDiagnostics in module mode: the report file' {
         $reports[0].Name | Should -Match "^$([regex]::Escape("ArcDiagnostics_$($Expected)_"))\d{8}_\d{6}\.json$"
         # One file and no subdirectory: no character of the name became part of the path.
         @(Get-ChildItem -LiteralPath $out -Recurse -Force).Count | Should -Be 1
+    }
+
+    It 'records a failed export in the report instead of failing the run' {
+        # 300 valid characters: the file name exceeds the 255-character name limit.
+        $out = New-OutputDirectory
+
+        $r = Start-ArcDiagnostics -ServerName ('a' * 300) -OutputPath $out
+
+        $r.Export.Status | Should -BeExactly 'Error'
+        $r.Export.Message | Should -Not -BeNullOrEmpty
+        $r.ArcStatus.Configuration.Source | Should -BeExactly 'mock-arc-config'
+        (Get-ReportFile -Directory $out).Count | Should -Be 0
     }
 
     It 'writes no report under -WhatIf' {

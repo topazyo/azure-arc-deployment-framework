@@ -16,8 +16,10 @@ BeforeAll {
         }
     }
 
-    # Start-ArcDiagnostics keeps a preset framework log path; point it into TestDrive.
-    $script:SavedLogPath = Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue
+    # Start-ArcDiagnostics keeps a preset framework log path; point it into TestDrive. Save the
+    # value, not the variable object: assigning the global below would change that object too.
+    $script:HadLogPath = $null -ne (Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue)
+    $script:SavedLogPath = if ($script:HadLogPath) { Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ValueOnly } else { $null }
     $global:AzureArcFramework_LogPath = Join-Path $TestDrive 'ArcDiagnostics.Kql.log'
 }
 
@@ -29,8 +31,8 @@ AfterAll {
         Get-Command Invoke-AzOperationalInsightsQuery -CommandType Function -ErrorAction SilentlyContinue |
             Where-Object { "$($_.ScriptBlock)" -match 'test stub: mock it' }
     }
-    if ($script:SavedLogPath) {
-        Set-Variable -Scope Global -Name AzureArcFramework_LogPath -Value $script:SavedLogPath.Value
+    if ($script:HadLogPath) {
+        Set-Variable -Scope Global -Name AzureArcFramework_LogPath -Value $script:SavedLogPath
     }
     else {
         Remove-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue

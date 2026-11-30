@@ -171,9 +171,9 @@ Describe 'Start-ArcDiagnostics' {
         It 'Should collect AMA configuration' {
             Mock Get-AMAConfig {
                 return @{
+                    ServerName = 'mock-ama-server-2'
                     WorkspaceId = $testWorkspaceId
-                    Settings = @{}
-                    Source = 'mock-ama-config-2'
+                    ConfigDetails = @{ Settings = @{ workspaceKey = 'mock-ama-content' } }
                 }
             }
 
@@ -181,7 +181,9 @@ Describe 'Start-ArcDiagnostics' {
             $result.AMAStatus.Configuration | Should -Not -BeNullOrEmpty
             $result.AMAStatus.Configuration.WorkspaceId | Should -Be $testWorkspaceId
             # WorkspaceId alone matches the canned data; the sentinel does not.
-            $result.AMAStatus.Configuration.Source | Should -Be 'mock-ama-config-2'
+            $result.AMAStatus.Configuration.ServerName | Should -Be 'mock-ama-server-2'
+            # Only a content-free summary is kept (the report is written to disk).
+            $result.AMAStatus.Configuration.PSObject.Properties.Name | Should -Not -Contain 'ConfigDetails'
             Should -Invoke Get-AMAConfig -Times 1 -Exactly -ParameterFilter { $ServerName -eq $testServer }
         }
 
