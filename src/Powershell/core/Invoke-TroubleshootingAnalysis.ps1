@@ -374,6 +374,7 @@ function Find-CommonPatterns {
 
     # Group issues by type
     # Script-block properties: issues are hashtables on the live path, objects in some callers.
+    $byType = $Issues | Group-Object -Property { $_.Type }
     foreach ($group in $byType) {
         if ($group.Count -gt 1) {
             $patterns += @{
