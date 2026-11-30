@@ -5,7 +5,10 @@ Validates deployment health for Arc and optional AMA components.
 .DESCRIPTION
 Checks Arc agent status and connectivity and, when requested, validates AMA
 service state, log ingestion, and data-collection-rule association before
-returning an overall success result.
+returning an overall success result. An AMA probe that cannot run fails closed:
+its component reports Status $false with "NotValidated: <message>". The module
+does not provide the log ingestion and DCR association probes yet, so -ValidateAMA
+reports Success $false until they exist.
 
 .PARAMETER ServerName
 Target server to validate.
@@ -39,23 +42,28 @@ function Test-DeploymentHealth {
 
     process {
         try {
+            # Probe results may omit Status, Success or Details; under the module's StrictMode a
+            # dot-read of a missing key throws, so every read goes through Get-HealthProbeValue.
+
             # Check Arc Agent Status
             $arcStatus = Get-ArcAgentStatus -ServerName $ServerName
-            $arcStatusValue = if ($null -ne $arcStatus.Status) { $arcStatus.Status -eq 'Connected' } else { [bool]$arcStatus.Success }
+            $arcStatusText = Get-HealthProbeValue -InputObject $arcStatus -Name 'Status'
+            $arcStatusValue = if ($null -ne $arcStatusText) { $arcStatusText -eq 'Connected' } else { [bool](Get-HealthProbeValue -InputObject $arcStatus -Name 'Success') }
             $healthStatus.Components += @{
                 Name = "ArcAgent"
                 Status = $arcStatusValue
-                Details = $arcStatus.Details
+                Details = Get-HealthProbeValue -InputObject $arcStatus -Name 'Details'
                 Critical = $true
             }
 
             # Check Arc Connection
             $arcConnection = Test-ArcConnection -ServerName $ServerName
-            $arcConnectionValue = if ($null -ne $arcConnection.Status) { [bool]$arcConnection.Status } else { [bool]$arcConnection.Success }
+            $arcConnectionText = Get-HealthProbeValue -InputObject $arcConnection -Name 'Status'
+            $arcConnectionValue = if ($null -ne $arcConnectionText) { [bool]$arcConnectionText } else { [bool](Get-HealthProbeValue -InputObject $arcConnection -Name 'Success') }
             $healthStatus.Components += @{
                 Name = "ArcConnectivity"
                 Status = $arcConnectionValue
-                Details = $arcConnection.Details
+                Details = Get-HealthProbeValue -InputObject $arcConnection -Name 'Details'
                 Critical = $true
             }
 
@@ -66,16 +74,16 @@ function Test-DeploymentHealth {
                     $serviceParams["ComputerName"] = $ServerName
                 }
 
-                $amaServiceStatus = $true
-                $amaServiceDetails = $null
+                # A probe that cannot run fails closed (AR-57).
                 try {
                     $amaService = Get-Service @serviceParams -ErrorAction Stop
-                    $amaServiceStatus = $amaService.Status -eq 'Running'
-                    $amaServiceDetails = "Service Status: $($amaService.Status)"
+                    $amaServiceState = Get-HealthProbeValue -InputObject $amaService -Name 'Status'
+                    $amaServiceStatus = "$amaServiceState" -eq 'Running'
+                    $amaServiceDetails = "Service Status: $amaServiceState"
                 }
                 catch {
-                    $amaServiceStatus = $true
-                    $amaServiceDetails = "Skipped AMA service validation: $($_.Exception.Message)"
+                    $amaServiceStatus = $false
+                    $amaServiceDetails = "NotValidated: $($_.Exception.Message)"
                 }
                 $healthStatus.Components += @{
                     Name = "AMAService"
@@ -85,16 +93,16 @@ function Test-DeploymentHealth {
                 }
 
                 # Check Data Collection
-                $dataCollectionStatus = $true
-                $dataCollectionDetails = $null
+                # The module does not load Test-LogIngestion, and the real one also requires
+                # -WorkspaceId, which this call does not pass, so this reports NotValidated.
                 try {
                     $dataCollection = Test-LogIngestion -ServerName $ServerName
-                    $dataCollectionStatus = $dataCollection.Status -eq 'Healthy'
-                    $dataCollectionDetails = $dataCollection.Details
+                    $dataCollectionStatus = (Get-HealthProbeValue -InputObject $dataCollection -Name 'Status') -eq 'Healthy'
+                    $dataCollectionDetails = Get-HealthProbeValue -InputObject $dataCollection -Name 'Details'
                 }
                 catch {
-                    $dataCollectionStatus = $true
-                    $dataCollectionDetails = "Skipped log ingestion validation: $($_.Exception.Message)"
+                    $dataCollectionStatus = $false
+                    $dataCollectionDetails = "NotValidated: $($_.Exception.Message)"
                 }
                 $healthStatus.Components += @{
                     Name = "DataCollection"
@@ -104,16 +112,15 @@ function Test-DeploymentHealth {
                 }
 
                 # Check DCR Association
-                $dcrStatusValue = $true
-                $dcrStatusDetails = $null
+                # Nothing defines Get-DataCollectionRuleAssociation yet, so this reports NotValidated.
                 try {
                     $dcrStatus = Get-DataCollectionRuleAssociation -ServerName $ServerName
-                    $dcrStatusValue = $dcrStatus.Status -eq 'Enabled'
-                    $dcrStatusDetails = $dcrStatus.Details
+                    $dcrStatusValue = (Get-HealthProbeValue -InputObject $dcrStatus -Name 'Status') -eq 'Enabled'
+                    $dcrStatusDetails = Get-HealthProbeValue -InputObject $dcrStatus -Name 'Details'
                 }
                 catch {
-                    $dcrStatusValue = $true
-                    $dcrStatusDetails = "Skipped DCR association validation: $($_.Exception.Message)"
+                    $dcrStatusValue = $false
+                    $dcrStatusDetails = "NotValidated: $($_.Exception.Message)"
                 }
                 $healthStatus.Components += @{
                     Name = "DCRAssociation"
@@ -124,8 +131,9 @@ function Test-DeploymentHealth {
             }
 
             # Calculate overall health
-            $criticalComponents = $healthStatus.Components | Where-Object { $_.Critical }
-            $healthStatus.Success = ($criticalComponents | Where-Object { -not $_.Status }).Count -eq 0
+            # @(...) keeps the count right for zero or one failing component under StrictMode.
+            $criticalComponents = @($healthStatus.Components | Where-Object { $_.Critical })
+            $healthStatus.Success = @($criticalComponents | Where-Object { -not $_.Status }).Count -eq 0
         }
         catch {
             $healthStatus.Success = $false
@@ -138,4 +146,46 @@ function Test-DeploymentHealth {
     end {
         return [PSCustomObject]$healthStatus
     }
+}
+
+<#
+.SYNOPSIS
+Reads one value from a health probe result without failing under StrictMode.
+
+.DESCRIPTION
+Returns the named key of a dictionary or the named property of an object, or $null
+when the result is $null or does not carry that name. A dot-read of a missing key
+throws under Set-StrictMode -Version Latest, even on a hashtable.
+
+.PARAMETER InputObject
+The probe result: a hashtable, a PSCustomObject, any other object, or $null.
+
+.PARAMETER Name
+The key or property name to read.
+#>
+function Get-HealthProbeValue {
+    [CmdletBinding()]
+    param (
+        [Parameter()]
+        [AllowNull()]
+        $InputObject,
+        [Parameter(Mandatory)]
+        [string]$Name
+    )
+
+    if ($null -eq $InputObject) {
+        return $null
+    }
+
+    # The leading commas return an array value whole instead of unrolling it. A dictionary's
+    # indexer returns $null for a missing key, also under StrictMode; only a dot-read throws.
+    if ($InputObject -is [System.Collections.IDictionary]) {
+        return , $InputObject[$Name]
+    }
+
+    $property = $InputObject.PSObject.Properties[$Name]
+    if ($null -ne $property) {
+        return , $property.Value
+    }
+    return $null
 }

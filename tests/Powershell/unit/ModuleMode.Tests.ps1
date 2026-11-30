@@ -171,8 +171,8 @@ Describe 'Module mode: Test-DeploymentHealth' {
         "$($script:S.Result.Message)" | Should -Not -Match $script:Ar14Pattern
     }
     # PR-32 (AR-05): the Arc probes fail closed instead of returning canned "Connected".
-    # The KnownDefect for the 'Details' read (PR-35) moved to DeploymentHealth.Module.Tests.ps1,
-    # where the probes are mocked; unmocked, this call stops before that read.
+    # The StrictMode reads (AR-08, fixed by PR-35) are tested in DeploymentHealth.Module.Tests.ps1,
+    # where the probes are mocked; unmocked, this call stops at the first probe.
     It 'reports that the Arc agent status probe is not implemented' {
         $script:P.Result.Outcome | Should -Be 'Returned'
         $script:P.Object.Success | Should -BeFalse
