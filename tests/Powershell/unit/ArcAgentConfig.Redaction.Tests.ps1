@@ -9,9 +9,9 @@
 Describe 'Get-ArcAgentConfig secret redaction (AR-56)' {
     BeforeAll {
         . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\core\Get-ArcAgentConfig.ps1')
-
-        # PowerShell 7's Get-Service has no -ComputerName; this Describe-local function stands in.
-        function Get-Service { param([string]$Name, [string]$ComputerName, $ErrorAction) $null }
+        . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\utils\Get-RemoteServiceStatus.ps1')
+        # The services are absent: their state is not what this file tests.
+        Mock Get-RemoteServiceStatus { $null }
 
         $script:Redacted = '*** REDACTED ***'
         $script:Sentinel = 'SNTL' + [guid]::NewGuid().ToString('N')

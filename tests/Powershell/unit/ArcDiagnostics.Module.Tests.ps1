@@ -10,17 +10,6 @@ BeforeAll {
     $script:ModuleName = 'AzureArcFramework'
     Import-Module (Join-Path $PSScriptRoot '..\..\..\src\Powershell\AzureArcFramework.psd1') -Force
 
-    # PowerShell 7's Get-Service has no -ComputerName, but the module's Get-ArcAgentConfig and
-    # Get-AMAConfig pass it. A module-scope function with that parameter stands in for the cmdlet,
-    # and Mock -ModuleName replaces it. AfterAll removes it and fails loudly if it is still there.
-    InModuleScope $script:ModuleName {
-        function script:Get-Service {
-            [CmdletBinding()]
-            param([string[]]$Name, [string[]]$ComputerName)
-            throw 'Get-Service test stub: mock it.'
-        }
-    }
-
     # Start-ArcDiagnostics keeps a preset framework log path; point it into TestDrive. Save the
     # value, not the variable object: assigning the global below would change that object too.
     $script:HadLogPath = $null -ne (Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue)
@@ -64,7 +53,7 @@ BeforeAll {
     $m = $script:ModuleName
     Mock Write-Log -ModuleName $m { }
     Mock Write-Progress -ModuleName $m { }
-    Mock Get-Service -ModuleName $m { }
+    Mock Get-RemoteServiceStatus -ModuleName $m { }
     Mock Get-SystemState -ModuleName $m { @{ OS = @{ Version = '10.0.20348' } } }
     Mock Get-LastHeartbeat -ModuleName $m { [datetime]'2026-01-02T03:04:05' }
     Mock Test-ArcConnectivity -ModuleName $m { @{ Success = $true } }
@@ -98,13 +87,6 @@ BeforeAll {
 }
 
 AfterAll {
-    InModuleScope $script:ModuleName {
-        Remove-Item -Path Function:\Get-Service
-    }
-    $left = InModuleScope $script:ModuleName {
-        Get-Command Get-Service -CommandType Function -ErrorAction SilentlyContinue |
-            Where-Object { "$($_.ScriptBlock)" -match 'test stub: mock it' }
-    }
     if ($script:HadLogPath) {
         Set-Variable -Scope Global -Name AzureArcFramework_LogPath -Value $script:SavedLogPath
     }
@@ -112,7 +94,6 @@ AfterAll {
         Remove-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue
     }
     $env:ARC_DIAG_TESTDATA = $script:SavedDiagTestData
-    if ($left) { throw 'The module-scoped Get-Service test stub was not removed.' }
 }
 
 Describe 'Start-ArcDiagnostics in module mode with the Arc service absent (AR-11)' {
@@ -126,7 +107,7 @@ Describe 'Start-ArcDiagnostics in module mode with the Arc service absent (AR-11
         $script:R.PSObject.Properties.Name | Should -Not -Contain 'Error'
         $script:R.ArcStatus.Keys | Should -Not -Contain 'Status'
         $script:R.ArcStatus.ServiceStatus | Should -BeNullOrEmpty
-        @($script:R.ArcStatus.Dependencies).Count | Should -Be 0
+        $script:R.ArcStatus.Keys | Should -Not -Contain 'Dependencies'
     }
 
     It 'reports each unimplemented log collector as NotImplemented' {
@@ -196,7 +177,7 @@ Describe 'Start-ArcDiagnostics in module mode when a collector fails (AR-11)' {
     }
 
     It 'records a failed service query in ArcStatus and keeps its other items' {
-        Mock Get-Service -ModuleName $script:ModuleName -ParameterFilter { $Name -contains 'himds' } { throw 'Service query failed' }
+        Mock Get-RemoteServiceStatus -ModuleName $script:ModuleName -ParameterFilter { $Name -eq 'himds' } { throw 'Service query failed' }
 
         $r = Start-ArcDiagnostics -ServerName $script:Server -OutputPath (New-OutputDirectory)
 
@@ -208,7 +189,7 @@ Describe 'Start-ArcDiagnostics in module mode when a collector fails (AR-11)' {
     }
 
     It 'reads a service object without DependentServices' {
-        Mock Get-Service -ModuleName $script:ModuleName -ParameterFilter { $Name -contains 'himds' } {
+        Mock Get-RemoteServiceStatus -ModuleName $script:ModuleName -ParameterFilter { $Name -eq 'himds' } {
             [PSCustomObject]@{ Name = 'himds'; Status = 'Running'; StartType = 'Automatic' }
         }
 
@@ -217,7 +198,7 @@ Describe 'Start-ArcDiagnostics in module mode when a collector fails (AR-11)' {
         $r.ArcStatus.Keys | Should -Not -Contain 'Status'
         $r.ArcStatus.ServiceStatus | Should -BeExactly 'Running'
         $r.ArcStatus.StartType | Should -BeExactly 'Automatic'
-        @($r.ArcStatus.Dependencies).Count | Should -Be 0
+        $r.ArcStatus.Keys | Should -Not -Contain 'Dependencies'
     }
 
     It 'reads the AMA configuration with the module''s Get-AMAConfig' {
@@ -237,7 +218,7 @@ Describe 'Start-ArcDiagnostics in module mode when a collector fails (AR-11)' {
     ) {
         # Its own sentinel, so a broken Arc redaction cannot redden this row.
         $s = 'AMASNTL' + [guid]::NewGuid().ToString('N')
-        Mock Get-Service -ModuleName $script:ModuleName -ParameterFilter { $Name -contains 'AzureMonitorAgent' } {
+        Mock Get-RemoteServiceStatus -ModuleName $script:ModuleName -ParameterFilter { $Name -eq 'AzureMonitorAgent' } {
             [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Running'; StartType = 'Automatic' }
         }
         $settings = if ($WorkspaceIdInSettings) {

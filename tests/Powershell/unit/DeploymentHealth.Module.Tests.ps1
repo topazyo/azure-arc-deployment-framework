@@ -102,7 +102,7 @@ Describe 'Test-DeploymentHealth in module mode' {
         BeforeEach {
             Mock Get-ArcAgentStatus -ModuleName $script:ModuleName { @{ Status = 'Connected'; Details = 'agent ok' } }
             Mock Test-ArcConnection -ModuleName $script:ModuleName { @{ Success = $true; Status = $true; Details = 'link ok' } }
-            Mock Get-Service -ModuleName $script:ModuleName { [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Running' } }
+            Mock Get-RemoteServiceStatus -ModuleName $script:ModuleName { [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Running' } }
             Mock Test-LogIngestion -ModuleName $script:ModuleName { @{ Status = 'Healthy'; Details = 'ingesting' } }
             Mock Get-DataCollectionRuleAssociation -ModuleName $script:ModuleName { @{ Status = 'Enabled'; Details = 'associated' } }
         }
@@ -115,7 +115,7 @@ Describe 'Test-DeploymentHealth in module mode' {
         }
 
         It 'reports an AMA service that is not running as unhealthy' {
-            Mock Get-Service -ModuleName $script:ModuleName { [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Stopped' } }
+            Mock Get-RemoteServiceStatus -ModuleName $script:ModuleName { [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Stopped' } }
 
             $result = Test-DeploymentHealth -ServerName 'TEST-SRV.invalid' -ValidateAMA
             $result.Success | Should -BeFalse
@@ -141,7 +141,7 @@ Describe 'Test-DeploymentHealth in module mode' {
         }
 
         It 'fails closed when the AMA service probe throws' {
-            Mock Get-Service -ModuleName $script:ModuleName { throw 'service probe failed' }
+            Mock Get-RemoteServiceStatus -ModuleName $script:ModuleName { throw 'service probe failed' }
 
             $result = Test-DeploymentHealth -ServerName 'TEST-SRV.invalid' -ValidateAMA
             $result.Success | Should -BeFalse

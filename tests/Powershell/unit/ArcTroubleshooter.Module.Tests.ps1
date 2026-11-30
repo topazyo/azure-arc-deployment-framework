@@ -415,16 +415,6 @@ Describe 'Start-ArcTroubleshooter main path in module mode (AR-12, AR-50)' {
 
 Describe 'Start-ArcTroubleshooter with the module''s Start-ArcDiagnostics (AR-12)' {
     BeforeAll {
-        # PowerShell 7's Get-Service has no -ComputerName, but the module's Get-ArcAgentConfig and
-        # Get-AMAConfig pass it: a module-scope stand-in that Mock -ModuleName replaces (as in
-        # ArcDiagnostics.Module.Tests.ps1). AfterAll removes it.
-        InModuleScope $script:ModuleName {
-            function script:Get-Service {
-                [CmdletBinding()]
-                param([string[]]$Name, [string[]]$ComputerName)
-                throw 'Get-Service test stub: mock it.'
-            }
-        }
         $script:SavedDiagTestData = $env:ARC_DIAG_TESTDATA
         $env:ARC_DIAG_TESTDATA = $null
         # Start-ArcDiagnostics sets the framework log path global when none is preset: point it
@@ -434,14 +424,9 @@ Describe 'Start-ArcTroubleshooter with the module''s Start-ArcDiagnostics (AR-12
         $global:AzureArcFramework_LogPath = Join-Path $TestDrive 'ArcTroubleshooter.Module.log'
     }
     AfterAll {
-        InModuleScope $script:ModuleName { Remove-Item -Path Function:\Get-Service }
         $env:ARC_DIAG_TESTDATA = $script:SavedDiagTestData
         if ($script:HadLogPath) { $global:AzureArcFramework_LogPath = $script:SavedLogPath }
         else { Remove-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue }
-        $left = InModuleScope $script:ModuleName {
-            Get-Command Get-Service -CommandType Function -ErrorAction SilentlyContinue | Where-Object { "$($_.ScriptBlock)" -match 'test stub: mock it' }
-        }
-        if ($left) { throw 'The module-scoped Get-Service stub was not removed.' }
     }
 
     BeforeEach {
@@ -451,8 +436,8 @@ Describe 'Start-ArcTroubleshooter with the module''s Start-ArcDiagnostics (AR-12
         Mock Start-Transcript -ModuleName $m { }
         Mock Stop-Transcript -ModuleName $m { }
         Mock Get-SystemState -ModuleName $m { New-SystemState }
-        Mock Get-Service -ModuleName $m -ParameterFilter { $Name -contains 'himds' } { [PSCustomObject]@{ Name = 'himds'; Status = 'Stopped'; StartType = 'Automatic' } }
-        Mock Get-Service -ModuleName $m { }
+        Mock Get-RemoteServiceStatus -ModuleName $m -ParameterFilter { $Name -eq 'himds' } { [PSCustomObject]@{ Name = 'himds'; Status = 'Stopped'; StartType = 'Automatic' } }
+        Mock Get-RemoteServiceStatus -ModuleName $m { }
         Mock Get-ArcAgentConfig -ModuleName $m { @{ ConfigFound = $false } }
         Mock Get-LastHeartbeat -ModuleName $m { $null }
         Mock Test-ArcConnectivity -ModuleName $m { [PSCustomObject](New-Diagnostics -EndpointReachable $false).Connectivity.Arc }
@@ -480,20 +465,12 @@ Describe 'Start-ArcTroubleshooter with the module''s Start-ArcDiagnostics (AR-12
     }
 }
 
-# A Get-Service without -ComputerName (PowerShell 7's): a remote server's service state must not be
-# read from the local machine. A module-scope stand-in with PowerShell 7's parameters makes this
-# deterministic: a global Get-Service leaked by another test file (Monitoring.Coverage.Tests.ps1
-# sets one, with -ComputerName, at discovery) or Windows PowerShell's cmdlet would otherwise decide
-# which branch runs. AfterAll removes it.
-Describe 'Start-ArcTroubleshooter on PowerShell without a remote Get-Service (AR-12)' {
+# A remote server's service state is read from that server, never from the local machine (AR-59,
+# PR-39): the module's Get-RemoteServiceStatus passes -ComputerName to Get-CimInstance. The mocks sit
+# at the CIM seam; the one without a -ComputerName stands for the local machine, whose himds is
+# stopped, so reading it for the remote server would report a Service issue.
+Describe 'Start-ArcTroubleshooter with a remote server''s services (AR-59)' {
     BeforeAll {
-        InModuleScope $script:ModuleName {
-            function script:Get-Service {
-                [CmdletBinding()]
-                param([string[]]$Name)
-                throw 'Get-Service test stub (no -ComputerName): mock it.'
-            }
-        }
         $script:SavedDiagTestData = $env:ARC_DIAG_TESTDATA
         $env:ARC_DIAG_TESTDATA = $null
         $script:HadLogPath = $null -ne (Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue)
@@ -501,14 +478,9 @@ Describe 'Start-ArcTroubleshooter on PowerShell without a remote Get-Service (AR
         $global:AzureArcFramework_LogPath = Join-Path $TestDrive 'ArcTroubleshooter.Remote.log'
     }
     AfterAll {
-        InModuleScope $script:ModuleName { Remove-Item -Path Function:\Get-Service }
         $env:ARC_DIAG_TESTDATA = $script:SavedDiagTestData
         if ($script:HadLogPath) { $global:AzureArcFramework_LogPath = $script:SavedLogPath }
         else { Remove-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue }
-        $left = InModuleScope $script:ModuleName {
-            Get-Command Get-Service -CommandType Function -ErrorAction SilentlyContinue | Where-Object { "$($_.ScriptBlock)" -match 'no -ComputerName\): mock it' }
-        }
-        if ($left) { throw 'The module-scoped Get-Service stub was not removed.' }
     }
 
     BeforeEach {
@@ -518,8 +490,12 @@ Describe 'Start-ArcTroubleshooter on PowerShell without a remote Get-Service (AR
         Mock Start-Transcript -ModuleName $m { }
         Mock Stop-Transcript -ModuleName $m { }
         Mock Get-SystemState -ModuleName $m { New-SystemState }
-        # The local machine's himds, stopped: reading it for the remote server would misreport.
-        Mock Get-Service -ModuleName $m { [PSCustomObject]@{ Name = 'himds'; Status = 'Stopped'; StartType = 'Automatic' } }
+        Mock Get-CimInstance -ModuleName $m {
+            [PSCustomObject]@{ Name = 'himds'; State = 'Stopped'; StartMode = 'Auto'; DisplayName = 'local himds' }
+        }
+        Mock Get-CimInstance -ModuleName $m -ParameterFilter { $ComputerName -eq $script:Server } {
+            [PSCustomObject]@{ Name = 'himds'; State = 'Running'; StartMode = 'Auto'; DisplayName = 'remote himds' }
+        }
         Mock Get-ArcAgentConfig -ModuleName $m { @{ ConfigFound = $false } }
         Mock Get-LastHeartbeat -ModuleName $m { $null }
         Mock Test-ArcConnectivity -ModuleName $m { [PSCustomObject](New-Diagnostics).Connectivity.Arc }
@@ -537,11 +513,14 @@ Describe 'Start-ArcTroubleshooter on PowerShell without a remote Get-Service (AR
         Pop-Location
     }
 
-    It 'reports the remote Arc service state as not collected instead of reading the local one' {
+    It 'reads the remote Arc service state from that server, never the local one' {
         $result = Start-ArcTroubleshooter -ServerName $script:Server -OutputPath $TestDrive
         $result.Status | Should -Be 'Completed'
-        Get-IssueKeys $result.Analysis | Should -Be @('Diagnostics/ArcAgent')
-        @($result.Analysis.Issues)[0].Details | Should -Match '^NotSupported: Get-Service cannot query a remote computer'
-        Should -Invoke Get-Service -ModuleName $script:ModuleName -Times 0 -Exactly
+        @(Get-IssueKeys $result.Analysis) | Should -Not -Contain 'Service/ArcAgent'
+        @(Get-IssueKeys $result.Analysis) | Should -Not -Contain 'Diagnostics/ArcAgent'
+        Should -Invoke Get-CimInstance -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+            $ComputerName -eq $script:Server -and $ClassName -eq 'Win32_Service' -and $Filter -eq "Name='himds'"
+        }
+        Should -Invoke Get-CimInstance -ModuleName $script:ModuleName -Times 0 -Exactly -ParameterFilter { -not $ComputerName }
     }
 }
