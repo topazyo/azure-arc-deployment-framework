@@ -123,7 +123,12 @@ function Test-ConfigurationDrift {
         if (-not $SkipServiceChecks) {
             foreach ($check in $baseline.serviceChecks) {
                 $name = Get-ConfigurationDriftValue $check 'Name'
-                $service = Get-Service -Name $name -ErrorAction SilentlyContinue | Select-Object -First 1
+                # Per check: a failing read (e.g. an entry without Name) marks this service only.
+                try {
+                    $service = Get-Service -Name $name -ErrorAction SilentlyContinue | Select-Object -First 1
+                } catch {
+                    $service = $null
+                }
                 # A service object's start mode is StartType (the baseline calls it StartupType).
                 $currentStartup = if ($null -eq $service) { 'NOT_FOUND_OR_ERROR' } else { Get-ConfigurationDriftValue $service 'StartType' }
                 $currentState = if ($null -eq $service) { 'NOT_FOUND_OR_ERROR' } else { Get-ConfigurationDriftValue $service 'Status' }
@@ -137,7 +142,13 @@ function Test-ConfigurationDrift {
         if (-not $SkipFirewallChecks) {
             foreach ($check in $baseline.firewallChecks) {
                 $name = Get-ConfigurationDriftValue $check 'Name'
-                $rule = Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Select-Object -First 1
+                # Per rule, as the script did: a failing read (no NetSecurity module, a CIM error)
+                # marks this rule only instead of turning the whole result into Status 'Error'.
+                try {
+                    $rule = Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Select-Object -First 1
+                } catch {
+                    $rule = $null
+                }
                 foreach ($property in @('Enabled', 'Direction', 'Action')) {
                     $current = if ($null -eq $rule) { 'NOT_FOUND_OR_ERROR' } else { Get-ConfigurationDriftValue $rule $property }
                     $details.Add((ConvertTo-ConfigurationDriftDetail 'Firewall' $name $property (Get-ConfigurationDriftValue $check $property) $current))
@@ -159,7 +170,10 @@ function Test-ConfigurationDrift {
             foreach ($check in $baseline.auditPolicies) {
                 $name = [string](Get-ConfigurationDriftValue $check 'Name')
                 $current = if ($settings.ContainsKey($name)) { $settings[$name] } else { 'NOT_FOUND_OR_ERROR' }
-                $details.Add((ConvertTo-ConfigurationDriftDetail 'AuditPolicy' $name 'Setting' (Get-ConfigurationDriftValue $check 'Setting') $current))
+                # auditpol says "Success and Failure"; baselines may write "Success,Failure" (as the
+                # script normalised both sides).
+                $expected = [string](Get-ConfigurationDriftValue $check 'Setting') -replace ' and ', ','
+                $details.Add((ConvertTo-ConfigurationDriftDetail 'AuditPolicy' $name 'Setting' $expected ($current -replace ' and ', ',')))
             }
         }
 

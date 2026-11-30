@@ -76,7 +76,7 @@ function Invoke-TroubleshootingAnalysis {
 
             # Prioritize Issues (kept an array: one sorted issue would otherwise unroll to itself)
             $analysisResults.Issues = @($analysisResults.Issues |
-                Sort-Object -Property ImpactScore -Descending)
+                Sort-Object -Property { $_.ImpactScore } -Descending)
         }
         catch {
             Write-Verbose "Analysis failed: $($_.Exception.Message)"
@@ -126,8 +126,16 @@ function Find-SystemStateIssues {
     param ($State, $Patterns)
 
     # Get-SystemState's shape: OS.Version, Hardware.Memory.FreeGB, Hardware.Disk.FreeGB. A value
-    # that was not collected raises no issue ($null -lt 2 is true in PowerShell).
+    # that was not collected raises no issue of its own ($null -lt 2 is true in PowerShell), but a
+    # collection that failed (Get-SystemState's Error) is reported, so a failed run never reads as
+    # a healthy one.
     $issues = @()
+    $stateError = Get-TroubleshootingValue $State 'Error'
+    if ($null -ne $stateError) {
+        $stateMessage = Get-TroubleshootingValue $stateError 'Message'
+        $issues += Get-CollectionIssue -Component 'System' -Description 'System state could not be collected' `
+            -Details $(if ($null -ne $stateMessage) { $stateMessage } else { "$stateError" })
+    }
     $hardware = Get-TroubleshootingValue $State 'Hardware'
     $osVersion = Get-TroubleshootingValue (Get-TroubleshootingValue $State 'OS') 'Version'
     $freeMemoryGB = Get-TroubleshootingValue (Get-TroubleshootingValue $hardware 'Memory') 'FreeGB'
@@ -183,17 +191,25 @@ function Find-ArcAgentIssues {
     param ($Diagnostics, $Patterns)
 
     # Start-ArcDiagnostics' shape: ArcStatus.ServiceStatus (himds; $null when the service is
-    # absent; the key itself is absent when the collector failed) and Connectivity.Arc.Endpoints
-    # (Test-ArcConnectivity: name -> @{ Url; TCP = @{ Success; Error }; DNS = @{ Success; Error } }).
+    # absent) and Connectivity.Arc (Test-ArcConnectivity: Success, Error and Endpoints, name ->
+    # @{ Url; TCP = @{ Success; Error }; DNS = @{ Success; Error } }). A section its collector could
+    # not fill (@{ Status; Message }) is reported as a Diagnostics issue, never as healthy.
     $issues = @()
     $arcStatus = Get-TroubleshootingValue $Diagnostics 'ArcStatus'
 
     # Check Service Status
-    $serviceIssue = Get-ServiceStatusIssue -Status $arcStatus -Component 'ArcAgent' -ServiceLabel 'Arc agent service (himds)'
-    if ($null -ne $serviceIssue) { $issues += $serviceIssue }
+    $failure = Get-CollectionFailure $arcStatus
+    if ($null -ne $failure) {
+        $issues += Get-CollectionIssue -Component 'ArcAgent' -Description 'Arc agent service state could not be collected' -Details $failure
+    }
+    else {
+        $serviceIssue = Get-ServiceStatusIssue -Status $arcStatus -Component 'ArcAgent' -ServiceLabel 'Arc agent service (himds)'
+        if ($null -ne $serviceIssue) { $issues += $serviceIssue }
+    }
 
     # Check Connectivity: an endpoint counts as unreachable only when its TCP test reports failure.
     $arcConnectivity = Get-TroubleshootingValue (Get-TroubleshootingValue $Diagnostics 'Connectivity') 'Arc'
+    $endpointIssues = 0
     $endpoints = Get-TroubleshootingValue $arcConnectivity 'Endpoints'
     if ($endpoints -is [System.Collections.IDictionary]) {
         foreach ($name in @($endpoints.Keys | Sort-Object)) {
@@ -211,11 +227,46 @@ function Find-ArcAgentIssues {
                     Description = "Cannot reach $name ($(Get-TroubleshootingValue $endpoint 'Url'))"
                     Details = $errorText
                 }
+                $endpointIssues++
             }
         }
     }
+    # A failed collector, or a test that failed before any endpoint result (Test-ArcConnectivity
+    # pings the target first), leaves connectivity unverified.
+    $failure = Get-CollectionFailure $arcConnectivity
+    if ($null -eq $failure -and $endpointIssues -eq 0 -and $false -eq (Get-TroubleshootingValue $arcConnectivity 'Success')) {
+        $connectivityError = Get-TroubleshootingValue $arcConnectivity 'Error'
+        $failure = if ($null -ne $connectivityError) { "$connectivityError" } else { 'Success = False with no endpoint result' }
+    }
+    if ($null -ne $failure) {
+        $issues += Get-CollectionIssue -Component 'ArcAgent' -Description 'Arc connectivity could not be verified' -Details $failure
+    }
 
     return $issues
+}
+
+# "<Status>: <Message>" when a collector could not fill the section (Start-ArcDiagnostics'
+# Invoke-DiagnosticCollector records Error or NotImplemented; NotSupported for a remote service
+# query PowerShell cannot make), otherwise $null.
+function Get-CollectionFailure {
+    param ($Section)
+    $status = Get-TroubleshootingValue $Section 'Status'
+    if ($null -eq $status -or @('Error', 'NotImplemented', 'NotSupported') -notcontains "$status") {
+        return $null
+    }
+    return "${status}: $(Get-TroubleshootingValue $Section 'Message')"
+}
+
+# A Warning issue for diagnostics data that could not be collected.
+function Get-CollectionIssue {
+    param ([string]$Component, [string]$Description, $Details)
+    @{
+        Type = "Diagnostics"
+        Component = $Component
+        Severity = "Warning"
+        Description = $Description
+        Details = $Details
+    }
 }
 
 # The issue for one agent service's state in a diagnostics section, or $null: ServiceStatus
@@ -264,24 +315,40 @@ function Find-AMAIssues {
     param ($Diagnostics, $Patterns)
 
     # Start-ArcDiagnostics' AMAStatus: ServiceStatus (AzureMonitorAgent) and DataCollection
-    # (Get-DataCollectionStatus: Status 'Active' | 'Inactive' | 'Error', Error with a Message).
+    # (Get-DataCollectionStatus: Status 'Active' | 'Inactive', 'Error' with a Message, or $null
+    # when its query failed). Sections that could not be collected are Diagnostics issues.
     $issues = @()
 
     # Check AMA Service
-    $serviceIssue = Get-ServiceStatusIssue -Status $Diagnostics -Component 'AMA' -ServiceLabel 'AMA service (AzureMonitorAgent)'
-    if ($null -ne $serviceIssue) { $issues += $serviceIssue }
+    $failure = Get-CollectionFailure $Diagnostics
+    if ($null -ne $failure) {
+        $issues += Get-CollectionIssue -Component 'AMA' -Description 'AMA service state could not be collected' -Details $failure
+    }
+    else {
+        $serviceIssue = Get-ServiceStatusIssue -Status $Diagnostics -Component 'AMA' -ServiceLabel 'AMA service (AzureMonitorAgent)'
+        if ($null -ne $serviceIssue) { $issues += $serviceIssue }
+    }
 
-    # Check Data Collection (only when its status was collected)
+    # Check Data Collection
     $dataCollection = Get-TroubleshootingValue $Diagnostics 'DataCollection'
-    $collectionStatus = Get-TroubleshootingValue $dataCollection 'Status'
-    if ($null -ne $collectionStatus -and "$collectionStatus" -ne 'Active') {
-        $collectionDetails = Get-TroubleshootingValue $dataCollection 'Message'
-        $issues += @{
-            Type = "DataCollection"
-            Component = "AMA"
-            Severity = "Warning"
-            Description = "Data collection inactive"
-            Details = if ($null -ne $collectionDetails) { $collectionDetails } else { "Status: $collectionStatus" }
+    $failure = Get-CollectionFailure $dataCollection
+    $queried = $Diagnostics -is [System.Collections.IDictionary] -and $Diagnostics.Contains('DataCollection')
+    if ($null -eq $failure -and $queried -and $null -eq $dataCollection) {
+        $failure = 'Get-DataCollectionStatus returned no result'
+    }
+    if ($null -ne $failure) {
+        $issues += Get-CollectionIssue -Component 'AMA' -Description 'AMA data collection status could not be collected' -Details $failure
+    }
+    else {
+        $collectionStatus = Get-TroubleshootingValue $dataCollection 'Status'
+        if ($null -ne $collectionStatus -and "$collectionStatus" -ne 'Active') {
+            $issues += @{
+                Type = "DataCollection"
+                Component = "AMA"
+                Severity = "Warning"
+                Description = "Data collection inactive"
+                Details = "Status: $collectionStatus"
+            }
         }
     }
 
@@ -306,21 +373,21 @@ function Find-CommonPatterns {
     }
 
     # Group issues by type
-    $byType = $Issues | Group-Object -Property Type
+    # Script-block properties: issues are hashtables on the live path, objects in some callers.
     foreach ($group in $byType) {
         if ($group.Count -gt 1) {
             $patterns += @{
                 PatternType = "RecurringIssueType"
                 Type = $group.Name
                 Count = $group.Count
-                Severity = ($group.Group | ForEach-Object { $_.Severity } | Sort-Object -Unique)[0]
+                Severity = @($group.Group | ForEach-Object { $_.Severity } | Sort-Object -Unique)[0]
                 Description = "Multiple $($group.Name) issues detected ($($group.Count) occurrences)"
             }
         }
     }
 
     # Group issues by component
-    $byComponent = $Issues | Group-Object -Property Component
+    $byComponent = $Issues | Group-Object -Property { $_.Component }
     foreach ($group in $byComponent) {
         if ($group.Count -gt 1) {
             $patterns += @{
