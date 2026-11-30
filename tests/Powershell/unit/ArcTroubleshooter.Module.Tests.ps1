@@ -307,7 +307,19 @@ Describe 'Start-ArcTroubleshooter main path in module mode (AR-12, AR-50)' {
     It 'reports unverified connectivity when Test-ArcConnectivity failed before any endpoint' {
         Mock Invoke-ArcDiagnosticCollection -ModuleName $script:ModuleName {
             $diagnostics = New-Diagnostics
-            # Test-ArcConnectivity's own failure shape (its ping runs before the endpoint tests).
+            # Test-ArcConnectivity's own failure shape (Test-ArcConnectivity.ps1 catch: Status
+            # 'Error', the text in Error; its ping runs before the endpoint tests).
+            $diagnostics.Connectivity.Arc = [PSCustomObject]@{ Status = 'Error'; Success = $false; Error = 'Ping to the server failed'; Endpoints = @{} }
+            $diagnostics
+        }
+        $result = Start-ArcTroubleshooter -ServerName $script:Server -OutputPath $TestDrive
+        Get-IssueKeys $result.Analysis | Should -Be @('Diagnostics/ArcAgent')
+        @($result.Analysis.Issues)[0].Details | Should -Be 'Error: Ping to the server failed'
+    }
+
+    It 'reports unverified connectivity when the test failed without a status' {
+        Mock Invoke-ArcDiagnosticCollection -ModuleName $script:ModuleName {
+            $diagnostics = New-Diagnostics
             $diagnostics.Connectivity.Arc = [PSCustomObject]@{ Success = $false; Error = 'Ping to the server failed'; Endpoints = @{} }
             $diagnostics
         }

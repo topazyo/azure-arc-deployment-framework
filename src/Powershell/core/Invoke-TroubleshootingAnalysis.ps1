@@ -245,16 +245,19 @@ function Find-ArcAgentIssues {
     return $issues
 }
 
-# "<Status>: <Message>" when a collector could not fill the section (Start-ArcDiagnostics'
-# Invoke-DiagnosticCollector records Error or NotImplemented; NotSupported for a remote service
-# query PowerShell cannot make), otherwise $null.
+# "<Status>: <text>" when a collector could not fill the section (Start-ArcDiagnostics'
+# Invoke-DiagnosticCollector records Error or NotImplemented with a Message; NotSupported for a
+# remote service query PowerShell cannot make; Test-ArcConnectivity's own failure is Status Error
+# with the text in Error), otherwise $null.
 function Get-CollectionFailure {
     param ($Section)
     $status = Get-TroubleshootingValue $Section 'Status'
     if ($null -eq $status -or @('Error', 'NotImplemented', 'NotSupported') -notcontains "$status") {
         return $null
     }
-    return "${status}: $(Get-TroubleshootingValue $Section 'Message')"
+    $text = Get-TroubleshootingValue $Section 'Message'
+    if ($null -eq $text) { $text = Get-TroubleshootingValue $Section 'Error' }
+    return "${status}: $text"
 }
 
 # A Warning issue for diagnostics data that could not be collected.
