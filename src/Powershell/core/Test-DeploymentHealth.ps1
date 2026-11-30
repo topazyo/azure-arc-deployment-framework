@@ -93,7 +93,8 @@ function Test-DeploymentHealth {
                 }
 
                 # Check Data Collection
-                # The module does not load Test-LogIngestion yet, so this reports NotValidated.
+                # The module does not load Test-LogIngestion, and the real one also requires
+                # -WorkspaceId, which this call does not pass, so this reports NotValidated.
                 try {
                     $dataCollection = Test-LogIngestion -ServerName $ServerName
                     $dataCollectionStatus = (Get-HealthProbeValue -InputObject $dataCollection -Name 'Status') -eq 'Healthy'

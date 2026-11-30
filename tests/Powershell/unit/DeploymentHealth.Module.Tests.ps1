@@ -8,8 +8,10 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..\..\..\src\Powershell\AzureArcFramework.psd1') -Force
 
     # The module does not load Test-LogIngestion and nothing defines
-    # Get-DataCollectionRuleAssociation. Give the module throwing stubs with the real
-    # parameter names so the -ValidateAMA rows can mock them; AfterAll removes them.
+    # Get-DataCollectionRuleAssociation. Give the module throwing stubs that accept the
+    # -ServerName call Test-DeploymentHealth makes, so the -ValidateAMA rows can mock them;
+    # AfterAll removes them. (The real monitoring/Test-LogIngestion.ps1 also requires
+    # -WorkspaceId, which Test-DeploymentHealth does not pass.)
     InModuleScope $script:ModuleName {
         function script:Test-LogIngestion {
             param([string]$ServerName)
@@ -110,6 +112,32 @@ Describe 'Test-DeploymentHealth in module mode' {
             $result.PSObject.Properties.Name | Should -Not -Contain 'Error'
             $result.Success | Should -BeTrue
             @($result.Components.Name) | Should -Be @('ArcAgent', 'ArcConnectivity', 'AMAService', 'DataCollection', 'DCRAssociation')
+        }
+
+        It 'reports an AMA service that is not running as unhealthy' {
+            Mock Get-Service -ModuleName $script:ModuleName { [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Stopped' } }
+
+            $result = Test-DeploymentHealth -ServerName 'TEST-SRV.invalid' -ValidateAMA
+            $result.Success | Should -BeFalse
+            $component = $result.Components | Where-Object { $_.Name -eq 'AMAService' }
+            $component.Status | Should -BeFalse
+            $component.Details | Should -Be 'Service Status: Stopped'
+        }
+
+        It 'reports log ingestion that is not healthy as unhealthy' {
+            Mock Test-LogIngestion -ModuleName $script:ModuleName { @{ Status = 'Unknown'; Details = 'no data' } }
+
+            $result = Test-DeploymentHealth -ServerName 'TEST-SRV.invalid' -ValidateAMA
+            $result.Success | Should -BeFalse
+            ($result.Components | Where-Object { $_.Name -eq 'DataCollection' }).Status | Should -BeFalse
+        }
+
+        It 'reports a DCR association that is not enabled as unhealthy' {
+            Mock Get-DataCollectionRuleAssociation -ModuleName $script:ModuleName { @{ Status = 'Disabled'; Details = 'detached' } }
+
+            $result = Test-DeploymentHealth -ServerName 'TEST-SRV.invalid' -ValidateAMA
+            $result.Success | Should -BeFalse
+            ($result.Components | Where-Object { $_.Name -eq 'DCRAssociation' }).Status | Should -BeFalse
         }
 
         It 'fails closed when the AMA service probe throws' {
