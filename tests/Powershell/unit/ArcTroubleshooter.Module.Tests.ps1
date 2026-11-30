@@ -178,6 +178,15 @@ Describe 'Test-ConfigurationDrift in module mode (AR-12)' {
         @($service | ForEach-Object { "$($_.Property)=$($_.CurrentValue)/$($_.Status)" }) | Should -Be @('StartupType=NOT_FOUND_OR_ERROR/Drifted', 'State=NOT_FOUND_OR_ERROR/Drifted')
     }
 
+    It 'marks only that service when its service read fails' {
+        Mock Get-Service -ModuleName $script:ModuleName { throw 'Access is denied' }
+        $result = InModuleScope $script:ModuleName -Parameters @{ B = $script:Baseline } { param($B) Test-ConfigurationDrift -BaselinePath $B }
+        $result.Status | Should -Be 'Drifted'
+        @($result.DriftDetails).Count | Should -Be 8
+        @($result.DriftDetails | Where-Object Status -eq 'Drifted' | ForEach-Object { "$($_.Category)/$($_.Property)=$($_.CurrentValue)" } | Sort-Object) |
+            Should -Be @('Service/StartupType=NOT_FOUND_OR_ERROR', 'Service/State=NOT_FOUND_OR_ERROR')
+    }
+
     It 'marks only the firewall rows when the firewall cannot be read' {
         Mock Get-NetFirewallRule -ModuleName $script:ModuleName { throw 'NetSecurity is not available' }
         $result = InModuleScope $script:ModuleName -Parameters @{ B = $script:Baseline } { param($B) Test-ConfigurationDrift -BaselinePath $B }
@@ -189,16 +198,19 @@ Describe 'Test-ConfigurationDrift in module mode (AR-12)' {
 
     It 'compares audit settings written with "and" or a comma alike' {
         $baseline = Join-Path $TestDrive 'audit-baseline.json'
-        '{ "auditPolicies": [ { "Name": "Process Creation", "Setting": "Success,Failure" } ] }' | Set-Content -LiteralPath $baseline -Encoding utf8
+        # Both spellings in the baseline: the comma form, and the "and" form auditpol itself prints
+        # (also the built-in default for Credential Validation).
+        '{ "auditPolicies": [ { "Name": "Process Creation", "Setting": "Success,Failure" }, { "Name": "Credential Validation", "Setting": "Success and Failure" } ] }' |
+            Set-Content -LiteralPath $baseline -Encoding utf8
         Mock Get-ConfigurationDriftAuditPolicy -ModuleName $script:ModuleName {
             'Machine Name,Policy Target,Subcategory,Subcategory GUID,Inclusion Setting,Exclusion Setting'
             'HOST,System,Process Creation,{0CCE922B-69AE-11D9-BED3-505054503030},Success and Failure,'
+            'HOST,System,Credential Validation,{0CCE923F-69AE-11D9-BED3-505054503030},Success and Failure,'
         }
         $result = InModuleScope $script:ModuleName -Parameters @{ B = $baseline } {
             param($B) Test-ConfigurationDrift -BaselinePath $B -SkipRegistryChecks -SkipServiceChecks -SkipFirewallChecks
         }
-        @($result.DriftDetails).Count | Should -Be 1
-        $result.DriftDetails[0].Status | Should -Be 'Compliant'
+        @($result.DriftDetails | ForEach-Object { "$($_.Item)=$($_.Status)" }) | Should -Be @('Process Creation=Compliant', 'Credential Validation=Compliant')
         $result.Status | Should -Be 'Compliant'
     }
 }
