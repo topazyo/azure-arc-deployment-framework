@@ -468,10 +468,20 @@ Describe 'Start-ArcTroubleshooter with the module''s Start-ArcDiagnostics (AR-12
     }
 }
 
-# PowerShell 7's real Get-Service (no -ComputerName, no stand-in): a remote server's service state
-# must not be read from the local machine. Skipped where Get-Service has -ComputerName (5.1).
+# A Get-Service without -ComputerName (PowerShell 7's): a remote server's service state must not be
+# read from the local machine. A module-scope stand-in with PowerShell 7's parameters makes this
+# deterministic: a global Get-Service leaked by another test file (Monitoring.Coverage.Tests.ps1
+# sets one, with -ComputerName, at discovery) or Windows PowerShell's cmdlet would otherwise decide
+# which branch runs. AfterAll removes it.
 Describe 'Start-ArcTroubleshooter on PowerShell without a remote Get-Service (AR-12)' {
     BeforeAll {
+        InModuleScope $script:ModuleName {
+            function script:Get-Service {
+                [CmdletBinding()]
+                param([string[]]$Name)
+                throw 'Get-Service test stub (no -ComputerName): mock it.'
+            }
+        }
         $script:SavedDiagTestData = $env:ARC_DIAG_TESTDATA
         $env:ARC_DIAG_TESTDATA = $null
         $script:HadLogPath = $null -ne (Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue)
@@ -479,9 +489,14 @@ Describe 'Start-ArcTroubleshooter on PowerShell without a remote Get-Service (AR
         $global:AzureArcFramework_LogPath = Join-Path $TestDrive 'ArcTroubleshooter.Remote.log'
     }
     AfterAll {
+        InModuleScope $script:ModuleName { Remove-Item -Path Function:\Get-Service }
         $env:ARC_DIAG_TESTDATA = $script:SavedDiagTestData
         if ($script:HadLogPath) { $global:AzureArcFramework_LogPath = $script:SavedLogPath }
         else { Remove-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue }
+        $left = InModuleScope $script:ModuleName {
+            Get-Command Get-Service -CommandType Function -ErrorAction SilentlyContinue | Where-Object { "$($_.ScriptBlock)" -match 'no -ComputerName\): mock it' }
+        }
+        if ($left) { throw 'The module-scoped Get-Service stub was not removed.' }
     }
 
     BeforeEach {
@@ -510,8 +525,7 @@ Describe 'Start-ArcTroubleshooter on PowerShell without a remote Get-Service (AR
         Pop-Location
     }
 
-    # -Skip is evaluated at discovery, before BeforeAll runs: read Get-Service's parameters inline.
-    It 'reports the remote Arc service state as not collected instead of reading the local one' -Skip:((Get-Command Get-Service).Parameters.ContainsKey('ComputerName')) {
+    It 'reports the remote Arc service state as not collected instead of reading the local one' {
         $result = Start-ArcTroubleshooter -ServerName $script:Server -OutputPath $TestDrive
         $result.Status | Should -Be 'Completed'
         Get-IssueKeys $result.Analysis | Should -Be @('Diagnostics/ArcAgent')
