@@ -1510,9 +1510,7 @@ Describe 'Start-ArcDiagnostics.ps1 Coverage' {
                           'Get-SystemLogs','Get-SecurityLogs','Get-DCRAssociationStatus',
                           'Invoke-AzOperationalInsightsQuery','Test-CertificateTrust',
                           'Get-DetailedProxyConfig','Get-FirewallConfiguration',
-                          'Get-PerformanceMetrics','Test-SecurityBaseline',
-                          # Start-ArcDiagnostics.ps1 no longer defines its own copies (PR-38).
-                          'Get-ArcAgentConfig','Get-AMAConfig')) {
+                          'Get-PerformanceMetrics','Test-SecurityBaseline')) {
             if (-not (Get-Command $fn -ErrorAction SilentlyContinue)) {
                 Set-Item "Function:global:$fn" -Value { param() @{} }
             }
@@ -1521,6 +1519,11 @@ Describe 'Start-ArcDiagnostics.ps1 Coverage' {
             Set-Item 'Function:global:Get-LastHeartbeat' -Value { param([string]$ServerName) [PSCustomObject]@{ Timestamp = Get-Date } }
         }
         . (Join-Path $script:SrcRoot 'core\Start-ArcDiagnostics.ps1')
+        # Start-ArcDiagnostics.ps1 no longer carries its own copies of these (PR-38). Load the
+        # real ones here, local to this Describe: a global stub would leak into the later
+        # Get-AMAConfig Describe, whose Get-Command guard would then skip the real file.
+        . (Join-Path $script:SrcRoot 'core\Get-ArcAgentConfig.ps1')
+        . (Join-Path $script:SrcRoot 'core\Get-AMAConfig.ps1')
     }
 
     BeforeEach {
