@@ -144,6 +144,63 @@ Describe 'Test-ConfigurationDrift in module mode (AR-12)' {
         Should -Invoke Write-Log -ModuleName $script:ModuleName -ParameterFilter { $Component -eq 'Test-ConfigurationDrift' }
         Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 0 -Exactly -ParameterFilter { -not [string]::IsNullOrEmpty($LogPath) }
     }
+
+    It 'uses the built-in checks without a baseline file' {
+        $result = InModuleScope $script:ModuleName { Test-ConfigurationDrift }
+        # 4 registry values, 3 services x 2, 2 firewall rules x 3, 2 audit policies.
+        @($result.DriftDetails).Count | Should -Be 18
+        @($result.DriftDetails | ForEach-Object Category | Sort-Object -Unique) | Should -Be @('AuditPolicy', 'Firewall', 'Registry', 'Service')
+    }
+
+    It 'falls back to the built-in checks when the baseline cannot be read' {
+        $missing = Join-Path $TestDrive 'no-such-baseline.json'
+        $result = InModuleScope $script:ModuleName -Parameters @{ B = $missing } { param($B) Test-ConfigurationDrift -BaselinePath $B }
+        @($result.DriftDetails).Count | Should -Be 18
+        Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Message -like 'Failed to load baseline*' -and $Level -eq 'WARNING' }
+    }
+
+    It 'skips every check family on request without reading the host' {
+        $result = InModuleScope $script:ModuleName -Parameters @{ B = $script:Baseline } {
+            param($B) Test-ConfigurationDrift -BaselinePath $B -SkipRegistryChecks -SkipServiceChecks -SkipFirewallChecks -SkipAuditPolicyChecks
+        }
+        $result.Status | Should -Be 'Compliant'
+        @($result.DriftDetails).Count | Should -Be 0
+        Should -Invoke Get-ItemProperty -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Get-Service -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Get-NetFirewallRule -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Get-ConfigurationDriftAuditPolicy -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+
+    It 'marks a missing service as drifted' {
+        Mock Get-Service -ModuleName $script:ModuleName { }
+        $result = InModuleScope $script:ModuleName -Parameters @{ B = $script:Baseline } { param($B) Test-ConfigurationDrift -BaselinePath $B }
+        $service = @($result.DriftDetails | Where-Object Category -eq 'Service')
+        @($service | ForEach-Object { "$($_.Property)=$($_.CurrentValue)/$($_.Status)" }) | Should -Be @('StartupType=NOT_FOUND_OR_ERROR/Drifted', 'State=NOT_FOUND_OR_ERROR/Drifted')
+    }
+
+    It 'marks only the firewall rows when the firewall cannot be read' {
+        Mock Get-NetFirewallRule -ModuleName $script:ModuleName { throw 'NetSecurity is not available' }
+        $result = InModuleScope $script:ModuleName -Parameters @{ B = $script:Baseline } { param($B) Test-ConfigurationDrift -BaselinePath $B }
+        $result.Status | Should -Be 'Drifted'
+        @($result.DriftDetails).Count | Should -Be 8
+        @($result.DriftDetails | Where-Object Status -eq 'Drifted' | ForEach-Object { "$($_.Category)/$($_.CurrentValue)" } | Sort-Object -Unique) |
+            Should -Be @('Firewall/NOT_FOUND_OR_ERROR')
+    }
+
+    It 'compares audit settings written with "and" or a comma alike' {
+        $baseline = Join-Path $TestDrive 'audit-baseline.json'
+        '{ "auditPolicies": [ { "Name": "Process Creation", "Setting": "Success,Failure" } ] }' | Set-Content -LiteralPath $baseline -Encoding utf8
+        Mock Get-ConfigurationDriftAuditPolicy -ModuleName $script:ModuleName {
+            'Machine Name,Policy Target,Subcategory,Subcategory GUID,Inclusion Setting,Exclusion Setting'
+            'HOST,System,Process Creation,{0CCE922B-69AE-11D9-BED3-505054503030},Success and Failure,'
+        }
+        $result = InModuleScope $script:ModuleName -Parameters @{ B = $baseline } {
+            param($B) Test-ConfigurationDrift -BaselinePath $B -SkipRegistryChecks -SkipServiceChecks -SkipFirewallChecks
+        }
+        @($result.DriftDetails).Count | Should -Be 1
+        $result.DriftDetails[0].Status | Should -Be 'Compliant'
+        $result.Status | Should -Be 'Compliant'
+    }
 }
 
 Describe 'Start-ArcTroubleshooter main path in module mode (AR-12, AR-50)' {
@@ -160,6 +217,7 @@ Describe 'Start-ArcTroubleshooter main path in module mode (AR-12, AR-50)' {
         # audit-policy reader is covered in the Describe above; mocking it here would make these
         # rows fail at base for a missing command instead of the defect).
         Mock Get-ItemProperty -ModuleName $m { throw 'unexpected registry read' }
+        Mock Get-Service -ModuleName $m { throw 'unexpected service read' }
         Mock Get-NetFirewallRule -ModuleName $m { throw 'unexpected firewall read' }
         Push-Location $TestDrive
     }
@@ -190,7 +248,13 @@ Describe 'Start-ArcTroubleshooter main path in module mode (AR-12, AR-50)' {
         $endpoint = @($result.Analysis.Issues | Where-Object { $_.Type -eq 'Connectivity' })[0]
         $endpoint.Description | Should -Be 'Cannot reach ResourceManager (management.azure.com)'
         $endpoint.Details | Should -Be 'TCP connect timed out'
-        @($result.Analysis.Patterns | Where-Object { $_.PatternType -eq 'CascadingFailure' }).Count | Should -Be 1
+        # Prioritised by impact score (Service 200, Connectivity 195, Memory 66, DiskSpace 60.5);
+        # the issues are hashtables here, so grouping and sorting must read their keys.
+        @($result.Analysis.Issues | ForEach-Object { "$($_.Type)/$($_.Component)" }) |
+            Should -Be @('Service/ArcAgent', 'Connectivity/ArcAgent', 'Resource/Memory', 'Resource/DiskSpace')
+        @($result.Analysis.Patterns | ForEach-Object { "$($_.PatternType)/$(if ($_.ContainsKey('Type')) { $_.Type } elseif ($_.ContainsKey('Component')) { $_.Component })" } | Sort-Object) |
+            Should -Be @('CascadingFailure/', 'ComponentConcentration/ArcAgent', 'RecurringIssueType/Resource')
+        @($result.Analysis.Patterns | Where-Object { $_.PatternType -eq 'RecurringIssueType' })[0].Severity | Should -Be 'Warning'
     }
 
     It 'reports a missing Arc service as not installed' {
@@ -209,15 +273,65 @@ Describe 'Start-ArcTroubleshooter main path in module mode (AR-12, AR-50)' {
         , $result.Analysis.Issues | Should -BeOfType [object[]]
     }
 
-    It 'raises no issue for data that was not collected' {
+    It 'raises no issue for single values that were not collected' {
         Mock Get-SystemState -ModuleName $script:ModuleName { @{} }
         Mock Invoke-ArcDiagnosticCollection -ModuleName $script:ModuleName {
-            [PSCustomObject]@{ ServerName = 'x'; ArcStatus = @{ Status = 'Error'; Message = 'service query failed' }; AMAStatus = @{}; Connectivity = @{ Arc = @{ Status = 'Error'; Message = 'not implemented' } } }
+            # No ServiceStatus key, and an endpoint whose TCP test reported nothing.
+            [PSCustomObject]@{ ServerName = 'x'; ArcStatus = @{ Configuration = @{} }; AMAStatus = @{}
+                Connectivity = @{ Arc = @{ Success = $true; Endpoints = @{ ResourceManager = @{ Url = 'management.azure.com'; TCP = @{} } } } } }
         }
         $result = Start-ArcTroubleshooter -ServerName $script:Server -OutputPath $TestDrive
         $result.Status | Should -Be 'Completed'
         $result.Analysis.PSObject.Properties.Name | Should -Not -Contain 'Error'
         @($result.Analysis.Issues).Count | Should -Be 0
+    }
+
+    It 'reports sections their collectors could not fill instead of a healthy result' {
+        Mock Get-SystemState -ModuleName $script:ModuleName {
+            [PSCustomObject]@{ OS = @{}; Hardware = @{}; Network = @{}; Error = @{ Message = "The term 'Get-WmiObject' is not recognized" } }
+        }
+        Mock Invoke-ArcDiagnosticCollection -ModuleName $script:ModuleName {
+            [PSCustomObject]@{ ServerName = 'x'; ArcStatus = @{ Status = 'Error'; Message = 'service query failed'; Configuration = @{} }; AMAStatus = @{}
+                Connectivity = @{ Arc = @{ Status = 'NotImplemented'; Message = 'Test-ArcConnectivity is not implemented.' } } }
+        }
+        $result = Start-ArcTroubleshooter -ServerName $script:Server -OutputPath $TestDrive
+        $result.Status | Should -Be 'Completed'
+        Get-IssueKeys $result.Analysis | Should -Be @('Diagnostics/ArcAgent', 'Diagnostics/ArcAgent', 'Diagnostics/System')
+        $details = @($result.Analysis.Issues | ForEach-Object { "$($_.Description) | $($_.Details)" } | Sort-Object)
+        $details | Should -Be @(
+            'Arc agent service state could not be collected | Error: service query failed',
+            'Arc connectivity could not be verified | NotImplemented: Test-ArcConnectivity is not implemented.',
+            "System state could not be collected | The term 'Get-WmiObject' is not recognized")
+    }
+
+    It 'reports unverified connectivity when Test-ArcConnectivity failed before any endpoint' {
+        Mock Invoke-ArcDiagnosticCollection -ModuleName $script:ModuleName {
+            $diagnostics = New-Diagnostics
+            # Test-ArcConnectivity's own failure shape (its ping runs before the endpoint tests).
+            $diagnostics.Connectivity.Arc = [PSCustomObject]@{ Success = $false; Error = 'Ping to the server failed'; Endpoints = @{} }
+            $diagnostics
+        }
+        $result = Start-ArcTroubleshooter -ServerName $script:Server -OutputPath $TestDrive
+        Get-IssueKeys $result.Analysis | Should -Be @('Diagnostics/ArcAgent')
+        @($result.Analysis.Issues)[0].Details | Should -Be 'Ping to the server failed'
+    }
+
+    It 'reports an AMA data collection status that could not be collected, not as inactive' {
+        Mock Invoke-ArcDiagnosticCollection -ModuleName $script:ModuleName {
+            New-Diagnostics -AMAStatus @{ ServiceStatus = 'Running'; DataCollection = @{ Status = 'Error'; Message = 'ServerName is not a valid host name' } }
+        }
+        $result = Start-ArcTroubleshooter -ServerName $script:Server -WorkspaceId 'ws-1' -OutputPath $TestDrive
+        Get-IssueKeys $result.Analysis | Should -Be @('Diagnostics/AMA')
+        @($result.Analysis.Issues)[0].Details | Should -Be 'Error: ServerName is not a valid host name'
+    }
+
+    It 'reports an AMA data collection query that returned nothing' {
+        Mock Invoke-ArcDiagnosticCollection -ModuleName $script:ModuleName {
+            New-Diagnostics -AMAStatus @{ ServiceStatus = 'Running'; DataCollection = $null }
+        }
+        $result = Start-ArcTroubleshooter -ServerName $script:Server -WorkspaceId 'ws-1' -OutputPath $TestDrive
+        Get-IssueKeys $result.Analysis | Should -Be @('Diagnostics/AMA')
+        @($result.Analysis.Issues)[0].Description | Should -Be 'AMA data collection status could not be collected'
     }
 
     It 'analyses the AMA section diagnostics collected when a workspace is given' {
@@ -248,6 +362,30 @@ Describe 'Start-ArcTroubleshooter main path in module mode (AR-12, AR-50)' {
             Should -Invoke Find-ArcAgentIssues -Times 1 -Exactly -ParameterFilter { $null -ne $Patterns -and $null -ne $Patterns.PSObject.Properties['connectivity'] }
         }
         $analysis.PSObject.Properties.Name | Should -Not -Contain 'Error'
+    }
+
+    It 'records an unreadable patterns file and still analyses the data' {
+        $missing = Join-Path $TestDrive 'no-such-patterns.json'
+        $analysis = InModuleScope $script:ModuleName -Parameters @{ P = $missing } {
+            param($P)
+            Invoke-TroubleshootingAnalysis -ConfigPath $P -Data @(
+                @{ Phase = 'SystemState'; Data = @{ Hardware = @{ Memory = @{ FreeGB = 1 } } } },
+                @{ Phase = 'ArcDiagnostics'; Data = @{} })
+        }
+        $analysis.Error | Should -Match '^Failed to load analysis patterns from '
+        @($analysis.Issues | ForEach-Object { "$($_.Type)/$($_.Component)" }) | Should -Be @('Resource/Memory')
+    }
+
+    It 'falls back to the DNS error and reads an object-shaped AMA section' {
+        $analysis = InModuleScope $script:ModuleName {
+            Invoke-TroubleshootingAnalysis -Data @(
+                @{ Phase = 'ArcDiagnostics'; Data = @{ Connectivity = @{ Arc = @{ Endpoints = @{
+                    Identity = @{ Url = 'login.microsoftonline.com'; TCP = @{ Success = $false; Error = $null }; DNS = @{ Success = $false; Error = 'DNS name does not exist' } } } } } } },
+                @{ Phase = 'AMADiagnostics'; Data = [PSCustomObject]@{ ServiceStatus = 'Stopped' } })
+        }
+        $analysis.PSObject.Properties.Name | Should -Not -Contain 'Error'
+        @($analysis.Issues | ForEach-Object { "$($_.Type)/$($_.Component)/$($_.Details)" } | Sort-Object) |
+            Should -Be @('Connectivity/ArcAgent/DNS name does not exist', 'Service/AMA/Stopped')
     }
 }
 
@@ -293,7 +431,7 @@ Describe 'Start-ArcTroubleshooter with the module''s Start-ArcDiagnostics (AR-12
         Mock Get-Service -ModuleName $m { }
         Mock Get-ArcAgentConfig -ModuleName $m { @{ ConfigFound = $false } }
         Mock Get-LastHeartbeat -ModuleName $m { $null }
-        Mock Test-ArcConnectivity -ModuleName $m { (New-Diagnostics -EndpointReachable $false).Connectivity.Arc }
+        Mock Test-ArcConnectivity -ModuleName $m { [PSCustomObject](New-Diagnostics -EndpointReachable $false).Connectivity.Arc }
         Mock Get-ProxyConfiguration -ModuleName $m { @{ ProxyServer = $null } }
         Mock Test-NetworkPaths -ModuleName $m { @() }
         Mock Get-ArcAgentLogs -ModuleName $m { throw 'Get-ArcAgentLogs is not implemented.' }
@@ -315,5 +453,57 @@ Describe 'Start-ArcTroubleshooter with the module''s Start-ArcDiagnostics (AR-12
         $result.Analysis.PSObject.Properties.Name | Should -Not -Contain 'Error'
         Get-IssueKeys $result.Analysis | Should -Be @('Connectivity/ArcAgent', 'Service/ArcAgent')
         @($result.Analysis.Issues | Where-Object { $_.Type -eq 'Service' })[0].Details | Should -Be 'Stopped'
+    }
+}
+
+# PowerShell 7's real Get-Service (no -ComputerName, no stand-in): a remote server's service state
+# must not be read from the local machine. Skipped where Get-Service has -ComputerName (5.1).
+Describe 'Start-ArcTroubleshooter on PowerShell without a remote Get-Service (AR-12)' {
+    BeforeAll {
+        $script:SavedDiagTestData = $env:ARC_DIAG_TESTDATA
+        $env:ARC_DIAG_TESTDATA = $null
+        $script:HadLogPath = $null -ne (Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue)
+        $script:SavedLogPath = if ($script:HadLogPath) { Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ValueOnly } else { $null }
+        $global:AzureArcFramework_LogPath = Join-Path $TestDrive 'ArcTroubleshooter.Remote.log'
+    }
+    AfterAll {
+        $env:ARC_DIAG_TESTDATA = $script:SavedDiagTestData
+        if ($script:HadLogPath) { $global:AzureArcFramework_LogPath = $script:SavedLogPath }
+        else { Remove-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue }
+    }
+
+    BeforeEach {
+        $m = $script:ModuleName
+        Mock Write-Log -ModuleName $m { }
+        Mock Write-Progress -ModuleName $m { }
+        Mock Start-Transcript -ModuleName $m { }
+        Mock Stop-Transcript -ModuleName $m { }
+        Mock Get-SystemState -ModuleName $m { New-SystemState }
+        # The local machine's himds, stopped: reading it for the remote server would misreport.
+        Mock Get-Service -ModuleName $m { [PSCustomObject]@{ Name = 'himds'; Status = 'Stopped'; StartType = 'Automatic' } }
+        Mock Get-ArcAgentConfig -ModuleName $m { @{ ConfigFound = $false } }
+        Mock Get-LastHeartbeat -ModuleName $m { $null }
+        Mock Test-ArcConnectivity -ModuleName $m { [PSCustomObject](New-Diagnostics).Connectivity.Arc }
+        Mock Get-ProxyConfiguration -ModuleName $m { @{ ProxyServer = $null } }
+        Mock Test-NetworkPaths -ModuleName $m { @() }
+        Mock Get-ArcAgentLogs -ModuleName $m { throw 'Get-ArcAgentLogs is not implemented.' }
+        Mock Get-SystemLogs -ModuleName $m { throw 'Get-SystemLogs is not implemented.' }
+        Mock Get-SecurityLogs -ModuleName $m { throw 'Get-SecurityLogs is not implemented.' }
+        Mock Test-DeploymentHealth -ModuleName $m { @{ Success = $true } }
+        Mock Get-ItemProperty -ModuleName $m { throw 'unexpected registry read' }
+        Mock Get-NetFirewallRule -ModuleName $m { throw 'unexpected firewall read' }
+        Push-Location $TestDrive
+    }
+    AfterEach {
+        Pop-Location
+    }
+
+    # -Skip is evaluated at discovery, before BeforeAll runs: read Get-Service's parameters inline.
+    It 'reports the remote Arc service state as not collected instead of reading the local one' -Skip:((Get-Command Get-Service).Parameters.ContainsKey('ComputerName')) {
+        $result = Start-ArcTroubleshooter -ServerName $script:Server -OutputPath $TestDrive
+        $result.Status | Should -Be 'Completed'
+        Get-IssueKeys $result.Analysis | Should -Be @('Diagnostics/ArcAgent')
+        @($result.Analysis.Issues)[0].Details | Should -Match '^NotSupported: Get-Service cannot query a remote computer'
+        Should -Invoke Get-Service -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 }

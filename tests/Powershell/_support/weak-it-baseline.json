@@ -115,7 +115,6 @@
       "Invoke-TroubleshootingAnalysis.ps1 additional branches > Get-IssueRecommendation returns OS upgrade actions for SystemRequirement type": 1,
       "Invoke-TroubleshootingAnalysis.ps1 Coverage > Find-CommonPatterns completes without throwing": 1,
       "Invoke-TroubleshootingAnalysis.ps1 Coverage > Find-SystemStateIssues detects OS incompatibility": 1,
-      "Invoke-TroubleshootingAnalysis.ps1 Coverage > returns analysis results with issues and recommendations": 1,
       "Invoke-TroubleshootingAnalysis.ps1 Coverage > returns error in results when analysis fails": 1,
       "New-ArcDeployment.ps1 Coverage > generates connection command and returns output object with WhatIf": 1,
       "Start-ArcDiagnostics.ps1 Coverage > returns test data when ARC_DIAG_TESTDATA=1": 1,

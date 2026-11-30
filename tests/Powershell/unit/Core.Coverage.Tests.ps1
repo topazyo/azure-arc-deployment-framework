@@ -589,23 +589,24 @@ Describe 'Invoke-TroubleshootingAnalysis.ps1 Coverage' {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
     }
 
-    $script:MockPatterns = @{ SystemState=@{}; ArcAgent=@{}; AMA=@{} }
-
+    # Pattern files are nested under .patterns (analysis-patterns.json; AR-50, PR-42).
     It 'returns analysis results with issues and recommendations' {
-        Mock Get-Content { $script:MockPatterns | ConvertTo-Json -Depth 5 }
+        Mock Get-Content { '{"patterns":{"system":{},"arcAgent":{},"amaAgent":{}}}' }
         Mock Test-OSCompatibility { $true }
 
         $data = @(
-            [PSCustomObject]@{ Phase='SystemState'; Data=@{ OS=@{Version='10.0.19041'}; Memory=@{AvailableGB=4}; Disk=@{FreeSpaceGB=50} } }
-            [PSCustomObject]@{ Phase='ArcDiagnostics'; Data=@{ Service=@{Status='Running'}; Connection=@{Status='Connected'} } }
+            [PSCustomObject]@{ Phase='SystemState'; Data=@{ OS=@{Version='10.0.19041'}; Hardware=@{ Memory=@{FreeGB=1}; Disk=@{FreeGB=50} } } }
+            [PSCustomObject]@{ Phase='ArcDiagnostics'; Data=@{ ArcStatus=@{ ServiceStatus='Stopped' } } }
         )
 
         $result = Invoke-TroubleshootingAnalysis -Data $data -ConfigPath 'C:\Config\test.json'
-        $result | Should -Not -BeNullOrEmpty
+        $result.PSObject.Properties.Name | Should -Not -Contain 'Error'
+        @($result.Issues | ForEach-Object { "$($_.Type)/$($_.Component)" }) | Should -Be @('Service/ArcAgent', 'Resource/Memory')
+        @($result.Recommendations).Count | Should -Be 2
     }
 
     It 'returns error in results when analysis fails' {
-        Mock Get-Content { '{"SystemState":{},"ArcAgent":{},"AMA":{}}' }
+        Mock Get-Content { '{"patterns":{"system":{},"arcAgent":{},"amaAgent":{}}}' }
         Mock Find-SystemStateIssues { throw 'Analysis processing error' }
 
         $data = @(
@@ -2998,7 +2999,7 @@ Describe 'Invoke-TroubleshootingAnalysis.ps1 additional branches' {
     }
 
     It 'Invoke-TroubleshootingAnalysis processes AMADiagnostics phase when present' {
-        Mock Get-Content { '{"SystemState":{},"ArcAgent":{},"AMA":{}}' }
+        Mock Get-Content { '{"patterns":{"system":{},"arcAgent":{},"amaAgent":{}}}' }
         Mock Test-OSCompatibility { $true }
         $data = @(
             [PSCustomObject]@{
@@ -3020,7 +3021,7 @@ Describe 'Invoke-TroubleshootingAnalysis.ps1 additional branches' {
     }
 
     It 'Invoke-TroubleshootingAnalysis includes issues from AMADiagnostics when AMA service stopped' {
-        Mock Get-Content { '{"SystemState":{},"ArcAgent":{},"AMA":{}}' }
+        Mock Get-Content { '{"patterns":{"system":{},"arcAgent":{},"amaAgent":{}}}' }
         Mock Test-OSCompatibility { $true }
         $data = @(
             [PSCustomObject]@{
