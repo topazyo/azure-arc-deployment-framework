@@ -46,11 +46,10 @@ function Start-ArcDiagnostics {
         try { $existingLogPath = Get-Variable -Name AzureArcFramework_LogPath -Scope Global -ValueOnly -ErrorAction Stop } catch { Write-Verbose 'Global log path is not preset; defaulting to the diagnostics output path.' }
 
         if (-not $existingLogPath) {
-            try {
-                $resolvedOutput = Resolve-Path $OutputPath
-            } catch {
-                $resolvedOutput = $OutputPath
-            }
+            # Resolve-Path returns nothing for a directory that does not exist yet (a
+            # non-terminating error), and Join-Path then throws on $null. This resolves the
+            # path without requiring it to exist.
+            $resolvedOutput = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($OutputPath)
 
             $global:AzureArcFramework_LogPath = Join-Path $resolvedOutput 'ArcDiagnostics.log'
         } else {
@@ -91,6 +90,62 @@ function Start-ArcDiagnostics {
 
             return $null
         }
+
+        # Runs one collector. A failure becomes that item's status instead of ending the
+        # whole collection (AR-11): NotImplemented for the module's placeholder commands,
+        # which throw '<name> is not implemented.', and Error for anything else.
+        function Invoke-DiagnosticCollector {
+            [CmdletBinding()]
+            param (
+                [Parameter(Mandatory)]
+                [string]$Name,
+                [Parameter(Mandatory)]
+                [scriptblock]$Collector
+            )
+
+            try {
+                & $Collector
+            }
+            catch {
+                $message = $_.Exception.Message
+                $status = if ($message -match 'is not implemented\.') { 'NotImplemented' } else { 'Error' }
+                $level = if ($status -eq 'Error') { 'Error' } else { 'Warning' }
+                try {
+                    Write-Log -Message "Diagnostic section $Name failed: $message" -Level $level -Component 'Start-ArcDiagnostics'
+                } catch { Write-Warning "Failed to write the $Name failure to the framework log: $($_.Exception.Message)" }
+                @{ Status = $status; Message = $message }
+            }
+        }
+
+        # One service's state, read null-safely: Get-Service returns nothing for an absent
+        # service, and the module runs under StrictMode, where reading a property of $null
+        # or a missing property throws (AR-11).
+        function Get-DiagnosticServiceState {
+            [CmdletBinding()]
+            param (
+                [Parameter(Mandatory)]
+                [string]$Name,
+                [Parameter(Mandatory)]
+                [string]$ServerName
+            )
+
+            $getServiceParams = @{ Name = $Name; ErrorAction = 'SilentlyContinue' }
+            if ((Get-Command Get-Service).Parameters.ContainsKey('ComputerName')) {
+                $getServiceParams.ComputerName = $ServerName
+            }
+            $service = Get-Service @getServiceParams | Select-Object -First 1
+            if ($null -eq $service) {
+                return @{ ServiceStatus = $null; StartType = $null; Dependencies = @() }
+            }
+
+            $dependentServices = $service.PSObject.Properties['DependentServices']
+            return @{
+                ServiceStatus = $service.Status
+                StartType = $service.StartType
+                Dependencies = @(if ($null -ne $dependentServices) { $dependentServices.Value })
+            }
+        }
+
         if (-not (Test-Path $OutputPath)) {
             New-Item -Path $OutputPath -ItemType Directory -Force | Out-Null
         }
@@ -100,7 +155,9 @@ function Start-ArcDiagnostics {
 
     process {
         try {
-            Write-Log -Level Information -Message "Starting diagnostic collection for $ServerName"
+            try {
+                Write-Log -Level Information -Message "Starting diagnostic collection for $ServerName"
+            } catch { Write-Warning "Failed to write the diagnostics start to the framework log: $($_.Exception.Message)" }
             if ($useTestData) {
                 $diagnosticResults.SystemState = @{
                     OS = @{ Version = '10.0.17763'; BuildNumber = '17763' }
@@ -152,97 +209,60 @@ function Start-ArcDiagnostics {
                 Write-Output ([PSCustomObject]$diagnosticResults)
                 return
             }
-            function Get-OptionalPropertyValue {
-                param(
-                    [Parameter(Mandatory)]
-                    [object]$InputObject,
-                    [Parameter(Mandatory)]
-                    [string]$PropertyName,
-                    [Parameter()]
-                    $Default = $null
-                )
-
-                if ($null -eq $InputObject) {
-                    return $Default
-                }
-
-                if ($InputObject.PSObject.Properties.Name -contains $PropertyName) {
-                    return $InputObject.$PropertyName
-                }
-
-                return $Default
-            }
+            # Each collector runs through Invoke-DiagnosticCollector, so one failing item is
+            # recorded as @{ Status; Message } and the remaining sections still run (AR-11).
 
             # System State Collection
-            $diagnosticResults.SystemState = Get-SystemState -ServerName $ServerName
+            $diagnosticResults.SystemState = Invoke-DiagnosticCollector -Name 'SystemState' -Collector { Get-SystemState -ServerName $ServerName }
             Write-Progress -Activity "Arc Diagnostics" -Status "Collecting System State" -PercentComplete 20
 
-            # Arc Agent Status
-            $getServiceParams = @{ Name = "himds"; ErrorAction = 'SilentlyContinue' }
-            if ((Get-Command Get-Service).Parameters.ContainsKey('ComputerName')) {
-                $getServiceParams.ComputerName = $ServerName
-            }
-            $arcStatus = Get-Service @getServiceParams
-            $diagnosticResults.ArcStatus = @{
-                ServiceStatus = $arcStatus.Status
-                StartType = $arcStatus.StartType
-                Dependencies = Get-OptionalPropertyValue -InputObject $arcStatus -PropertyName 'DependentServices' -Default @()
-                Configuration = Get-ArcAgentConfig -ServerName $ServerName
-                LastHeartbeat = Get-ArcHeartbeatSnapshot -ServerName $ServerName
-            }
+            # Arc Agent Status. The service query is the section's own collector: when it
+            # fails, ArcStatus holds its Status and Message beside the other items.
+            $arcStatus = Invoke-DiagnosticCollector -Name 'ArcStatus' -Collector { Get-DiagnosticServiceState -Name 'himds' -ServerName $ServerName }
+            $arcStatus['Configuration'] = Invoke-DiagnosticCollector -Name 'ArcStatus.Configuration' -Collector { Get-ArcAgentConfig -ServerName $ServerName }
+            $arcStatus['LastHeartbeat'] = Invoke-DiagnosticCollector -Name 'ArcStatus.LastHeartbeat' -Collector { Get-ArcHeartbeatSnapshot -ServerName $ServerName }
+            $diagnosticResults.ArcStatus = $arcStatus
             Write-Progress -Activity "Arc Diagnostics" -Status "Checking Arc Status" -PercentComplete 40
 
             # AMA Status (if workspace provided)
             if ($WorkspaceId) {
-                $getAmaServiceParams = @{ Name = "AzureMonitorAgent"; ErrorAction = 'SilentlyContinue' }
-                if ((Get-Command Get-Service).Parameters.ContainsKey('ComputerName')) {
-                    $getAmaServiceParams.ComputerName = $ServerName
-                }
-                $amaStatus = Get-Service @getAmaServiceParams
-                $diagnosticResults.AMAStatus = @{
-                    ServiceStatus = $amaStatus.Status
-                    StartType = $amaStatus.StartType
-                    Configuration = Get-AMAConfig -ServerName $ServerName
-                    DataCollection = Get-DataCollectionStatus -ServerName $ServerName -WorkspaceId $WorkspaceId
-                    DCRStatus = Get-DCRAssociationStatus -ServerName $ServerName
-                }
+                $amaStatus = Invoke-DiagnosticCollector -Name 'AMAStatus' -Collector { Get-DiagnosticServiceState -Name 'AzureMonitorAgent' -ServerName $ServerName }
+                $amaStatus['Configuration'] = Invoke-DiagnosticCollector -Name 'AMAStatus.Configuration' -Collector { Get-AMAConfig -ServerName $ServerName }
+                $amaStatus['DataCollection'] = Invoke-DiagnosticCollector -Name 'AMAStatus.DataCollection' -Collector { Get-DataCollectionStatus -ServerName $ServerName -WorkspaceId $WorkspaceId }
+                $amaStatus['DCRStatus'] = Invoke-DiagnosticCollector -Name 'AMAStatus.DCRStatus' -Collector { Get-DCRAssociationStatus -ServerName $ServerName }
+                $diagnosticResults.AMAStatus = $amaStatus
                 Write-Progress -Activity "Arc Diagnostics" -Status "Checking AMA Status" -PercentComplete 60
             }
 
             # Connectivity Tests
             $diagnosticResults.Connectivity = @{
-                Arc = Test-ArcConnectivity -ServerName $ServerName
-                AMA = if ($WorkspaceId) { Test-AMAConnectivity -ServerName $ServerName }
-                Proxy = Get-ProxyConfiguration -ServerName $ServerName
-                NetworkPaths = Test-NetworkPaths -ServerName $ServerName
+                Arc = Invoke-DiagnosticCollector -Name 'Connectivity.Arc' -Collector { Test-ArcConnectivity -ServerName $ServerName }
+                AMA = if ($WorkspaceId) { Invoke-DiagnosticCollector -Name 'Connectivity.AMA' -Collector { Test-AMAConnectivity -ServerName $ServerName } }
+                Proxy = Invoke-DiagnosticCollector -Name 'Connectivity.Proxy' -Collector { Get-ProxyConfiguration -ServerName $ServerName }
+                NetworkPaths = Invoke-DiagnosticCollector -Name 'Connectivity.NetworkPaths' -Collector { Test-NetworkPaths -ServerName $ServerName }
             }
             Write-Progress -Activity "Arc Diagnostics" -Status "Testing Connectivity" -PercentComplete 70
 
             # Log Collection
             $diagnosticResults.Logs = @{
-                Arc = Get-ArcAgentLogs -ServerName $ServerName
-                AMA = if ($WorkspaceId) { Get-AMALogs -ServerName $ServerName }
-                System = Get-SystemLogs -ServerName $ServerName -LastHours 24
-                Security = Get-SecurityLogs -ServerName $ServerName -LastHours 24
+                Arc = Invoke-DiagnosticCollector -Name 'Logs.Arc' -Collector { Get-ArcAgentLogs -ServerName $ServerName }
+                AMA = if ($WorkspaceId) { Invoke-DiagnosticCollector -Name 'Logs.AMA' -Collector { Get-AMALogs -ServerName $ServerName } }
+                System = Invoke-DiagnosticCollector -Name 'Logs.System' -Collector { Get-SystemLogs -ServerName $ServerName -LastHours 24 }
+                Security = Invoke-DiagnosticCollector -Name 'Logs.Security' -Collector { Get-SecurityLogs -ServerName $ServerName -LastHours 24 }
             }
             Write-Progress -Activity "Arc Diagnostics" -Status "Collecting Logs" -PercentComplete 80
 
             # Detailed Analysis if requested
             if ($DetailedScan) {
                 $diagnosticResults.DetailedAnalysis = @{
-                    CertificateChain = Test-CertificateTrust -ServerName $ServerName
-                    ProxyConfiguration = Get-DetailedProxyConfig -ServerName $ServerName
-                    FirewallRules = Get-FirewallConfiguration -ServerName $ServerName
-                    PerformanceMetrics = Get-PerformanceMetrics -ServerName $ServerName
-                    SecurityBaseline = Test-SecurityBaseline -ServerName $ServerName
+                    CertificateChain = Invoke-DiagnosticCollector -Name 'DetailedAnalysis.CertificateChain' -Collector { Test-CertificateTrust -ServerName $ServerName }
+                    ProxyConfiguration = Invoke-DiagnosticCollector -Name 'DetailedAnalysis.ProxyConfiguration' -Collector { Get-DetailedProxyConfig -ServerName $ServerName }
+                    FirewallRules = Invoke-DiagnosticCollector -Name 'DetailedAnalysis.FirewallRules' -Collector { Get-FirewallConfiguration -ServerName $ServerName }
+                    PerformanceMetrics = Invoke-DiagnosticCollector -Name 'DetailedAnalysis.PerformanceMetrics' -Collector { Get-PerformanceMetrics -ServerName $ServerName }
+                    SecurityBaseline = Invoke-DiagnosticCollector -Name 'DetailedAnalysis.SecurityBaseline' -Collector { Test-SecurityBaseline -ServerName $ServerName }
                 }
                 Write-Progress -Activity "Arc Diagnostics" -Status "Performing Detailed Analysis" -PercentComplete 90
             }
-
-            # Export Results
-            $outputFile = Join-Path $OutputPath "ArcDiagnostics_$($ServerName)_$(Get-Date -Format 'yyyyMMdd_HHmmss').json"
-            $diagnosticResults | ConvertTo-Json -Depth 10 | Out-File $outputFile
-            Write-Verbose "Diagnostic results exported to: $outputFile"
         }
         catch {
             $diagnosticResults.Error = @{
@@ -254,39 +274,33 @@ function Start-ArcDiagnostics {
                 Write-Log -Message "Diagnostic collection failed: $($_.Exception.Message)" -Level Error -Component 'Start-ArcDiagnostics'
             } catch { Write-Warning "Failed to write diagnostic failure to the framework log: $($_.Exception.Message)" }
         }
+
+        # Export the report on every collection run, also when sections failed (AR-11).
+        # The file name is built from -ServerName, so every character outside a host name's
+        # set (ASCII letters, digits, dots, hyphens) becomes '_': the name then holds no path
+        # separator, drive colon or other character a file name cannot. -creplace, not
+        # -replace: case-insensitive matching would let [A-Za-z] keep non-ASCII letters
+        # such as the Kelvin sign (U+212A). Out-File honours -WhatIf.
+        try {
+            $fileServerName = $ServerName -creplace '[^A-Za-z0-9.-]', '_'
+            $outputFile = Join-Path $OutputPath "ArcDiagnostics_$($fileServerName)_$(Get-Date -Format 'yyyyMMdd_HHmmss').json"
+            $diagnosticResults | ConvertTo-Json -Depth 10 | Out-File -LiteralPath $outputFile
+            Write-Verbose "Diagnostic results exported to: $outputFile"
+        }
+        catch {
+            $diagnosticResults.Export = @{
+                Status = 'Error'
+                Message = $_.Exception.Message
+            }
+            try {
+                Write-Log -Message "Diagnostic report export failed: $($_.Exception.Message)" -Level Error -Component 'Start-ArcDiagnostics'
+            } catch { Write-Warning "Failed to write the export failure to the framework log: $($_.Exception.Message)" }
+        }
     }
 
     end {
         if ($useTestData) { return }
         return [PSCustomObject]$diagnosticResults
-    }
-}
-
-function Get-ArcAgentConfig {
-    param ([string]$ServerName)
-
-    try {
-        $configPath = "\\$ServerName\c$\Program Files\Azure Connected Machine Agent\config"
-        $config = Get-Content "$configPath\agentconfig.json" -ErrorAction Stop | ConvertFrom-Json
-        return $config
-    }
-    catch {
-        Write-Warning "Failed to retrieve Arc agent configuration: $_"
-        return $null
-    }
-}
-
-function Get-AMAConfig {
-    param ([string]$ServerName)
-
-    try {
-        $configPath = "\\$ServerName\c$\Program Files\Azure Monitor Agent\config"
-        $config = Get-Content "$configPath\settings.json" -ErrorAction Stop | ConvertFrom-Json
-        return $config
-    }
-    catch {
-        Write-Warning "Failed to retrieve AMA configuration: $_"
-        return $null
     }
 }
 
@@ -334,19 +348,6 @@ function Get-DataCollectionStatus {
             | summarize LastHeartbeat = max(TimeGenerated)
 "@
         $result = Invoke-AzOperationalInsightsQuery -WorkspaceId $WorkspaceId -Query $query
-
-
-if (-not (Get-Command Get-LastHeartbeat -ErrorAction SilentlyContinue)) {
-    function Get-LastHeartbeat {
-        [CmdletBinding()]
-        param (
-            [Parameter(Mandatory)]
-            [string]$ServerName
-        )
-
-        return Get-ArcHeartbeatSnapshot -ServerName $ServerName
-    }
-}
         return @{
             LastHeartbeat = $result.Results.LastHeartbeat
             Status = if ($result.Results.LastHeartbeat -gt (Get-Date).AddMinutes(-10)) { "Active" } else { "Inactive" }
