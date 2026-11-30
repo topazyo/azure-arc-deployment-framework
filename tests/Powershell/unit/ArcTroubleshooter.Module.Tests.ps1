@@ -67,7 +67,8 @@ Describe 'Test-ConfigurationDrift in module mode (AR-12)' {
     BeforeEach {
         $m = $script:ModuleName
         Mock Write-Log -ModuleName $m { }
-        Mock Get-ItemProperty -ModuleName $m { [PSCustomObject]@{ $Name = 1 } }
+        # -Name is [string[]]: "$Name" gives the value name (an array key would name the property System.String[]).
+        Mock Get-ItemProperty -ModuleName $m { [PSCustomObject]@{ "$Name" = 1 } }
         Mock Get-Service -ModuleName $m { [PSCustomObject]@{ Name = 'himds'; Status = 'Running'; StartType = 'Automatic' } }
         Mock Get-NetFirewallRule -ModuleName $m { [PSCustomObject]@{ DisplayName = 'Azure Arc Management'; Enabled = 'True'; Direction = 'Outbound'; Action = 'Allow' } }
         Mock Get-ConfigurationDriftAuditPolicy -ModuleName $m {
@@ -155,10 +156,11 @@ Describe 'Start-ArcTroubleshooter main path in module mode (AR-12, AR-50)' {
         Mock Get-SystemState -ModuleName $m { New-SystemState }
         Mock Invoke-ArcDiagnosticCollection -ModuleName $m { New-Diagnostics }
         Mock Test-DeploymentHealth -ModuleName $m { @{ Success = $true } }
-        # Host readers behind Test-ConfigurationDrift: a remote target must not reach them.
+        # Host readers behind Test-ConfigurationDrift: a remote target must not reach them (the
+        # audit-policy reader is covered in the Describe above; mocking it here would make these
+        # rows fail at base for a missing command instead of the defect).
         Mock Get-ItemProperty -ModuleName $m { throw 'unexpected registry read' }
         Mock Get-NetFirewallRule -ModuleName $m { throw 'unexpected firewall read' }
-        Mock Get-ConfigurationDriftAuditPolicy -ModuleName $m { throw 'unexpected audit-policy read' }
         Push-Location $TestDrive
     }
     AfterEach {
@@ -300,7 +302,6 @@ Describe 'Start-ArcTroubleshooter with the module''s Start-ArcDiagnostics (AR-12
         Mock Test-DeploymentHealth -ModuleName $m { @{ Success = $true } }
         Mock Get-ItemProperty -ModuleName $m { throw 'unexpected registry read' }
         Mock Get-NetFirewallRule -ModuleName $m { throw 'unexpected firewall read' }
-        Mock Get-ConfigurationDriftAuditPolicy -ModuleName $m { throw 'unexpected audit-policy read' }
         Push-Location $TestDrive
     }
     AfterEach {
