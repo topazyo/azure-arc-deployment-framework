@@ -122,6 +122,10 @@ function Deploy-ArcAgent {
             throw "WorkspaceId and WorkspaceKey are required for AMA deployment"
         }
 
+        # Assigned only by the backup step; the module runs under StrictMode, so the
+        # failure path must find it defined even when it fails earlier (AR-07).
+        $backup = $null
+
         try {
             # Prerequisite Check
             try {
@@ -187,7 +191,7 @@ function Deploy-ArcAgent {
                 # Configure Data Collection Rules
                 $dcrParams = @{
                     ServerName = $ServerName
-                    WorkspaceId = $WorkspaceId
+                    WorkspaceId = $workspaceIdToUse
                     RuleType = 'Security'
                 }
                 $dcrSetup = Set-DataCollectionRules @dcrParams
@@ -212,11 +216,14 @@ function Deploy-ArcAgent {
             $deploymentState.Status = "Failed"
             $deploymentState.Error = $_.Exception.Message
 
-            # Attempt rollback if backup exists
-            if ($backup) {
+            # Attempt rollback only to a backup that has a path (Restore-ArcConfiguration takes a hashtable)
+            if ($backup -is [hashtable] -and $backup['Path']) {
                 Write-Warning "Deployment failed. Attempting rollback..."
                 $rollback = Restore-ArcConfiguration -ServerName $ServerName -Backup $backup
                 $deploymentState.Rollback = $rollback
+            }
+            elseif ($null -ne $backup) {
+                Write-Warning "Deployment failed. The backup has no restorable Path; rollback skipped."
             }
 
             Write-Log -Message "Deployment failed: $($deploymentState.Error)" -Level "Error"

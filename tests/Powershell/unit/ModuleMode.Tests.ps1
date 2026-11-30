@@ -103,8 +103,8 @@ Describe 'Module mode: Test-ArcPrerequisites' {
 Describe 'Module mode: Deploy-ArcAgent' {
     BeforeAll { $script:S = Invoke-ExportSmoke -Name 'Deploy-ArcAgent' }
     It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn $script:Completed }
-    # KnownDefect AR-07: the failure path reads $backup before it is assigned. Fixed by PR-34.
-    It 'does not fail on the unassigned $backup variable' -Tag 'KnownDefect' {
+    # AR-07 (fixed by PR-34): the failure path must not read $backup before it is assigned.
+    It 'does not fail on the unassigned $backup variable' {
         "$($script:S.Result.Message)" | Should -Not -Match '\$backup'
     }
 }
