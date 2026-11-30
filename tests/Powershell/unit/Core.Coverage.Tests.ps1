@@ -616,33 +616,42 @@ Describe 'Invoke-TroubleshootingAnalysis.ps1 Coverage' {
         $result.Error | Should -Not -BeNullOrEmpty
     }
 
+    # States in Get-SystemState's shape: OS.Version, Hardware.Memory.FreeGB, Hardware.Disk.FreeGB (PR-42).
     It 'Find-SystemStateIssues detects low memory' {
         Mock Test-OSCompatibility { $true }
-        $state = @{ OS=@{Version='10.0.19041'}; Memory=@{AvailableGB=1}; Disk=@{FreeSpaceGB=50} }
-        $result = Find-SystemStateIssues -State $state -Patterns @{}
-        $memoryIssue = $result | Where-Object { $_.Component -eq 'Memory' }
-        $memoryIssue | Should -Not -BeNullOrEmpty
+        $state = @{ OS=@{Version='10.0.19041'}; Hardware=@{ Memory=@{FreeGB=1}; Disk=@{FreeGB=50} } }
+        $result = @(Find-SystemStateIssues -State $state -Patterns @{})
+        @($result | ForEach-Object { $_.Component }) | Should -Be @('Memory')
     }
 
     It 'Find-SystemStateIssues detects low disk space' {
         Mock Test-OSCompatibility { $true }
-        $state = @{ OS=@{Version='10.0.19041'}; Memory=@{AvailableGB=4}; Disk=@{FreeSpaceGB=2} }
-        $result = Find-SystemStateIssues -State $state -Patterns @{}
-        ($result | Where-Object { $_.Component -eq 'DiskSpace' }) | Should -Not -BeNullOrEmpty
+        $state = @{ OS=@{Version='10.0.19041'}; Hardware=@{ Memory=@{FreeGB=4}; Disk=@{FreeGB=2} } }
+        $result = @(Find-SystemStateIssues -State $state -Patterns @{})
+        @($result | ForEach-Object { $_.Component }) | Should -Be @('DiskSpace')
     }
 
     It 'Find-SystemStateIssues detects OS incompatibility' {
         Mock Test-OSCompatibility { $false }
-        $state = @{ OS=@{Version='6.1.7601'}; Memory=@{AvailableGB=4}; Disk=@{FreeSpaceGB=50} }
+        $state = @{ OS=@{Version='6.1.7601'}; Hardware=@{ Memory=@{FreeGB=4}; Disk=@{FreeGB=50} } }
         $result = Find-SystemStateIssues -State $state -Patterns @{}
         ($result | Where-Object { $_.Component -eq 'OperatingSystem' }) | Should -Not -BeNullOrEmpty
     }
 
+    It 'Find-SystemStateIssues raises no issue for values that were not collected' {
+        Mock Test-OSCompatibility { $false }
+        @(Find-SystemStateIssues -State @{} -Patterns @{}).Count | Should -Be 0
+        @(Find-SystemStateIssues -State $null -Patterns @{}).Count | Should -Be 0
+        Should -Invoke Test-OSCompatibility -Times 0 -Exactly
+    }
+
+    # Diagnostics in Start-ArcDiagnostics' shape: ArcStatus.ServiceStatus (PR-42).
     It 'Find-ArcAgentIssues detects service not running' {
-        $diag = @{ Service=@{Status='Stopped'}; Connection=@{Status='Connected'} }
-        $result = Find-ArcAgentIssues -Diagnostics $diag -Patterns @{}
-        $result | Should -Not -BeNullOrEmpty
-        ($result | Where-Object { $_.Component -eq 'ArcAgent' }) | Should -Not -BeNullOrEmpty
+        $diag = @{ ArcStatus=@{ ServiceStatus='Stopped'; StartType='Automatic' } }
+        $result = @(Find-ArcAgentIssues -Diagnostics $diag -Patterns @{})
+        $result.Count | Should -Be 1
+        $result[0].Component | Should -Be 'ArcAgent'
+        $result[0].Details | Should -Be 'Stopped'
     }
 
     It 'Find-CommonPatterns completes without throwing' {
@@ -2081,9 +2090,9 @@ Describe 'Test-DeploymentHealth.ps1 Coverage' {
 # Start-ArcTroubleshooter catches every error, sets Status = 'Failed' and still
 # returns the session, so a non-null result proves nothing: these Its assert the
 # status, the phases and the collaborator calls. The drift step's command is
-# supplied by a LOCAL stub here; nothing loads the framework's own
-# Test-ConfigurationDrift as a function yet (AR-12), which the KnownDefect
-# Describe below pins. Local stubs and Mocks do not leak into later files.
+# supplied by a LOCAL stub here; the Describe below runs the framework's own
+# Test-ConfigurationDrift (AR-12, PR-42). Local stubs and Mocks do not leak
+# into later files.
 Describe 'Start-ArcTroubleshooter.ps1 Coverage' {
     BeforeAll {
         # Global stubs kept as before (minus Test-ConfigurationDrift) so later
@@ -2157,20 +2166,16 @@ Describe 'Start-ArcTroubleshooter.ps1 Coverage' {
     }
 }
 
-# AR-12: the drift step calls Test-ConfigurationDrift, but nothing loads it as a
-# function (Validation/Test-ConfigurationDrift.ps1 is a script with a top-level
-# param()). The same defect is pinned in module mode at ModuleMode.Tests.ps1:78.
-# Self-contained on purpose: the KnownDefect CI step runs this Describe without
-# the one above, so every command it needs is a local stub or a Mock here.
-# PR-42 adds core/Test-ConfigurationDrift.ps1. It must dot-source that file in
-# this BeforeAll, remove the tag, and add `$result.Status | Should -Be
-# 'Completed'`; until the test loads the file, the It stays red. It must also
-# keep this It hermetic: mock the host readers and remoting the real function
-# uses, and give it a TestDrive baseline and log path (the script version's
-# -LogPath defaults to C:\ProgramData\AzureArcFramework\Logs\ConfigurationDrift.log).
+# AR-12, fixed by PR-42: the drift step calls the framework's own
+# Test-ConfigurationDrift, now the function in core/Test-ConfigurationDrift.ps1
+# (module mode: ModuleMode.Tests.ps1:78). Self-contained: every other command is a
+# local stub or a Mock. Hermetic: TEST-SRV is not the local machine, so the real
+# function returns NotSupported without reading the registry, services, firewall
+# or audit policy, and it logs through the Write-Log stub below.
 Describe 'Start-ArcTroubleshooter.ps1 drift step without a test stub (AR-12)' {
     BeforeAll {
         . (Join-Path $script:SrcRoot 'core\Start-ArcTroubleshooter.ps1')
+        . (Join-Path $script:SrcRoot 'core\Test-ConfigurationDrift.ps1')
         function Get-SystemState { param([string]$ServerName) }
         function Test-DeploymentHealth { param([string]$ServerName, [switch]$ValidateAMA) }
         function Write-Log { param([string]$Message, [string]$Level = 'INFO', [string]$Path, [string]$Component) }
@@ -2185,11 +2190,11 @@ Describe 'Start-ArcTroubleshooter.ps1 drift step without a test stub (AR-12)' {
         Mock Test-DeploymentHealth { @{ Success = $true } }
     }
 
-    It 'completes the drift step with the framework''s own Test-ConfigurationDrift' -Tag 'KnownDefect' {
+    It 'completes the drift step with the framework''s own Test-ConfigurationDrift' {
         $result = Start-ArcTroubleshooter -ServerName 'TEST-SRV' -OutputPath $TestDrive
-        # Only the defect's own message, per ModuleMode.Tests.ps1: any other
-        # failure makes this tagged test pass, which turns the KnownDefect step red.
         $result.Error.Message | Should -Not -Match 'Test-ConfigurationDrift'
+        $result.Status | Should -Be 'Completed'
+        @($result.Components | Where-Object { $_.Phase -eq 'ConfigurationDrift' })[0].Data.Status | Should -Be 'NotSupported'
     }
 }
 
@@ -2806,44 +2811,49 @@ Describe 'Invoke-TroubleshootingAnalysis.ps1 additional branches' {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
     }
 
-    It 'Find-ArcAgentIssues detects connectivity failure in endpoint array' {
+    # Shapes as Start-ArcDiagnostics returns them: ArcStatus.ServiceStatus, Connectivity.Arc.Endpoints
+    # (Test-ArcConnectivity) and AMAStatus.ServiceStatus / DataCollection.Status (PR-42).
+    It 'Find-ArcAgentIssues detects connectivity failure in an endpoint' {
         $diag = @{
-            Service      = @{ Status = 'Running' }
-            Connectivity = @(
-                @{ Target = 'management.azure.com'; Success = $false; Error = 'Connection timed out' }
-            )
+            ArcStatus    = @{ ServiceStatus = 'Running' }
+            Connectivity = @{ Arc = @{ Endpoints = @{
+                ResourceManager = @{ Url = 'management.azure.com'; TCP = @{ Success = $false; Error = 'Connection timed out' } }
+            } } }
         }
-        $result = Find-ArcAgentIssues -Diagnostics $diag -Patterns @{}
-        ($result | Where-Object { $_.Type -eq 'Connectivity' }) | Should -Not -BeNullOrEmpty
+        $result = @(Find-ArcAgentIssues -Diagnostics $diag -Patterns @{})
+        $result.Count | Should -Be 1
+        $result[0].Type | Should -Be 'Connectivity'
+        $result[0].Details | Should -Be 'Connection timed out'
     }
 
     It 'Find-ArcAgentIssues returns no connectivity issues when all endpoints succeed' {
         $diag = @{
-            Service      = @{ Status = 'Running' }
-            Connectivity = @(
-                @{ Target = 'management.azure.com'; Success = $true }
-            )
+            ArcStatus    = @{ ServiceStatus = 'Running' }
+            Connectivity = @{ Arc = @{ Endpoints = @{
+                ResourceManager = @{ Url = 'management.azure.com'; TCP = @{ Success = $true; Error = $null } }
+            } } }
         }
-        $result = Find-ArcAgentIssues -Diagnostics $diag -Patterns @{}
-        ($result | Where-Object { $_.Type -eq 'Connectivity' }) | Should -BeNullOrEmpty
+        @(Find-ArcAgentIssues -Diagnostics $diag -Patterns @{}).Count | Should -Be 0
     }
 
     It 'Find-AMAIssues detects AMA service not running' {
-        $diag = @{ Service = @{ Status = 'Stopped' }; DataCollection = @{ Status = 'Active'; Details = 'OK' } }
-        $result = Find-AMAIssues -Diagnostics $diag -Patterns @{}
-        ($result | Where-Object { $_.Component -eq 'AMA' -and $_.Type -eq 'Service' }) | Should -Not -BeNullOrEmpty
+        $diag = @{ ServiceStatus = 'Stopped'; DataCollection = @{ Status = 'Active' } }
+        $result = @(Find-AMAIssues -Diagnostics $diag -Patterns @{})
+        $result.Count | Should -Be 1
+        $result[0].Type | Should -Be 'Service'
+        $result[0].Component | Should -Be 'AMA'
     }
 
     It 'Find-AMAIssues detects data collection inactive' {
-        $diag = @{ Service = @{ Status = 'Running' }; DataCollection = @{ Status = 'Inactive'; Details = 'No DCR' } }
-        $result = Find-AMAIssues -Diagnostics $diag -Patterns @{}
-        ($result | Where-Object { $_.Type -eq 'DataCollection' }) | Should -Not -BeNullOrEmpty
+        $diag = @{ ServiceStatus = 'Running'; DataCollection = @{ Status = 'Inactive' } }
+        $result = @(Find-AMAIssues -Diagnostics $diag -Patterns @{})
+        $result.Count | Should -Be 1
+        $result[0].Type | Should -Be 'DataCollection'
     }
 
     It 'Find-AMAIssues returns empty when service running and data active' {
-        $diag = @{ Service = @{ Status = 'Running' }; DataCollection = @{ Status = 'Active'; Details = 'OK' } }
-        $result = Find-AMAIssues -Diagnostics $diag -Patterns @{}
-        $result.Count | Should -Be 0
+        $diag = @{ ServiceStatus = 'Running'; DataCollection = @{ Status = 'Active' } }
+        @(Find-AMAIssues -Diagnostics $diag -Patterns @{}).Count | Should -Be 0
     }
 
     It 'Find-CommonPatterns detects RecurringIssueType with two same-type issues' {
@@ -2993,19 +3003,20 @@ Describe 'Invoke-TroubleshootingAnalysis.ps1 additional branches' {
         $data = @(
             [PSCustomObject]@{
                 Phase = 'SystemState'
-                Data  = @{ OS = @{ Version = '10.0.19041' }; Memory = @{ AvailableGB = 8 }; Disk = @{ FreeSpaceGB = 100 } }
+                Data  = @{ OS = @{ Version = '10.0.19041' }; Hardware = @{ Memory = @{ FreeGB = 8 }; Disk = @{ FreeGB = 100 } } }
             }
             [PSCustomObject]@{
                 Phase = 'ArcDiagnostics'
-                Data  = @{ Service = @{ Status = 'Running' }; Connectivity = @() }
+                Data  = @{ ArcStatus = @{ ServiceStatus = 'Running' }; Connectivity = @{} }
             }
             [PSCustomObject]@{
                 Phase = 'AMADiagnostics'
-                Data  = @{ Service = @{ Status = 'Running' }; DataCollection = @{ Status = 'Active'; Details = 'OK' } }
+                Data  = @{ ServiceStatus = 'Running'; DataCollection = @{ Status = 'Active' } }
             }
         )
         $result = Invoke-TroubleshootingAnalysis -Data $data -ConfigPath 'C:\test.json'
-        $result | Should -Not -BeNullOrEmpty
+        $result.PSObject.Properties.Name | Should -Not -Contain 'Error'
+        @($result.Issues).Count | Should -Be 0
     }
 
     It 'Invoke-TroubleshootingAnalysis includes issues from AMADiagnostics when AMA service stopped' {
@@ -3014,20 +3025,20 @@ Describe 'Invoke-TroubleshootingAnalysis.ps1 additional branches' {
         $data = @(
             [PSCustomObject]@{
                 Phase = 'SystemState'
-                Data  = @{ OS = @{ Version = '10.0.19041' }; Memory = @{ AvailableGB = 8 }; Disk = @{ FreeSpaceGB = 100 } }
+                Data  = @{ OS = @{ Version = '10.0.19041' }; Hardware = @{ Memory = @{ FreeGB = 8 }; Disk = @{ FreeGB = 100 } } }
             }
             [PSCustomObject]@{
                 Phase = 'ArcDiagnostics'
-                Data  = @{ Service = @{ Status = 'Running' }; Connectivity = @() }
+                Data  = @{ ArcStatus = @{ ServiceStatus = 'Running' }; Connectivity = @{} }
             }
             [PSCustomObject]@{
                 Phase = 'AMADiagnostics'
-                Data  = @{ Service = @{ Status = 'Stopped' }; DataCollection = @{ Status = 'Inactive'; Details = 'No DCR' } }
+                Data  = @{ ServiceStatus = 'Stopped'; DataCollection = @{ Status = 'Inactive' } }
             }
         )
         $result = Invoke-TroubleshootingAnalysis -Data $data -ConfigPath 'C:\test.json'
-        $result | Should -Not -BeNullOrEmpty
-        ($result.Issues | Where-Object { $_.Component -eq 'AMA' }) | Should -Not -BeNullOrEmpty
+        $result.PSObject.Properties.Name | Should -Not -Contain 'Error'
+        @($result.Issues | ForEach-Object { "$($_.Type)/$($_.Component)" } | Sort-Object) | Should -Be @('DataCollection/AMA', 'Service/AMA')
     }
 }
 
