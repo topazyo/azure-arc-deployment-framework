@@ -176,12 +176,10 @@ function Get-HealthProbeValue {
         return $null
     }
 
-    # The leading commas return an array value whole instead of unrolling it.
+    # The leading commas return an array value whole instead of unrolling it. A dictionary's
+    # indexer returns $null for a missing key, also under StrictMode; only a dot-read throws.
     if ($InputObject -is [System.Collections.IDictionary]) {
-        if ($InputObject.Contains($Name)) {
-            return , $InputObject[$Name]
-        }
-        return $null
+        return , $InputObject[$Name]
     }
 
     $property = $InputObject.PSObject.Properties[$Name]
