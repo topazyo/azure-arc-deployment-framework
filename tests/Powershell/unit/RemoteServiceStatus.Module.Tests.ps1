@@ -72,14 +72,15 @@ Describe 'Get-RemoteServiceStatus in module mode (AR-59)' {
     }
 
     It 'throws when the query reports a non-terminating error' {
-        Mock Get-CimInstance -ModuleName $script:ModuleName { Write-Error 'Access is denied.' }
+        # Like the cmdlet, the mock's error honours the -ErrorAction the caller passed.
+        Mock Get-CimInstance -ModuleName $script:ModuleName { Write-Error 'Access is denied.' -ErrorAction $PesterBoundParameters['ErrorAction'] }
         { InModuleScope $script:ModuleName { Get-RemoteServiceStatus -ServerName 'localhost' -Name 'himds' } } |
             Should -Throw '*Access is denied.*'
     }
 
     It 'rejects a service name that could change the WQL filter' {
         { InModuleScope $script:ModuleName { Get-RemoteServiceStatus -ServerName 'localhost' -Name "x' OR Name='y" } } |
-            Should -Throw -ErrorId 'ParameterArgumentValidationError,Get-RemoteServiceStatus'
+            Should -Throw -ErrorId 'ParameterArgumentValidationError' -ExpectedMessage "*parameter 'Name'*"
         Should -Invoke Get-CimInstance -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
@@ -146,7 +147,10 @@ Describe 'Service reads of the module''s consumers go to the target (AR-59)' {
             Mock Get-CimInstance -ModuleName $script:ModuleName -ParameterFilter { $ComputerName -eq $script:Remote -and $Filter -eq "Name='gcad'" } {
                 New-CimService -Name 'gcad' -State 'Stopped' -StartMode 'Manual'
             }
-            $result = Get-ArcAgentConfig -ServerName $script:Remote
+            $result = InModuleScope $script:ModuleName -Parameters @{ Server = $script:Remote } {
+                param($Server)
+                Get-ArcAgentConfig -ServerName $Server
+            }
             $result.ServiceConfig.HIMDSService.Status | Should -BeExactly 'Running'
             $result.ServiceConfig.GCADService.Status | Should -BeExactly 'Stopped'
             $result.ServiceConfig.GCADService.StartType | Should -BeExactly 'Manual'
@@ -157,7 +161,10 @@ Describe 'Service reads of the module''s consumers go to the target (AR-59)' {
                 throw 'WinRM failed'
             }
             Mock Get-CimInstance -ModuleName $script:ModuleName -ParameterFilter { $ComputerName -eq $script:Remote -and $Filter -eq "Name='gcad'" } { }
-            $result = Get-ArcAgentConfig -ServerName $script:Remote
+            $result = InModuleScope $script:ModuleName -Parameters @{ Server = $script:Remote } {
+                param($Server)
+                Get-ArcAgentConfig -ServerName $Server
+            }
             $result.ServiceConfig.HIMDSService.Error | Should -BeExactly 'Service query failed: WinRM failed'
             $result.ServiceConfig.GCADService | Should -BeNullOrEmpty
             $result.ConfigFound | Should -BeTrue
@@ -174,7 +181,10 @@ Describe 'Service reads of the module''s consumers go to the target (AR-59)' {
             Mock Get-CimInstance -ModuleName $script:ModuleName -ParameterFilter { $ComputerName -eq $script:Remote -and $Filter -eq "Name='AzureMonitorAgent'" } {
                 New-CimService -Name 'AzureMonitorAgent' -State 'Running'
             }
-            $result = Get-AMAConfig -ServerName $script:Remote
+            $result = InModuleScope $script:ModuleName -Parameters @{ Server = $script:Remote } {
+                param($Server)
+                Get-AMAConfig -ServerName $Server
+            }
             $result.ServiceStatus | Should -BeExactly 'Running'
             $result.ServiceStartType | Should -BeExactly 'Automatic'
             $result.Error | Should -BeExactly 'Configuration files not found'
@@ -182,7 +192,10 @@ Describe 'Service reads of the module''s consumers go to the target (AR-59)' {
 
         It 'reports a failed service query as an error, not as a service that is not installed' {
             Mock Get-CimInstance -ModuleName $script:ModuleName -ParameterFilter { $ComputerName -eq $script:Remote } { throw 'WinRM failed' }
-            $result = Get-AMAConfig -ServerName $script:Remote
+            $result = InModuleScope $script:ModuleName -Parameters @{ Server = $script:Remote } {
+                param($Server)
+                Get-AMAConfig -ServerName $Server
+            }
             $result.Error | Should -BeExactly 'WinRM failed'
         }
     }

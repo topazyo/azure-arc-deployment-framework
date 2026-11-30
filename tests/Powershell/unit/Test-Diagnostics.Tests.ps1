@@ -129,7 +129,7 @@ Describe 'Start-ArcDiagnostics' {
             $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
             $result.ArcStatus.ServiceStatus | Should -Be "Stopped"
             $result.ArcStatus.StartType | Should -Be "Manual"
-            Should -Invoke Get-Service -Times 1 -Exactly -ParameterFilter { $Name -contains 'himds' }
+            Should -Invoke Get-RemoteServiceStatus -Times 1 -Exactly -ParameterFilter { $Name -eq 'himds' -and $ServerName -eq $testServer }
         }
 
         It 'Should collect Arc agent configuration' {
@@ -157,13 +157,13 @@ Describe 'Start-ArcDiagnostics' {
             $result = Start-ArcDiagnostics -ServerName $testServer -WorkspaceId $testWorkspaceId -OutputPath $TestDrive
             $result.AMAStatus.ServiceStatus | Should -Be "Running"
             $result.AMAStatus.StartType | Should -Be "Disabled"
-            Should -Invoke Get-Service -Times 1 -Exactly -ParameterFilter { $Name -contains 'AzureMonitorAgent' }
+            Should -Invoke Get-RemoteServiceStatus -Times 1 -Exactly -ParameterFilter { $Name -eq 'AzureMonitorAgent' -and $ServerName -eq $testServer }
         }
 
         It 'Should skip AMA status when no workspace is provided' {
             $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
             $result.AMAStatus.Count | Should -Be 0
-            Should -Invoke Get-Service -Times 0 -Exactly -ParameterFilter { $Name -contains 'AzureMonitorAgent' }
+            Should -Invoke Get-RemoteServiceStatus -Times 0 -Exactly -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
             Should -Invoke Get-AMAConfig -Times 0 -Exactly
             # The canned path also leaves AMAStatus empty; this proves the real path ran.
             $result.ArcStatus.ServiceStatus | Should -Be 'Stopped'
