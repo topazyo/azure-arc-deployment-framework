@@ -1,9 +1,8 @@
 BeforeAll {
     # Every call passes -OutputPath into TestDrive: the default '.\Diagnostics' resolves
     # inside the checkout, and the main path exports its JSON report there. The framework
-    # log global is still preset into TestDrive: with it unset, Start-ArcDiagnostics.ps1:50-55
-    # resolves a not-yet-existing -OutputPath to $null and Join-Path throws (AR-11 area,
-    # PR-38). Both globals are restored in AfterAll.
+    # log global is preset into TestDrive so the log stays there too (unset, it defaults
+    # into -OutputPath). Both globals are restored in AfterAll.
     $script:SavedFrameworkLogGlobals = @{}
     foreach ($name in 'AzureArcFramework_LogPath', 'AzureArcFramework_LogLevel') {
         $saved = Get-Variable -Scope Global -Name $name -ErrorAction SilentlyContinue
@@ -19,6 +18,10 @@ BeforeAll {
 
     Import-Module (Join-Path $PSScriptRoot '..\..\..\src\Powershell\AzureArcFramework.psd1') -Force
     . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\core\Start-ArcDiagnostics.ps1')
+    # Start-ArcDiagnostics.ps1 no longer carries its own copies of these (PR-38); load the real
+    # ones so their mocks below keep the -ServerName parameter the -ParameterFilters read.
+    . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\core\Get-ArcAgentConfig.ps1')
+    . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\core\Get-AMAConfig.ps1')
     . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\utils\Write-Log.ps1')
 
     $testServer = "TestServer"
@@ -108,15 +111,15 @@ Describe 'Start-ArcDiagnostics' {
             Should -Invoke Get-SystemState -Times 1 -Exactly
         }
 
-        # Today a failing collector aborts the whole collection and is reported in the
-        # top-level Error. PR-38 (AR-11) moves each section into its own try, so it must
-        # update this It and 'Should handle and log errors appropriately' to the per-section
-        # status it introduces.
+        # A failing collector is recorded in its own section and the others still run (AR-11).
         It 'Should handle system state collection failures' {
             Mock Get-SystemState { throw "Collection error" }
 
             $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
-            $result.Error.Message | Should -Be 'Collection error'
+            $result.SystemState.Status | Should -BeExactly 'Error'
+            $result.SystemState.Message | Should -BeExactly 'Collection error'
+            $result.PSObject.Properties.Name | Should -Not -Contain 'Error'
+            $result.ArcStatus.ServiceStatus | Should -Be 'Stopped'
         }
     }
 
@@ -168,9 +171,9 @@ Describe 'Start-ArcDiagnostics' {
         It 'Should collect AMA configuration' {
             Mock Get-AMAConfig {
                 return @{
+                    ServerName = 'mock-ama-server-2'
                     WorkspaceId = $testWorkspaceId
-                    Settings = @{}
-                    Source = 'mock-ama-config-2'
+                    ConfigDetails = @{ Settings = @{ workspaceKey = 'mock-ama-content' } }
                 }
             }
 
@@ -178,7 +181,9 @@ Describe 'Start-ArcDiagnostics' {
             $result.AMAStatus.Configuration | Should -Not -BeNullOrEmpty
             $result.AMAStatus.Configuration.WorkspaceId | Should -Be $testWorkspaceId
             # WorkspaceId alone matches the canned data; the sentinel does not.
-            $result.AMAStatus.Configuration.Source | Should -Be 'mock-ama-config-2'
+            $result.AMAStatus.Configuration.ServerName | Should -Be 'mock-ama-server-2'
+            # Only a content-free summary is kept (the report is written to disk).
+            $result.AMAStatus.Configuration.PSObject.Properties.Name | Should -Not -Contain 'ConfigDetails'
             Should -Invoke Get-AMAConfig -Times 1 -Exactly -ParameterFilter { $ServerName -eq $testServer }
         }
 
@@ -301,10 +306,10 @@ Describe 'Start-ArcDiagnostics' {
             Mock Get-SystemState { throw "Test error" }
 
             $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
-            Should -Invoke Write-Log -ParameterFilter {
-                $Level -eq 'Error' -and $Message -match 'Test error'
+            Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter {
+                $Level -eq 'Error' -and $Message -match 'SystemState' -and $Message -match 'Test error'
             }
-            $result.Error | Should -Not -BeNullOrEmpty
+            $result.SystemState.Status | Should -BeExactly 'Error'
         }
     }
 
@@ -327,21 +332,20 @@ Describe 'Start-ArcDiagnostics' {
             $result.Logs.Arc | Should -Not -Contain 'Arc log 1'
         }
 
-        # KnownDefect AR-11: with the himds service absent, Get-Service returns nothing and
-        # Get-OptionalPropertyValue's mandatory InputObject rejects $null (Start-ArcDiagnostics.ps1:189),
-        # which aborts the whole collection. Fixed by PR-38 (null-safe :187-189). The marker is
-        # matched anywhere in the serialized result, so moving the error into a per-section
-        # status does not flip this It while :189 still rejects $null. PR-38 must remove the
-        # tag and add positive assertions, e.g. ArcStatus.Configuration.Version is
-        # 'mock-arc-config' and the result has no error.
-        It 'collects diagnostics when the himds service is absent' -Tag 'KnownDefect' {
+    }
+
+    # AR-11, fixed by PR-38: with the himds service absent, Get-Service returns nothing; the
+    # Arc section used to reject that $null and abort the whole collection.
+    Context 'Arc service absent' {
+        It 'collects diagnostics when the himds service is absent' {
             Mock Get-Service -ParameterFilter { $Name -contains 'himds' } { }
 
             $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
-            # A serialization failure must not keep this It red without its defect.
-            $json = try { $result | ConvertTo-Json -Depth 10 } catch { '' }
-            # '.' instead of the quotes around InputObject: JSON may escape apostrophes.
-            $json | Should -Not -Match 'argument to parameter .{1,6}InputObject.{1,6} because it is null'
+            $result.PSObject.Properties.Name | Should -Not -Contain 'Error'
+            $result.ArcStatus.Keys | Should -Not -Contain 'Status'
+            $result.ArcStatus.ServiceStatus | Should -BeNullOrEmpty
+            $result.ArcStatus.Configuration.Version | Should -Be 'mock-arc-config'
+            $result.Connectivity.Arc.Source | Should -Be 'mock-arc-connectivity'
         }
     }
 }

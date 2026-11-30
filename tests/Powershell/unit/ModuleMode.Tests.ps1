@@ -116,10 +116,15 @@ Describe 'Module mode: Start-ArcDiagnostics' {
         $script:P.Result.Outcome | Should -Be 'Returned'
         $script:P.Object.PSObject.Properties.Name | Should -Contain 'ArcStatus'
     }
-    # KnownDefect: a collection section reads a missing 'Status' property under StrictMode
-    # and the whole result carries the error. Fixed by PR-38 (per-section try).
-    It 'does not fail on a missing Status property' -Tag 'KnownDefect' {
+    # AR-11, fixed by PR-38: the Arc section read 'Status' off an absent service under
+    # StrictMode, and the whole result carried that error.
+    It 'does not fail on a missing Status property' {
         Get-EmbeddedErrorText $script:P.Object | Should -Not -Match "property 'Status' cannot be found"
+        $script:P.Object.PSObject.Properties.Name | Should -Not -Contain 'Error'
+    }
+    It 'reports the module''s placeholder log collector as NotImplemented' {
+        $script:P.Object.Logs.Arc.Status | Should -BeExactly 'NotImplemented'
+        $script:P.Object.Logs.Arc.Message | Should -BeExactly 'Get-ArcAgentLogs is not implemented.'
     }
 }
 

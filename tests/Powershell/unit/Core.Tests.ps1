@@ -257,9 +257,13 @@ Describe 'Start-ArcDiagnostics' {
 
     It 'Should handle diagnostic collection failures' {
         Mock Get-Service -ModuleName $script:ModuleName -MockWith { throw "Service query failed" }
-        
+
+        # The failed service query is recorded in the Arc section; the collection goes on (AR-11).
         $result = Start-ArcDiagnostics -ServerName $mockConfig.ServerName -OutputPath $TestDrive
-        $result.Error | Should -Not -BeNullOrEmpty
+        $result.ArcStatus.Status | Should -BeExactly 'Error'
+        $result.ArcStatus.Message | Should -BeExactly 'Service query failed'
+        $result.ArcStatus.Configuration.Version | Should -Be '1.0'
+        $result.PSObject.Properties.Name | Should -Not -Contain 'Error'
     }
 }
 

@@ -1519,6 +1519,11 @@ Describe 'Start-ArcDiagnostics.ps1 Coverage' {
             Set-Item 'Function:global:Get-LastHeartbeat' -Value { param([string]$ServerName) [PSCustomObject]@{ Timestamp = Get-Date } }
         }
         . (Join-Path $script:SrcRoot 'core\Start-ArcDiagnostics.ps1')
+        # Start-ArcDiagnostics.ps1 no longer carries its own copies of these (PR-38). Load the
+        # real ones here, local to this Describe: a global stub would leak into the later
+        # Get-AMAConfig Describe, whose Get-Command guard would then skip the real file.
+        . (Join-Path $script:SrcRoot 'core\Get-ArcAgentConfig.ps1')
+        . (Join-Path $script:SrcRoot 'core\Get-AMAConfig.ps1')
     }
 
     BeforeEach {
@@ -1599,10 +1604,18 @@ Describe 'Start-ArcDiagnostics.ps1 Coverage' {
     It 'handles exception gracefully when Get-SystemState throws' {
         Mock Get-SystemState { throw 'Cannot reach server' }
         Mock Get-Service { throw 'Access denied' }
+        # Every section now runs after a failure (PR-38), so mock the collectors that would
+        # otherwise reach the network (Test-NetworkPaths is Start-ArcDiagnostics.ps1's own).
+        Mock Get-ArcAgentConfig { @{} }
+        Mock Test-NetworkPaths { @() }
         Mock New-Item {}
         Mock Out-File {}
         Mock ConvertTo-Json { '{}' }
-        { Start-ArcDiagnostics -ServerName 'TEST-SRV' -OutputPath $TestDrive } | Should -Not -Throw
+        $result = Start-ArcDiagnostics -ServerName 'TEST-SRV' -OutputPath $TestDrive
+        $result.SystemState.Status | Should -BeExactly 'Error'
+        $result.SystemState.Message | Should -BeExactly 'Cannot reach server'
+        $result.ArcStatus.Status | Should -BeExactly 'Error'
+        $result.ArcStatus.Message | Should -BeExactly 'Access denied'
     }
 }
 

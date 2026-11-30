@@ -16,8 +16,10 @@ BeforeAll {
         }
     }
 
-    # Start-ArcDiagnostics keeps a preset framework log path; point it into TestDrive.
-    $script:SavedLogPath = Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue
+    # Start-ArcDiagnostics keeps a preset framework log path; point it into TestDrive. Save the
+    # value, not the variable object: assigning the global below would change that object too.
+    $script:HadLogPath = $null -ne (Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue)
+    $script:SavedLogPath = if ($script:HadLogPath) { Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ValueOnly } else { $null }
     $global:AzureArcFramework_LogPath = Join-Path $TestDrive 'ArcDiagnostics.Kql.log'
 }
 
@@ -29,8 +31,8 @@ AfterAll {
         Get-Command Invoke-AzOperationalInsightsQuery -CommandType Function -ErrorAction SilentlyContinue |
             Where-Object { "$($_.ScriptBlock)" -match 'test stub: mock it' }
     }
-    if ($script:SavedLogPath) {
-        Set-Variable -Scope Global -Name AzureArcFramework_LogPath -Value $script:SavedLogPath.Value
+    if ($script:HadLogPath) {
+        Set-Variable -Scope Global -Name AzureArcFramework_LogPath -Value $script:SavedLogPath
     }
     else {
         Remove-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue
@@ -131,8 +133,8 @@ Describe 'Start-ArcDiagnostics with a crafted server name (N-4)' {
     }
 
     It 'reports the data-collection section as an error and never runs the query' {
-        # The export file name is also built from -ServerName, so this name makes the export
-        # fail (a separate finding for PR-38); only the query section is asserted here.
+        # Only the query section is asserted here; the export file name built from a crafted
+        # -ServerName is covered in ArcDiagnostics.Module.Tests.ps1 (PR-38).
         $out = Start-ArcDiagnostics -ServerName "SRV01' | where 1==1 //" -WorkspaceId 'ws-test' -OutputPath $TestDrive 3>&1
         $warnings = @($out | Where-Object { $_ -is [System.Management.Automation.WarningRecord] })
         $result = $out | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] }
