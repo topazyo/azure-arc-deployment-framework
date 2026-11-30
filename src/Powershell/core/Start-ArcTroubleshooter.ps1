@@ -96,14 +96,26 @@ function Start-ArcTroubleshooter {
                 Timestamp = Get-Date
             }
 
-            # 3. AMA Diagnostics (if workspace provided)
+            # 3. AMA Diagnostics (if workspace provided). Start-ArcDiagnostics already collected
+            # the AMA section (AMAStatus) when it was given the workspace; reuse it (AR-12: there
+            # is no Start-AMADiagnostics). Read null-safely: the module runs under StrictMode.
             if ($WorkspaceId) {
                 Write-Progress -Activity "Arc Troubleshooter" -Status "AMA Diagnostics" -PercentComplete 50
-                $amaDiagnostics = Start-AMADiagnostics -ServerName $ServerName -WorkspaceId $WorkspaceId
-                $troubleshootingSession.Components += @{
-                    Phase = "AMADiagnostics"
-                    Data = $amaDiagnostics
-                    Timestamp = Get-Date
+                $amaDiagnostics = $null
+                if ($arcDiagnostics -is [System.Collections.IDictionary]) {
+                    $amaDiagnostics = $arcDiagnostics['AMAStatus']
+                }
+                elseif ($null -ne $arcDiagnostics -and $null -ne $arcDiagnostics.PSObject.Properties['AMAStatus']) {
+                    $amaDiagnostics = $arcDiagnostics.PSObject.Properties['AMAStatus'].Value
+                }
+                $amaCollected = $null -ne $amaDiagnostics -and
+                    -not ($amaDiagnostics -is [System.Collections.IDictionary] -and $amaDiagnostics.Count -eq 0)
+                if ($amaCollected) {
+                    $troubleshootingSession.Components += @{
+                        Phase = "AMADiagnostics"
+                        Data = $amaDiagnostics
+                        Timestamp = Get-Date
+                    }
                 }
             }
 
