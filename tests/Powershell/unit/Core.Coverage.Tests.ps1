@@ -1510,7 +1510,9 @@ Describe 'Start-ArcDiagnostics.ps1 Coverage' {
                           'Get-SystemLogs','Get-SecurityLogs','Get-DCRAssociationStatus',
                           'Invoke-AzOperationalInsightsQuery','Test-CertificateTrust',
                           'Get-DetailedProxyConfig','Get-FirewallConfiguration',
-                          'Get-PerformanceMetrics','Test-SecurityBaseline')) {
+                          'Get-PerformanceMetrics','Test-SecurityBaseline',
+                          # Start-ArcDiagnostics.ps1 no longer defines its own copies (PR-38).
+                          'Get-ArcAgentConfig','Get-AMAConfig')) {
             if (-not (Get-Command $fn -ErrorAction SilentlyContinue)) {
                 Set-Item "Function:global:$fn" -Value { param() @{} }
             }
@@ -1599,10 +1601,18 @@ Describe 'Start-ArcDiagnostics.ps1 Coverage' {
     It 'handles exception gracefully when Get-SystemState throws' {
         Mock Get-SystemState { throw 'Cannot reach server' }
         Mock Get-Service { throw 'Access denied' }
+        # Every section now runs after a failure (PR-38), so mock the collectors that would
+        # otherwise reach the network (Test-NetworkPaths is Start-ArcDiagnostics.ps1's own).
+        Mock Get-ArcAgentConfig { @{} }
+        Mock Test-NetworkPaths { @() }
         Mock New-Item {}
         Mock Out-File {}
         Mock ConvertTo-Json { '{}' }
-        { Start-ArcDiagnostics -ServerName 'TEST-SRV' -OutputPath $TestDrive } | Should -Not -Throw
+        $result = Start-ArcDiagnostics -ServerName 'TEST-SRV' -OutputPath $TestDrive
+        $result.SystemState.Status | Should -BeExactly 'Error'
+        $result.SystemState.Message | Should -BeExactly 'Cannot reach server'
+        $result.ArcStatus.Status | Should -BeExactly 'Error'
+        $result.ArcStatus.Message | Should -BeExactly 'Access denied'
     }
 }
 

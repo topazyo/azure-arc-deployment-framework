@@ -126,7 +126,6 @@
       "Invoke-TroubleshootingAnalysis.ps1 Coverage > returns analysis results with issues and recommendations": 1,
       "Invoke-TroubleshootingAnalysis.ps1 Coverage > returns error in results when analysis fails": 1,
       "New-ArcDeployment.ps1 Coverage > generates connection command and returns output object with WhatIf": 1,
-      "Start-ArcDiagnostics.ps1 Coverage > handles exception gracefully when Get-SystemState throws": 1,
       "Start-ArcDiagnostics.ps1 Coverage > returns test data when ARC_DIAG_TESTDATA=1": 1,
       "Start-ArcDiagnostics.ps1 Coverage > returns test data with DetailedScan when ARC_DIAG_TESTDATA=1": 1,
       "Start-ArcDiagnostics.ps1 Coverage > returns test data with WorkspaceId when ARC_DIAG_TESTDATA=1": 1,
@@ -161,7 +160,6 @@
     "unit/Core.Tests.ps1": {
       "Invoke-ArcAnalysis > Should analyze diagnostic data and provide insights": 1,
       "Start-ArcDiagnostics > Should collect all diagnostic information": 1,
-      "Start-ArcDiagnostics > Should handle diagnostic collection failures": 1,
       "Start-ArcDiagnostics > Should include AMA diagnostics when specified": 1
     },
     "unit/Monitoring.Coverage.Tests.ps1": {
