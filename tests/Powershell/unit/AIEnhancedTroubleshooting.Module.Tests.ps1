@@ -394,6 +394,23 @@ Describe 'Start-AIEnhancedTroubleshooting with the module''s remediation failing
     It 'lets the remediation finish: its report file is written after the transcript stops' {
         @(Get-ChildItem -LiteralPath (Join-Path $script:FailDir 'Logs\Remediation') -Filter 'RemediationReport_*.json').Count | Should -Be 1
     }
+
+    It 'stops the remediation transcript' {
+        # A transcript still running holds its log open; an exclusive open then fails.
+        $log = @(Get-ChildItem -LiteralPath (Join-Path $script:FailDir 'Logs\Remediation') -Filter 'Remediation_*.log')
+        $log.Count | Should -Be 1
+        { [System.IO.File]::Open($log[0].FullName, 'Open', 'ReadWrite', 'None').Dispose() } | Should -Not -Throw
+    }
+
+    AfterAll {
+        # When Start-ArcRemediation's end block is skipped (the defect the rows above catch), its
+        # transcript keeps running and holds a file in TestDrive, which Pester then cannot remove.
+        # Stop it only then, so the defect fails these rows instead of the whole file.
+        $reportDir = Join-Path $script:FailDir 'Logs\Remediation'
+        if (@(Get-ChildItem -LiteralPath $reportDir -Filter 'RemediationReport_*.json' -ErrorAction SilentlyContinue).Count -eq 0) {
+            try { Stop-Transcript | Out-Null } catch { Write-Verbose 'No transcript was running.' }
+        }
+    }
 }
 
 Describe 'Start-AIEnhancedTroubleshooting on the module''s real producers' {
