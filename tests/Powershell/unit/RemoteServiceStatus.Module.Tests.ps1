@@ -87,6 +87,12 @@ Describe 'Get-RemoteServiceStatus in module mode (AR-59)' {
         Should -Invoke Get-CimInstance -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
+    It 'rejects a service name with a trailing newline' {
+        { InModuleScope $script:ModuleName { Get-RemoteServiceStatus -ServerName 'localhost' -Name "himds`n" } } |
+            Should -Throw -ExpectedMessage "*parameter 'Name'*"
+        Should -Invoke Get-CimInstance -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+
     It 'reads an instance without a start mode or display name' {
         Mock Get-CimInstance -ModuleName $script:ModuleName { [PSCustomObject]@{ Name = 'himds'; State = 'Running' } }
         $result = InModuleScope $script:ModuleName { Get-RemoteServiceStatus -ServerName 'localhost' -Name 'himds' }
@@ -241,6 +247,17 @@ Describe 'Service reads of the module''s consumers go to the target (AR-59)' {
         It 'restarts the service when the target is this computer' {
             InModuleScope $script:ModuleName { Repair-AMAService -ServerName 'localhost' -WorkspaceId 'ws-1' } | Out-Null
             Should -Invoke Get-AMAConfig -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $ServerName -eq 'localhost' }
+            Should -Invoke Stop-Service -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
+        }
+
+        It 'restarts the service when the target is this computer as <Label>' -ForEach @(
+            @{ Label = '.'; Server = '.' }
+            @{ Label = 'its own name'; Server = $env:COMPUTERNAME }
+        ) {
+            InModuleScope $script:ModuleName -Parameters @{ Server = $Server } {
+                param($Server)
+                Repair-AMAService -ServerName $Server -WorkspaceId 'ws-1'
+            } | Out-Null
             Should -Invoke Stop-Service -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
         }
     }

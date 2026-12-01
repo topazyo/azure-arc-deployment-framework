@@ -1079,6 +1079,8 @@ Describe 'Get-AMAConfig.ps1 Coverage' {
 
     BeforeEach {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
+        # A call no Mock below matches must not reach a real WinRM query.
+        Mock Get-RemoteServiceStatus { throw 'unmocked service read' }
     }
 
     It 'returns config when AMA service is running' {
@@ -1134,6 +1136,8 @@ Describe 'Get-ArcAgentConfig.ps1 Coverage' {
 
     BeforeEach {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
+        # A call no Mock below matches must not reach a real WinRM query.
+        Mock Get-RemoteServiceStatus { throw 'unmocked service read' }
     }
 
     It 'returns config when agent is reachable and config files exist' {
@@ -1468,7 +1472,8 @@ Describe 'Start-ArcRemediation.ps1 Coverage' {
         Mock Start-Service {} -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
         Mock Get-Service   { [PSCustomObject]@{ Status='Running' } } -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
 
-        $result = Repair-AMAService -ServerName 'TEST-SRV' -WorkspaceId 'ws-123'
+        # This computer: a remote name is refused before any restart (PR-39).
+        $result = Repair-AMAService -ServerName 'localhost' -WorkspaceId 'ws-123'
         $result | Should -Not -BeNullOrEmpty
     }
 }
@@ -2182,6 +2187,8 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
 
     BeforeEach {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
+        # A call the filtered Mock does not match must not reach a real WinRM query.
+        Mock Get-RemoteServiceStatus { throw 'unmocked service read' }
         Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Running'; StartType='Automatic' }
         } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'AzureMonitorAgent' }
