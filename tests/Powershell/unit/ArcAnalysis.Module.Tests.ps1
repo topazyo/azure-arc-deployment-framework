@@ -134,6 +134,21 @@ Describe 'Invoke-ArcAnalysis in module mode' {
             $result.Recommendations | Should -Not -Contain $script:NoAction
         }
 
+        It 'reads an absent service from a PSCustomObject ArcStatus as not found' {
+            $data = [PSCustomObject]@{ ServerName = 'ARC-SRV.invalid'; ArcStatus = [PSCustomObject]@{ ServiceStatus = $null } }
+            $result = Invoke-ArcAnalysis -DiagnosticData $data
+            $result.Findings | Should -Contain 'Arc:ServiceNotFound'
+            $result.RiskScore | Should -Be 0.9
+        }
+
+        It 'reads a failed query from a PSCustomObject ArcStatus as unknown' {
+            $data = [PSCustomObject]@{ ServerName = 'ARC-SRV.invalid'; ArcStatus = [PSCustomObject]@{ Status = 'Error'; Message = 'Access is denied.' } }
+            $result = Invoke-ArcAnalysis -DiagnosticData $data
+            $result.Findings | Should -Contain 'Arc:ServiceStatusUnknown'
+            $result.Findings | Should -Not -Contain 'Arc:ServiceNotFound'
+            $result.RiskScore | Should -Be 0.5
+        }
+
         It 'does not put the collector message into the recommendation' {
             $result = Invoke-ArcAnalysis -DiagnosticData (New-DiagnosticsResult -ArcStatus @{ Status = 'Error'; Message = 'secret-ish detail' })
             ($result.Recommendations -join ' ') | Should -Not -Match 'secret-ish'
