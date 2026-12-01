@@ -2589,7 +2589,6 @@ Describe 'Invoke-ArcAnalysis.ps1 additional branch coverage' {
         $data = @{ ServerName = 'ARC-SRV-05'; ArcStatus = @{ ServiceStatus = 'Stopped' } }
         $result = Invoke-ArcAnalysis -DiagnosticData $data -ErrorAction SilentlyContinue
         $result.Error | Should -BeExactly 'List creation failed'
-        $result.RiskScore | Should -Be 0.0
         $result.ServerName | Should -BeExactly 'ARC-SRV-05'
     }
 

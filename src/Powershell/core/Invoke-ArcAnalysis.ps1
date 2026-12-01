@@ -3,14 +3,16 @@
 Analyzes Arc diagnostic data and produces findings, recommendations, and a risk score.
 
 .DESCRIPTION
-Consumes diagnostic data from Arc and optional AMA sources, applies analysis
-patterns when available, and returns stable findings and remediation-oriented
-recommendations for downstream workflows.
+Consumes diagnostic data from Arc and optional AMA sources and returns stable
+findings, remediation-oriented recommendations and a risk score for downstream
+workflows. An Arc service state that could not be read is reported as a finding,
+not as healthy.
 
 .PARAMETER DiagnosticData
 Diagnostic data produced by Arc diagnostics collection: the object Start-ArcDiagnostics
 returns, or a hashtable or ordered dictionary with the same keys. Nested sections such as
-ArcStatus may be either shape too. A missing key reads as absent.
+ArcStatus may be either shape too. A missing key reads as absent. Any other type (a string,
+an array of results) is refused with an ArgumentException.
 
 .PARAMETER IncludeAMA
 Includes AMA-related analysis when AMA status data is present.
@@ -37,6 +39,15 @@ function Invoke-ArcAnalysis {
     )
 
     begin {
+        # Any other input (report text not converted from JSON, an array of results) would
+        # read as no data and score as healthy, so it is refused. Checked here, not with
+        # ValidateScript, which validates an array's elements one by one.
+        $isDictionary = $DiagnosticData -is [System.Collections.IDictionary]
+        $isObject = $DiagnosticData.PSObject.BaseObject -is [System.Management.Automation.PSCustomObject]
+        if (-not ($isDictionary -or $isObject)) {
+            throw [System.ArgumentException]::new('DiagnosticData must be a hashtable, an ordered dictionary or a PSCustomObject such as Start-ArcDiagnostics returns.', 'DiagnosticData')
+        }
+
         # Reads one key of a dictionary or one property of an object, $null when absent
         # (AR-13). Start-ArcDiagnostics returns an object whose sections are hashtables;
         # under the module's StrictMode a dot-read of a missing name throws.
@@ -80,7 +91,8 @@ function Invoke-ArcAnalysis {
             # Arc service status (supports either Service or ServiceStatus field). A state
             # that could not be read fails closed: Start-ArcDiagnostics records an absent
             # himds service as ServiceStatus $null, and a failed query as the collector's
-            # Status (Error, NotImplemented) in place of ServiceStatus.
+            # Status (Error, NotImplemented) in place of ServiceStatus. Any other Status
+            # without a service state is also unknown, never healthy.
             $arcStatus = Get-DiagValue -InputObject $DiagnosticData -Name 'ArcStatus'
             if ($null -ne $arcStatus) {
                 $serviceStatus = Get-DiagValue -InputObject $arcStatus -Name 'ServiceStatus'
@@ -89,7 +101,9 @@ function Invoke-ArcAnalysis {
                 }
                 $collectorStatus = Get-DiagValue -InputObject $arcStatus -Name 'Status'
 
-                if (-not [string]::IsNullOrWhiteSpace([string]$serviceStatus)) {
+                if ($null -ne $serviceStatus) {
+                    # An empty state (Win32_Service without a State) is not running, as
+                    # Invoke-TroubleshootingAnalysis reads it.
                     if ($serviceStatus -ne 'Running') {
                         $findings.Add('Arc:ServiceNotRunning')
                         $recommendations.Add('Restart the Azure Arc agent service (himds).')

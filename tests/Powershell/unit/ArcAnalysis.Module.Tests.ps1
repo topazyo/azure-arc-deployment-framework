@@ -1,7 +1,8 @@
 # Invoke-ArcAnalysis in module mode, where Set-StrictMode -Version Latest applies (AR-13,
 # PR-40). Start-ArcDiagnostics returns a PSCustomObject whose ArcStatus is a hashtable, and
-# the troubleshooter fallback passes an ordered dictionary, so every read must work on a
+# callers may build a hashtable or an ordered dictionary, so every read must work on a
 # dictionary and on an object, and a missing name must read as $null instead of throwing.
+# Any other type (a string, an array of results) is refused with an ArgumentException.
 # The Arc service state fails closed: an absent himds service (ServiceStatus present but
 # $null) and a failed service query (ArcStatus carries the collector's Status) are findings,
 # never 'No immediate remediation required'.
@@ -69,7 +70,7 @@ Describe 'Invoke-ArcAnalysis in module mode' {
             $result.Findings | Should -Contain 'Arc:ServiceNotRunning'
         }
 
-        It 'accepts an ordered dictionary, as the troubleshooter fallback passes' {
+        It 'accepts an ordered dictionary with ordered sections' {
             $data = [ordered]@{ ServerName = 'ARC-SRV.invalid'; ArcStatus = [ordered]@{ ServiceStatus = 'Stopped' } }
             $result = Invoke-ArcAnalysis -DiagnosticData $data
             $result.PSObject.Properties.Name | Should -Not -Contain 'Error'
@@ -96,6 +97,31 @@ Describe 'Invoke-ArcAnalysis in module mode' {
             $result.PSObject.Properties.Name | Should -Not -Contain 'Error'
             $result.ServerName | Should -BeNullOrEmpty
             $result.Findings | Should -Contain 'Arc:ServiceRunning'
+        }
+
+        It 'scores an empty service state as not running' {
+            $result = Invoke-ArcAnalysis -DiagnosticData (New-DiagnosticsResult -ArcStatus @{ ServiceStatus = ''; StartType = 'Automatic' })
+            $result.Findings | Should -Contain 'Arc:ServiceNotRunning'
+            $result.Findings | Should -Not -Contain 'Arc:ServiceNotFound'
+            $result.RiskScore | Should -Be 0.9
+        }
+
+        It 'refuses report text that was not converted from JSON' {
+            { Invoke-ArcAnalysis -DiagnosticData '{"ArcStatus":{"ServiceStatus":"Stopped"}}' } |
+                Should -Throw -ExceptionType ([System.ArgumentException]) -ExpectedMessage '*must be a hashtable, an ordered dictionary or a PSCustomObject*'
+        }
+
+        It 'refuses an array of diagnostics results' {
+            $results = @((New-DiagnosticsResult -ArcStatus @{ ServiceStatus = 'Stopped' }), (New-DiagnosticsResult -ArcStatus @{ ServiceStatus = 'Running' }))
+            { Invoke-ArcAnalysis -DiagnosticData $results } |
+                Should -Throw -ExceptionType ([System.ArgumentException]) -ExpectedMessage '*must be a hashtable, an ordered dictionary or a PSCustomObject*'
+        }
+
+        It 'accepts a report read back with ConvertFrom-Json' {
+            $json = (New-DiagnosticsResult -ArcStatus @{ ServiceStatus = 'Stopped' }) | ConvertTo-Json -Depth 5
+            $result = Invoke-ArcAnalysis -DiagnosticData ($json | ConvertFrom-Json)
+            $result.PSObject.Properties.Name | Should -Not -Contain 'Error'
+            $result.Findings | Should -Contain 'Arc:ServiceNotRunning'
         }
 
         It 'reads AMAStatus from the Start-ArcDiagnostics result only with -IncludeAMA' {
@@ -173,9 +199,80 @@ Describe 'Invoke-ArcAnalysis in module mode' {
         It 'does not read the -ConfigPath file' {
             $path = Join-Path $TestDrive 'patterns.json'
             Set-Content -LiteralPath $path -Value '{ not json'
+            Mock Get-Content -ModuleName $script:ModuleName { throw 'Get-Content must not be called.' }
             $result = Invoke-ArcAnalysis -DiagnosticData @{ ServerName = 'ARC-SRV.invalid' } -ConfigPath $path -WarningVariable warnings -WarningAction SilentlyContinue
             @($warnings).Count | Should -Be 0
+            Should -Invoke Get-Content -ModuleName $script:ModuleName -Times 0 -Exactly
             $result.Findings | Should -Be @('ArcAnalysis:Completed')
         }
+    }
+}
+
+# The producer itself, not a copy of its shape: Start-ArcDiagnostics runs in the module with
+# every collector it calls without -WorkspaceId or -DetailedScan mocked, and its result goes
+# straight into Invoke-ArcAnalysis. The server name is under .invalid.
+Describe 'Invoke-ArcAnalysis on the output of Start-ArcDiagnostics' {
+    BeforeAll {
+        # Start-ArcDiagnostics keeps a preset framework log path; point it into TestDrive and
+        # restore the value afterwards. ARC_DIAG_TESTDATA=1 would return canned data (AR-67).
+        $script:HadLogPath = $null -ne (Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue)
+        $script:SavedLogPath = if ($script:HadLogPath) { Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ValueOnly } else { $null }
+        $global:AzureArcFramework_LogPath = Join-Path $TestDrive 'ArcAnalysis.Module.log'
+        $script:SavedDiagTestData = $env:ARC_DIAG_TESTDATA
+        $env:ARC_DIAG_TESTDATA = $null
+    }
+
+    AfterAll {
+        if ($script:HadLogPath) {
+            Set-Variable -Scope Global -Name AzureArcFramework_LogPath -Value $script:SavedLogPath
+        }
+        else {
+            Remove-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue
+        }
+        $env:ARC_DIAG_TESTDATA = $script:SavedDiagTestData
+    }
+
+    BeforeEach {
+        $m = $script:ModuleName
+        Mock Write-Log -ModuleName $m { }
+        Mock Write-Progress -ModuleName $m { }
+        Mock Get-SystemState -ModuleName $m { @{ OS = @{ Version = '10.0.20348' } } }
+        Mock Get-ArcAgentConfig -ModuleName $m { @{ ServerName = 'ARC-SRV.invalid' } }
+        Mock Get-LastHeartbeat -ModuleName $m { [datetime]'2026-01-02T03:04:05' }
+        Mock Test-ArcConnectivity -ModuleName $m { @{ Success = $true } }
+        Mock Get-ProxyConfiguration -ModuleName $m { @{ ProxyServer = $null } }
+        Mock Test-NetworkPaths -ModuleName $m { @() }
+        Mock Get-ArcAgentLogs -ModuleName $m { throw 'Get-ArcAgentLogs is not implemented.' }
+        Mock Get-SystemLogs -ModuleName $m { throw 'Get-SystemLogs is not implemented.' }
+        Mock Get-SecurityLogs -ModuleName $m { throw 'Get-SecurityLogs is not implemented.' }
+        $script:OutDir = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $script:OutDir | Out-Null
+    }
+
+    It 'scores a stopped himds service at 0.9' {
+        Mock Get-RemoteServiceStatus -ModuleName $script:ModuleName { [PSCustomObject]@{ Status = 'Stopped'; StartType = 'Automatic' } }
+        $diagnostics = Start-ArcDiagnostics -ServerName 'ARC-SRV.invalid' -OutputPath $script:OutDir
+        $result = Invoke-ArcAnalysis -DiagnosticData $diagnostics
+        $result.PSObject.Properties.Name | Should -Not -Contain 'Error'
+        $result.ServerName | Should -BeExactly 'ARC-SRV.invalid'
+        $result.Findings | Should -Contain 'Arc:ServiceNotRunning'
+        $result.RiskScore | Should -Be 0.9
+    }
+
+    It 'scores an absent himds service as not found at 0.9' {
+        Mock Get-RemoteServiceStatus -ModuleName $script:ModuleName { $null }
+        $diagnostics = Start-ArcDiagnostics -ServerName 'ARC-SRV.invalid' -OutputPath $script:OutDir
+        $result = Invoke-ArcAnalysis -DiagnosticData $diagnostics
+        $result.Findings | Should -Contain 'Arc:ServiceNotFound'
+        $result.RiskScore | Should -Be 0.9
+    }
+
+    It 'scores a failed himds query as unknown at 0.5' {
+        Mock Get-RemoteServiceStatus -ModuleName $script:ModuleName { throw 'Access is denied.' }
+        $diagnostics = Start-ArcDiagnostics -ServerName 'ARC-SRV.invalid' -OutputPath $script:OutDir
+        $result = Invoke-ArcAnalysis -DiagnosticData $diagnostics
+        $result.Findings | Should -Contain 'Arc:ServiceStatusUnknown'
+        $result.RiskScore | Should -Be 0.5
+        $result.Recommendations | Should -Not -Contain $script:NoAction
     }
 }
