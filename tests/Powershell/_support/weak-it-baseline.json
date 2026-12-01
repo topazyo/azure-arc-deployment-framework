@@ -97,8 +97,6 @@
       "Invoke-ArcAnalysis helper function coverage > Analyze-ArcHealth processes empty ConfigurationPatterns array without error": 1,
       "Invoke-ArcAnalysis helper function coverage > Analyze-ArcHealth returns Arc Heartbeat finding when heartbeat is stale over 15 min": 1,
       "Invoke-ArcAnalysis helper function coverage > Analyze-ArcHealth returns Arc Service finding when service not running": 1,
-      "Invoke-ArcAnalysis.ps1 additional branch coverage > handles exception and returns error in result": 1,
-      "Invoke-ArcAnalysis.ps1 Coverage > adds issue finding when ArcStatus ServiceStatus is Stopped": 1,
       "Invoke-ArcAnalysis.ps1 Coverage > returns analysis results for minimal DiagnosticData": 1,
       "Invoke-ArcAnalysis.ps1 Coverage > returns result with Recommendations property": 1,
       "Invoke-ArcAnalysis.ps1 Coverage > runs with IncludeAMA flag": 1,

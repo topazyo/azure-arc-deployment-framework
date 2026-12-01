@@ -1837,7 +1837,8 @@ Describe 'Invoke-ArcAnalysis.ps1 Coverage' {
             AMAStatus  = @{}
         }
         $result = Invoke-ArcAnalysis -DiagnosticData $data
-        $result.Findings | Should -Not -BeNullOrEmpty
+        $result.Findings | Should -Contain 'Arc:ServiceNotRunning'
+        $result.RiskScore | Should -Be 0.9
     }
 
     It 'runs with IncludeAMA flag' {
@@ -2583,10 +2584,12 @@ Describe 'Invoke-ArcAnalysis.ps1 additional branch coverage' {
     }
 
     It 'handles exception and returns error in result' {
-        Mock Get-Content { throw 'File read error' } -ParameterFilter { $LiteralPath -like '*patterns.json*' }
-        $data = @{ ServerName = 'ARC-SRV-05'; ArcStatus = $null }
-        $result = Invoke-ArcAnalysis -DiagnosticData $data
-        $result | Should -Not -BeNullOrEmpty
+        # A read that throws inside process is caught and recorded as the result's Error.
+        $data = [PSCustomObject]@{ ServerName = 'ARC-SRV-05' }
+        $data | Add-Member -MemberType ScriptProperty -Name ArcStatus -Value { throw 'ArcStatus read failed' }
+        $result = Invoke-ArcAnalysis -DiagnosticData $data -ErrorAction SilentlyContinue
+        $result.Error | Should -Match 'ArcStatus read failed'
+        $result.RiskScore | Should -Be 0.0
     }
 
     It 'returns no-remediation recommendation when all checks pass' {
