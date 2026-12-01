@@ -10,8 +10,10 @@ BeforeAll {
     $script:Sentinel = 'PR74-SENTINEL-WSKEY-9c41'
 
     # Deploy-ArcAgent sets the framework log path to %TEMP% when it is unset; point it
-    # into TestDrive for this file and restore the caller's value in AfterAll.
-    $script:SavedLogPath = Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue
+    # into TestDrive for this file and restore the caller's value in AfterAll. Save the
+    # VALUE: Get-Variable returns the live variable, which the next line would overwrite.
+    $script:HadLogPath = [bool](Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue)
+    $script:SavedLogPath = if ($script:HadLogPath) { $global:AzureArcFramework_LogPath } else { $null }
     $global:AzureArcFramework_LogPath = Join-Path $TestDrive 'AMAWorkspaceKey.log'
 
     # Neither command exists in the module. Monitoring.Coverage.Tests.ps1 leaves global
@@ -48,8 +50,8 @@ AfterAll {
         }
     }
 
-    if ($script:SavedLogPath) {
-        Set-Variable -Scope Global -Name AzureArcFramework_LogPath -Value $script:SavedLogPath.Value
+    if ($script:HadLogPath) {
+        Set-Variable -Scope Global -Name AzureArcFramework_LogPath -Value $script:SavedLogPath
     }
     else {
         Remove-Variable -Scope Global -Name AzureArcFramework_LogPath -ErrorAction SilentlyContinue
