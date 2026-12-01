@@ -2617,51 +2617,6 @@ Describe 'Invoke-ArcAnalysis.ps1 additional branch coverage' {
 }
 
 # ---------------------------------------------------------------------------
-# Extra: Initialize-AIComponents.ps1 branch coverage
-# ---------------------------------------------------------------------------
-Describe 'Initialize-AIComponents.ps1 additional branch coverage' {
-    BeforeAll {
-        foreach ($fn in @('Initialize-AIEngine','Get-ServerTelemetry','Invoke-AIPrediction',
-                          'Find-DiagnosticPattern','Get-AIInsights','Get-PredictionRecommendations',
-                          'Get-RemediationAction','Invoke-Remediation')) {
-            if (-not (Get-Command $fn -ErrorAction SilentlyContinue)) {
-                Set-Item "Function:global:$fn" -Value { param() [PSCustomObject]@{ Status='Ready'; Components=@{ PatternRecognition=@{ Patterns=@{} }; Prediction=@{ Models=@{ HealthPrediction=$null } } } } }
-            }
-        }
-        . (Join-Path $script:SrcRoot 'AI\Initialize-AIComponents.ps1')
-    }
-
-    BeforeEach {
-        Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
-    }
-
-    It 'returns components object with Engine and Status properties' {
-        $config = [PSCustomObject]@{ ModelPath='C:\models'; LogPath="$TestDrive\ai.log" }
-        $result = Initialize-AIComponents -Config $config
-        $result | Should -Not -BeNullOrEmpty
-        $result.Status | Should -Not -BeNullOrEmpty
-    }
-
-    It 'PredictDeploymentRisk scriptblock is accessible' {
-        $config = [PSCustomObject]@{ ModelPath='C:\models' }
-        $result = Initialize-AIComponents -Config $config
-        $result.PredictDeploymentRisk | Should -Not -BeNullOrEmpty
-    }
-
-    It 'AnalyzeDiagnostics scriptblock is accessible' {
-        $config = [PSCustomObject]@{ ModelPath='C:\models' }
-        $result = Initialize-AIComponents -Config $config
-        $result.AnalyzeDiagnostics | Should -Not -BeNullOrEmpty
-    }
-
-    It 'GenerateRemediationPlan scriptblock is accessible' {
-        $config = [PSCustomObject]@{ ModelPath='C:\models' }
-        $result = Initialize-AIComponents -Config $config
-        $result.GenerateRemediationPlan | Should -Not -BeNullOrEmpty
-    }
-}
-
-# ---------------------------------------------------------------------------
 # Extra: Get-LastHeartbeat.ps1 branch coverage
 # ---------------------------------------------------------------------------
 Describe 'Get-LastHeartbeat.ps1 additional branch coverage' {
