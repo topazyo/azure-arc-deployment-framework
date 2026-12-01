@@ -2584,12 +2584,13 @@ Describe 'Invoke-ArcAnalysis.ps1 additional branch coverage' {
     }
 
     It 'handles exception and returns error in result' {
-        # A read that throws inside process is caught and recorded as the result's Error.
-        $data = [PSCustomObject]@{ ServerName = 'ARC-SRV-05' }
-        $data | Add-Member -MemberType ScriptProperty -Name ArcStatus -Value { throw 'ArcStatus read failed' }
+        # A failure inside process is caught and recorded as the result's Error.
+        Mock New-Object { throw 'List creation failed' } -ParameterFilter { $TypeName -like '*List*' }
+        $data = @{ ServerName = 'ARC-SRV-05'; ArcStatus = @{ ServiceStatus = 'Stopped' } }
         $result = Invoke-ArcAnalysis -DiagnosticData $data -ErrorAction SilentlyContinue
-        $result.Error | Should -Match 'ArcStatus read failed'
+        $result.Error | Should -BeExactly 'List creation failed'
         $result.RiskScore | Should -Be 0.0
+        $result.ServerName | Should -BeExactly 'ARC-SRV-05'
     }
 
     It 'returns no-remediation recommendation when all checks pass' {
