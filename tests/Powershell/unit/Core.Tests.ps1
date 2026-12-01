@@ -197,7 +197,7 @@ Describe 'Deploy-ArcAgent' {
         Mock Install-AMAExtension -ModuleName $script:ModuleName -MockWith { return @{ Success = $true } }
         Mock Set-DataCollectionRules -ModuleName $script:ModuleName -MockWith { return @{ Status = 'Success'; Changes = @() } }
         
-        $result = Deploy-ArcAgent -ServerName $mockConfig.ServerName -DeployAMA -WorkspaceId $mockConfig.WorkspaceId -WorkspaceKey $mockConfig.WorkspaceKey
+        $result = Deploy-ArcAgent -ServerName $mockConfig.ServerName -DeployAMA -WorkspaceId $mockConfig.WorkspaceId
         $result.Status | Should -Be "Success"
         $result.AMADeployed | Should -Be $true
         Should -Invoke Install-AMAExtension -ModuleName $script:ModuleName -Times 1

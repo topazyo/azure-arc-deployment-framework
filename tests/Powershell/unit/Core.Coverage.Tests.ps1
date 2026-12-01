@@ -1648,7 +1648,7 @@ Describe 'Deploy-ArcAgent.ps1 Coverage' {
         Mock Test-DeploymentHealth { @{ Success = $true } }
         Mock Restore-ArcConfiguration { $true }
 
-        $result = Deploy-ArcAgent -ServerName 'TEST-SRV' -DeployAMA -WorkspaceId 'ws-1' -WorkspaceKey 'key-1'
+        $result = Deploy-ArcAgent -ServerName 'TEST-SRV' -DeployAMA -WorkspaceId 'ws-1'
         $result.Status | Should -Be 'Failed'
         $result.Error | Should -Be 'Arc deployment failed: Install failed'
         @($result.Steps.Name) | Should -Not -Contain 'ArcInstallation'
@@ -1666,7 +1666,7 @@ Describe 'Deploy-ArcAgent.ps1 Coverage' {
         Mock Test-DeploymentHealth { @{ Success = $true } }
         Mock Restore-ArcConfiguration { $true }
 
-        $result = Deploy-ArcAgent -ServerName 'TEST-SRV' -DeployAMA -WorkspaceId 'ws-1' -WorkspaceKey 'key-1'
+        $result = Deploy-ArcAgent -ServerName 'TEST-SRV' -DeployAMA -WorkspaceId 'ws-1'
         $result.Status | Should -Be 'Failed'
         $result.Error | Should -Be 'AMA deployment failed: Extension failed'
         $result.AMADeployed | Should -BeFalse
@@ -1711,7 +1711,7 @@ Describe 'Deploy-ArcAgent.ps1 Coverage' {
         Mock Set-DataCollectionRules { @{ Status = 'Success'; Changes = @() } }
         Mock Test-DeploymentHealth { @{ Success = $true } }
 
-        $result = Deploy-ArcAgent -ServerName 'TEST-SRV' -DeployAMA -WorkspaceId 'ws-1' -WorkspaceKey 'key-1'
+        $result = Deploy-ArcAgent -ServerName 'TEST-SRV' -DeployAMA -WorkspaceId 'ws-1'
         $result.Status | Should -Be 'Success'
     }
 

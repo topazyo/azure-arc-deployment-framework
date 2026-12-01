@@ -18,10 +18,9 @@ Target server for deployment.
 Deployment configuration values used by the installation workflow.
 
 .PARAMETER WorkspaceId
-Workspace identifier used when deploying AMA.
-
-.PARAMETER WorkspaceKey
-Workspace key used when deploying AMA.
+Workspace identifier used when deploying AMA. Required with -DeployAMA, here or as
+WorkspaceId in -ConfigurationParams. No workspace key is taken: the Azure Monitor Agent
+authenticates with the machine's managed identity.
 
 .PARAMETER DeployAMA
 Includes Azure Monitor Agent deployment and related configuration.
@@ -33,12 +32,12 @@ Forces deployment behavior where supported by downstream helpers.
 PSCustomObject
 
 .EXAMPLE
-Deploy-ArcAgent -ServerName 'SERVER01' -ConfigurationParams $config -DeployAMA -WorkspaceId '<workspace-id>' -WorkspaceKey '<workspace-key>'
+Deploy-ArcAgent -ServerName 'SERVER01' -ConfigurationParams $config -DeployAMA -WorkspaceId '<workspace-id>'
 #>
 
 if (-not (Get-Command -Name Install-AMAExtension -ErrorAction SilentlyContinue)) {
     function Install-AMAExtension {
-        param([string]$ServerName, [string]$WorkspaceId, [string]$WorkspaceKey)
+        param([string]$ServerName, [string]$WorkspaceId)
         return @{ Success = $true }
     }
 }
@@ -65,8 +64,6 @@ function Deploy-ArcAgent {
         [hashtable]$ConfigurationParams,
         [Parameter()]
         [string]$WorkspaceId,
-        [Parameter()]
-        [string]$WorkspaceKey,
         [Parameter()]
         [switch]$DeployAMA,
         [Parameter()]
@@ -103,23 +100,19 @@ function Deploy-ArcAgent {
             $workspaceIdToUse = $ConfigurationParams['WorkspaceId']
         }
 
-        $workspaceKeyToUse = $WorkspaceKey
-        if (-not $workspaceKeyToUse -and $ConfigurationParams -and $ConfigurationParams.ContainsKey('WorkspaceKey')) {
-            $workspaceKeyToUse = $ConfigurationParams['WorkspaceKey']
-        }
-
         Write-Log -Message "Starting deployment for server '$ServerName'" -Level "Information"
-        # Early validation for AMA workspace parameters so we can fail fast before doing any work.
-        if ($DeployAMA -and (-not $workspaceIdToUse -or -not $workspaceKeyToUse)) {
-            Write-Log -Message "WorkspaceId and WorkspaceKey are required for AMA deployment" -Level "Error"
+        # Early validation for the AMA workspace so we can fail fast before doing any work.
+        # AMA authenticates with the machine's managed identity, so no key is read (AR-118).
+        if ($DeployAMA -and -not $workspaceIdToUse) {
+            Write-Log -Message "WorkspaceId is required for AMA deployment" -Level "Error"
             $deploymentState.Status = "Failed"
-            $deploymentState.Error = "WorkspaceId and WorkspaceKey are required for AMA deployment"
+            $deploymentState.Error = "WorkspaceId is required for AMA deployment"
 
             if ($callErrorAction -eq 'SilentlyContinue' -or $callErrorAction -eq 'Continue' -or $callErrorAction -eq 'Ignore') {
                 return [PSCustomObject]$deploymentState
             }
 
-            throw "WorkspaceId and WorkspaceKey are required for AMA deployment"
+            throw "WorkspaceId is required for AMA deployment"
         }
 
         # Assigned only by the backup step; the module runs under StrictMode, so the
@@ -178,7 +171,6 @@ function Deploy-ArcAgent {
                 $amaParams = @{
                     ServerName = $ServerName
                     WorkspaceId = $workspaceIdToUse
-                    WorkspaceKey = $workspaceKeyToUse
                 }
 
                 $amaDeployment = Install-AMAExtension @amaParams
