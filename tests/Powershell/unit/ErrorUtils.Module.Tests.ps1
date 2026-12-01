@@ -29,6 +29,9 @@ BeforeAll {
 
     # A step given as a CommandInfo; the handler passes -Error <info>, which lands in $args.
     function script:Invoke-Pr31TestStep { @{ Success = $true } }
+
+    # An advanced function cannot bind -Error (ambiguous with -ErrorAction/-ErrorVariable).
+    function script:Invoke-Pr31AdvancedStep { [CmdletBinding()] param() @{ Success = $true } }
 }
 
 Describe 'Invoke-ErrorHandler in module mode' {
@@ -77,6 +80,8 @@ Describe 'Invoke-ErrorHandler in module mode' {
             $thrown = { AzureArcFramework\Invoke-ErrorHandler -ErrorRecord $err -Context 'pr31' -ThrowException } | Should -Throw -PassThru
             $thrown.Exception.Message | Should -BeExactly 'boom'
             $thrown.FullyQualifiedErrorId | Should -BeExactly $err.FullyQualifiedErrorId
+            Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 0 -Exactly -ParameterFilter { $Component -eq 'Invoke-ErrorHandler' }
+            Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Level -eq 'Error' -and $Message -eq 'Error details: boom' }
         }
 
         It 'records the name of a step given as a command' {
@@ -84,6 +89,14 @@ Describe 'Invoke-ErrorHandler in module mode' {
             $r.Actions[0].Step | Should -BeExactly 'Invoke-Pr31TestStep'
             $r.ErrorHandled | Should -BeTrue
             Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 0 -Exactly -ParameterFilter { $Component -eq 'Invoke-ErrorHandler' }
+        }
+
+        It 'fails itself on a step that is an advanced function, which cannot bind -Error' {
+            # Documented limit (help of -HandlerConfig): it fails closed.
+            $r = AzureArcFramework\Invoke-ErrorHandler -ErrorRecord (New-ThrownRecord) -Context 'pr31' -HandlerConfig @{ GeneralSteps = @((Get-Command Invoke-Pr31AdvancedStep)) }
+            $r.ErrorHandled | Should -BeFalse
+            @($r.Actions).Count | Should -Be 0
+            Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Component -eq 'Invoke-ErrorHandler' }
         }
 
         It 'skips $null patterns and steps' {
@@ -104,6 +117,11 @@ Describe 'Invoke-ErrorHandler in module mode' {
             @{ Shape = 'hashtable'; Step = { @{ Success = $true } } }
             @{ Shape = 'ordered dictionary'; Step = { [ordered]@{ Success = $true } } }
             @{ Shape = 'object'; Step = { [pscustomobject]@{ Success = $true } } }
+            @{ Shape = 'generic dictionary'; Step = {
+                    $d = [System.Collections.Generic.Dictionary[string, object]]::new()
+                    $d['Success'] = $true
+                    , $d
+                } }
         ) {
             $r = AzureArcFramework\Invoke-ErrorHandler -ErrorRecord (New-ThrownRecord) -Context 'pr31' -HandlerConfig @{ GeneralSteps = @($Step) }
             $r.ErrorHandled | Should -BeTrue
@@ -119,6 +137,7 @@ Describe 'Invoke-ErrorHandler in module mode' {
             @{ Shape = 'an empty string'; Step = { '' } }
             @{ Shape = '$false'; Step = { $false } }
             @{ Shape = '0'; Step = { 0 } }
+            @{ Shape = '$true'; Step = { $true } }
             @{ Shape = 'a string'; Step = { 'ok' } }
             @{ Shape = 'an object without Success'; Step = { [pscustomobject]@{ Other = 1 } } }
             @{ Shape = 'a hashtable without Success'; Step = { @{ Other = 1 } } }
@@ -192,6 +211,13 @@ Describe 'Invoke-ErrorHandler in module mode' {
             Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 0 -Exactly -ParameterFilter { $Component -eq 'Invoke-ErrorHandler' }
         }
 
+        It 'Find-ErrorPattern skips a $null pattern it is given directly' {
+            $found = InModuleScope $script:ModuleName {
+                Find-ErrorPattern -ErrorObj ([pscustomobject]@{ Message = 'boom'; ErrorId = 'boom' }) -Patterns @($null, @{ Name = 'b'; Pattern = 'boom' })
+            }
+            $found.Name | Should -BeExactly 'b'
+        }
+
         It 'runs a matching pattern handler that has no Name' {
             $config = @{ Patterns = @(@{ Pattern = 'boom'; Handler = { @{ Success = $true } } }) }
             $r = AzureArcFramework\Invoke-ErrorHandler -ErrorRecord (New-ThrownRecord) -Context 'pr31' -HandlerConfig $config
@@ -218,6 +244,15 @@ Describe 'Convert-ErrorToObject in module mode' {
         $o.Message | Should -BeExactly 'outer'
         $o.InnerException.Type | Should -BeExactly 'System.ArgumentException'
         $o.InnerException.Message | Should -BeExactly 'inner'
+    }
+
+    It 'converts each record from the pipeline with its own inner exception' {
+        $first = try { throw [System.InvalidOperationException]::new('o1', [System.ArgumentException]::new('i1')) } catch { $_ }
+        $second = try { throw [System.InvalidOperationException]::new('o2', [System.ArgumentException]::new('i2')) } catch { $_ }
+        $objects = @($first, $second | AzureArcFramework\Convert-ErrorToObject -IncludeInnerException)
+        $objects.Count | Should -Be 2
+        $objects[0].InnerException.Message | Should -BeExactly 'i1'
+        $objects[1].InnerException.Message | Should -BeExactly 'i2'
     }
 
     It 'follows a chain of inner exceptions' {

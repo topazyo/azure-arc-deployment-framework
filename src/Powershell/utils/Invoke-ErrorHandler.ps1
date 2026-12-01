@@ -17,16 +17,22 @@ Context string identifying the calling function or workflow.
 Pattern and general-step configuration used during handling. `Patterns` is a list of
 hashtables or objects with optional `Name`, `Pattern` (a regex matched against the
 message), `ExceptionType` (matched inside the error ID) and `Handler` (a script block).
-`GeneralSteps` is a list of script blocks or commands; a step's `Name` is recorded only
-when the step has one (a command does, a script block does not). `$null` entries are
-skipped, and `$null` or an empty hashtable means no patterns and no steps.
+`GeneralSteps` is a list of script blocks, or of simple (non-advanced) functions passed
+as a CommandInfo from Get-Command, whose `Name` is then recorded; a script block has no
+name. Each handler and step is called with `-Error <ErrorInfo>`, which an advanced
+function (one with [CmdletBinding()]) cannot bind, because `-Error` is ambiguous with
+`-ErrorAction` and `-ErrorVariable`. `$null` entries are skipped, and `$null` or an empty
+hashtable means no patterns and no steps.
 
 The error counts as handled only when a handler or step returns a single result whose
 `Success` member is the boolean `$true`. A string, a number, an array, a result without
 `Success`, or more than one output does not count, so `-ThrowException` still rethrows.
+If a handler or step throws, the remaining steps do not run and ErrorHandled stays
+`$false`, even when an earlier step succeeded.
 
 .PARAMETER ThrowException
-Rethrows the original error after handler execution when set.
+Rethrows the original error when no handler or step handled it. If a handler or step
+throws, that error is rethrown instead.
 
 .OUTPUTS
 PSCustomObject
@@ -87,6 +93,7 @@ function Invoke-ErrorHandler {
     }
 
     process {
+        $rethrowOriginal = $false
         try {
             # Convert error to structured format
             $errorInfo = Convert-ErrorToObject -ErrorRecord $ErrorRecord -IncludeStackTrace -IncludeInnerException
@@ -140,8 +147,10 @@ function Invoke-ErrorHandler {
                 }
             }
 
+            # Rethrow after the try, so the catch below does not report the original error
+            # as a failure of the handler itself.
             if (-not $handlerResult.ErrorHandled -and $ThrowException) {
-                throw $ErrorRecord
+                $rethrowOriginal = $true
             }
         }
         catch {
@@ -152,6 +161,10 @@ function Invoke-ErrorHandler {
             if ($ThrowException) {
                 throw
             }
+        }
+
+        if ($rethrowOriginal) {
+            throw $ErrorRecord
         }
     }
 
@@ -173,6 +186,9 @@ function Find-ErrorPattern {
     )
 
     foreach ($pattern in $Patterns) {
+        if ($null -eq $pattern) {
+            continue
+        }
         # $ErrorObj is a PSCustomObject from Convert-ErrorToObject (has Message, ErrorId, Category).
         # Use ErrorId (FullyQualifiedErrorId) for exception-type matching — it commonly embeds the type name.
         $messagePattern = Get-ErrorHandlerMember -InputObject $pattern -Name 'Pattern'
@@ -194,6 +210,7 @@ function Get-ErrorHandlerMember {
     # refused here instead of read. A collection value is returned whole, not unrolled, so
     # Success = @($true) stays an array and does not count as a [bool].
     [CmdletBinding()]
+    [OutputType([object], [object[]])]
     param (
         [Parameter(Mandatory)]
         [object]$InputObject,
@@ -203,9 +220,13 @@ function Get-ErrorHandlerMember {
 
     $value = $null
     if ($InputObject -is [System.Collections.IDictionary]) {
-        $dictionary = [System.Collections.IDictionary]$InputObject
-        if ($dictionary.Contains($Name)) {
-            $value = $dictionary[$Name]
+        # Enumerate the keys: a generic Dictionary implements IDictionary.Contains only
+        # explicitly, so PowerShell finds no Contains overload on it.
+        foreach ($key in $InputObject.Keys) {
+            if ($key -eq $Name) {
+                $value = $InputObject[$key]
+                break
+            }
         }
     }
     else {
