@@ -3,18 +3,23 @@
 Analyzes Arc diagnostic data and produces findings, recommendations, and a risk score.
 
 .DESCRIPTION
-Consumes diagnostic data from Arc and optional AMA sources, applies analysis
-patterns when available, and returns stable findings and remediation-oriented
-recommendations for downstream workflows.
+Consumes diagnostic data from Arc and optional AMA sources and returns stable
+findings, remediation-oriented recommendations and a risk score for downstream
+workflows. An Arc service state that could not be read is reported as a finding,
+not as healthy.
 
 .PARAMETER DiagnosticData
-Diagnostic data object produced by Arc diagnostics collection.
+Diagnostic data produced by Arc diagnostics collection: the object Start-ArcDiagnostics
+returns, or a hashtable or ordered dictionary with the same keys. Nested sections such as
+ArcStatus may be either shape too. A missing key reads as absent. Any other type (a string,
+an array of results) is refused with an ArgumentException.
 
 .PARAMETER IncludeAMA
 Includes AMA-related analysis when AMA status data is present.
 
 .PARAMETER ConfigPath
-Optional path to the analysis-patterns configuration file.
+Reserved. The analysis does not read an analysis-patterns file yet, so this path is
+accepted and ignored.
 
 .OUTPUTS
 PSCustomObject
@@ -26,30 +31,52 @@ function Invoke-ArcAnalysis {
     [CmdletBinding()]
     param (
         [Parameter(Mandatory)]
-        [hashtable]$DiagnosticData,
+        [object]$DiagnosticData,
         [Parameter()]
         [switch]$IncludeAMA,
         [Parameter()]
-        [string]$ConfigPath = (Join-Path $PSScriptRoot '..\..\config\analysis-patterns.json')
+        [string]$ConfigPath
     )
 
     begin {
+        # Any other input (report text not converted from JSON, an array of results) would
+        # read as no data and score as healthy, so it is refused. Checked here, not with
+        # ValidateScript, which validates an array's elements one by one.
+        $isDictionary = $DiagnosticData -is [System.Collections.IDictionary]
+        $isObject = $DiagnosticData.PSObject.BaseObject -is [System.Management.Automation.PSCustomObject]
+        if (-not ($isDictionary -or $isObject)) {
+            throw [System.ArgumentException]::new('DiagnosticData must be a hashtable, an ordered dictionary or a PSCustomObject such as Start-ArcDiagnostics returns.', 'DiagnosticData')
+        }
+
+        # Reads one key of a dictionary or one property of an object, $null when absent
+        # (AR-13). Start-ArcDiagnostics returns an object whose sections are hashtables;
+        # under the module's StrictMode a dot-read of a missing name throws.
+        function Get-DiagValue {
+            param($InputObject, [string]$Name)
+            if ($null -eq $InputObject) { return $null }
+            if ($InputObject -is [System.Collections.IDictionary]) {
+                if ($InputObject.Contains($Name)) { return $InputObject[$Name] }
+                return $null
+            }
+            $property = $InputObject.PSObject.Properties[$Name]
+            if ($null -ne $property) { return $property.Value }
+            return $null
+        }
+
+        # Whether the key or property exists, even when its value is $null.
+        function Test-DiagName {
+            param($InputObject, [string]$Name)
+            if ($null -eq $InputObject) { return $false }
+            if ($InputObject -is [System.Collections.IDictionary]) { return $InputObject.Contains($Name) }
+            return $null -ne $InputObject.PSObject.Properties[$Name]
+        }
+
         $analysisResults = @{
             Timestamp = Get-Date
-            ServerName = $DiagnosticData.ServerName
+            ServerName = Get-DiagValue -InputObject $DiagnosticData -Name 'ServerName'
             Findings = @()
             Recommendations = @()
             RiskScore = 0.0
-        }
-
-        # Validate analysis-patterns configuration when present.
-        if (-not [string]::IsNullOrWhiteSpace($ConfigPath) -and (Test-Path -LiteralPath $ConfigPath)) {
-            try {
-                [void](Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json)
-            }
-            catch {
-                Write-Warning "Failed to load analysis patterns from '$ConfigPath': $($_.Exception.Message)"
-            }
         }
     }
 
@@ -61,27 +88,40 @@ function Invoke-ArcAnalysis {
             # Always include a baseline finding so callers have stable output.
             $findings.Add('ArcAnalysis:Completed')
 
-            # Arc service status (supports either Service or ServiceStatus field)
-            if ($DiagnosticData.ContainsKey('ArcStatus') -and $null -ne $DiagnosticData.ArcStatus) {
-                $serviceStatus = $null
-                if ($DiagnosticData.ArcStatus.PSObject.Properties.Match('ServiceStatus').Count -gt 0) {
-                    $serviceStatus = $DiagnosticData.ArcStatus.ServiceStatus
-                } elseif ($DiagnosticData.ArcStatus.PSObject.Properties.Match('Service').Count -gt 0) {
-                    $serviceStatus = $DiagnosticData.ArcStatus.Service
+            # Arc service status (supports either Service or ServiceStatus field). A state
+            # that could not be read fails closed: Start-ArcDiagnostics records an absent
+            # himds service as ServiceStatus $null, and a failed query as the collector's
+            # Status (Error, NotImplemented) in place of ServiceStatus. Any other Status
+            # without a service state is also unknown, never healthy.
+            $arcStatus = Get-DiagValue -InputObject $DiagnosticData -Name 'ArcStatus'
+            if ($null -ne $arcStatus) {
+                $serviceStatus = Get-DiagValue -InputObject $arcStatus -Name 'ServiceStatus'
+                if ($null -eq $serviceStatus) {
+                    $serviceStatus = Get-DiagValue -InputObject $arcStatus -Name 'Service'
                 }
+                $collectorStatus = Get-DiagValue -InputObject $arcStatus -Name 'Status'
 
-                if (-not [string]::IsNullOrWhiteSpace($serviceStatus)) {
+                if ($null -ne $serviceStatus) {
+                    # An empty state (Win32_Service without a State) is not running, as
+                    # Invoke-TroubleshootingAnalysis reads it.
                     if ($serviceStatus -ne 'Running') {
                         $findings.Add('Arc:ServiceNotRunning')
                         $recommendations.Add('Restart the Azure Arc agent service (himds).')
                     } else {
                         $findings.Add('Arc:ServiceRunning')
                     }
+                } elseif (Test-DiagName -InputObject $arcStatus -Name 'ServiceStatus') {
+                    $findings.Add('Arc:ServiceNotFound')
+                    $recommendations.Add('Install or reconnect the Azure Arc agent: the himds service was not found.')
+                } elseif (-not [string]::IsNullOrWhiteSpace([string]$collectorStatus)) {
+                    $findings.Add('Arc:ServiceStatusUnknown')
+                    $recommendations.Add("Re-run diagnostics: the Azure Arc agent service state could not be read ($collectorStatus).")
                 }
             }
 
             # AMA analysis (only when requested)
-            if ($IncludeAMA -and $DiagnosticData.ContainsKey('AMAStatus') -and $null -ne $DiagnosticData.AMAStatus) {
+            $amaStatus = Get-DiagValue -InputObject $DiagnosticData -Name 'AMAStatus'
+            if ($IncludeAMA -and $null -ne $amaStatus) {
                 $findings.Add('AMA')
                 $recommendations.Add('Verify Azure Monitor Agent (AMA) service health and DCR assignment.')
             }
@@ -92,8 +132,10 @@ function Invoke-ArcAnalysis {
 
             # Risk score: simple heuristic returning a stable double in [0,1].
             $risk = 0.1
-            if ($findings -contains 'Arc:ServiceNotRunning') {
+            if ($findings -contains 'Arc:ServiceNotRunning' -or $findings -contains 'Arc:ServiceNotFound') {
                 $risk = 0.9
+            } elseif ($findings -contains 'Arc:ServiceStatusUnknown') {
+                $risk = 0.5
             }
             $analysisResults.Findings = @($findings)
             $analysisResults.Recommendations = @($recommendations)
