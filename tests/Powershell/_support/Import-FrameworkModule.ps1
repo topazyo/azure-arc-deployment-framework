@@ -21,7 +21,7 @@
 # domain (RFC 6761) and a closed loopback port, so nothing reaches a real host.
 #
 # Runs on pwsh (CI). Windows PowerShell 5.1 is not exercised: the module itself
-# uses PowerShell 7 syntax (Start-ArcRemediation.ps1 uses the ?: operator).
+# uses PowerShell 7 syntax (Test-ArcConnectivity.ps1 uses the ?: operator).
 # The child is started with System.Diagnostics.Process (cannot be shadowed by a
 # leaked stub), killed after -TimeoutSeconds, and reports through a JSON file.
 #

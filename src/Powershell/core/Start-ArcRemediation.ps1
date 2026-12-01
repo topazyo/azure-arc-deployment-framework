@@ -1,23 +1,37 @@
 <#
 .SYNOPSIS
-Runs remediation actions for Arc analysis findings.
+Restarts the Azure Arc or Azure Monitor agent service on a server for the issues that call for it.
 
 .DESCRIPTION
-Takes analysis results, creates a backup, determines remediation strategy,
-requests approval when needed, executes remediation actions, validates results,
-and finishes with a deployment-health check and rollback attempt on failure paths.
+Reads each issue's Component and acts only where a remediation is implemented:
+- 'Arc Service' restarts the Azure Arc agent service (himds) on -ServerName;
+- 'AMA Service' restarts the Azure Monitor Agent service (AzureMonitorAgent) on -ServerName;
+- any other issue (another component, no Component, or a plain string such as an
+  Invoke-ArcAnalysis finding) is reported NotImplemented and changes nothing.
+
+A restart runs Restart-Service on the server through Invoke-Command (in-process when
+-ServerName is this computer: localhost, '.' or its own name), then reads the service
+back with Get-RemoteServiceStatus; anything but Running fails the action. Each restart
+asks for confirmation (ConfirmImpact High), once per restart: -AutoApprove answers it,
+-WhatIf skips every restart, and an explicit -Confirm still asks with -AutoApprove.
+
+The run ends with Test-DeploymentHealth. Status is Success only when every issue was
+restarted and verified and the health check passed, PartialSuccess otherwise, and
+Failed when the run stopped on an error. No configuration backup, rollback, or other
+remediation is performed: those are not implemented.
 
 .PARAMETER AnalysisResults
-Analysis findings to remediate.
+Issues to remediate; each is read for its Component (a dictionary key or a property).
 
 .PARAMETER ServerName
 Target server for remediation.
 
 .PARAMETER WorkspaceId
-Optional workspace identifier used by AMA-related remediation actions.
+Optional workspace identifier. The restarts do not use it; the final health check
+currently validates AMA whether or not it is given.
 
 .PARAMETER AutoApprove
-Skips interactive approval requests for remediation actions.
+Answers the confirmation prompt of each restart. -WhatIf and an explicit -Confirm still apply.
 
 .PARAMETER LogPath
 Directory used for remediation transcripts and logs.
@@ -26,7 +40,7 @@ Directory used for remediation transcripts and logs.
 PSCustomObject
 
 .EXAMPLE
-Start-ArcRemediation -AnalysisResults $analysis.Findings -ServerName 'SERVER01' -WorkspaceId '<workspace-id>' -AutoApprove
+Start-ArcRemediation -AnalysisResults @(@{ Component = 'Arc Service' }) -ServerName 'SERVER01' -AutoApprove
 #>
 function Start-ArcRemediation {
     [CmdletBinding(SupportsShouldProcess)]
@@ -44,12 +58,18 @@ function Start-ArcRemediation {
     )
 
     begin {
+        # The confirmation is asked by Repair-ArcService and Repair-AMAService, which inherit this
+        # scope's $ConfirmPreference and $WhatIfPreference: -WhatIf still skips every restart, and
+        # an explicit -Confirm still asks.
+        if ($AutoApprove -and -not $PSBoundParameters.ContainsKey('Confirm')) {
+            $ConfirmPreference = 'None'
+        }
+
         $remediationState = @{
             ServerName = $ServerName
             StartTime = Get-Date
             Actions = @()
             Status = "Starting"
-            BackupTaken = $false
         }
 
         # Ensure log directory exists
@@ -64,66 +84,41 @@ function Start-ArcRemediation {
 
     process {
         try {
-            # Take configuration backup
-            $backup = Backup-AgentConfiguration -ServerName $ServerName
-            $remediationState.BackupTaken = $true
-
             foreach ($issue in $AnalysisResults) {
+                $component = Get-RemediationComponent -Issue $issue
+                # The action records the component, not the issue: the issue can be a whole
+                # analysis object, and the actions reach the report and the transcript.
                 $remediationAction = @{
-                    Issue = $issue
+                    Component = $component
                     StartTime = Get-Date
                     Status = "Pending"
                 }
 
-                # Determine remediation strategy
-                $strategy = Get-RemediationStrategy -Issue $issue
-
-                if (-not $AutoApprove) {
-                    $approval = Get-RemediationApproval -Issue $issue -Strategy $strategy
-                    if (-not $approval) {
-                        $remediationAction.Status = "Skipped"
-                        $remediationAction.Reason = "Not approved"
-                        $remediationState.Actions += $remediationAction
-                        continue
-                    }
+                $result = $null
+                if ($component -eq 'Arc Service') {
+                    $result = Repair-ArcService -ServerName $ServerName
+                }
+                elseif ($component -eq 'AMA Service') {
+                    $result = Repair-AMAService -ServerName $ServerName
                 }
 
-                if ($PSCmdlet.ShouldProcess($ServerName, "Remediate $($issue.Component) issue")) {
-                    switch ($issue.Component) {
-                        "Arc Service" {
-                            $result = Repair-ArcService -ServerName $ServerName
-                            $remediationAction.Result = $result
-                        }
-                        "AMA Service" {
-                            $result = Repair-AMAService -ServerName $ServerName -WorkspaceId $WorkspaceId
-                            $remediationAction.Result = $result
-                        }
-                        "Configuration" {
-                            $result = Repair-AgentConfiguration -ServerName $ServerName -Issue $issue
-                            $remediationAction.Result = $result
-                        }
-                        "Connectivity" {
-                            $result = Repair-ConnectivityIssue -ServerName $ServerName -Issue $issue
-                            $remediationAction.Result = $result
-                        }
-                        "DCR" {
-                            $result = Repair-DataCollectionRules -ServerName $ServerName -WorkspaceId $WorkspaceId
-                            $remediationAction.Result = $result
-                        }
-                        default {
-                            $remediationAction.Status = "Skipped"
-                            $remediationAction.Reason = "No remediation strategy available"
-                        }
+                if ($null -eq $result) {
+                    $remediationAction.Status = 'NotImplemented'
+                    $remediationAction.Reason = if ($null -eq $component) {
+                        'No remediation is implemented for an issue with no Component.'
+                    } else {
+                        "No remediation is implemented for component '$component'."
                     }
-
-                    # Validate remediation
-                    if ($remediationAction.Result.Success) {
-                        $validation = Test-Remediation -ServerName $ServerName -Component $issue.Component
-                        $remediationAction.Validation = $validation
-                        $remediationAction.Status = $validation.Success ? "Success" : "Failed"
-                    }
-                    else {
-                        $remediationAction.Status = "Failed"
+                }
+                else {
+                    $remediationAction.Result = $result
+                    switch ($result['Status']) {
+                        'Completed' { $remediationAction.Status = 'Success' }
+                        'Skipped' {
+                            $remediationAction.Status = 'Skipped'
+                            $remediationAction.Reason = 'Not approved'
+                        }
+                        default { $remediationAction.Status = 'Failed' }
                     }
                 }
 
@@ -134,7 +129,10 @@ function Start-ArcRemediation {
             # Final health check
             $finalHealth = Test-DeploymentHealth -ServerName $ServerName -ValidateAMA:($null -ne $WorkspaceId)
             $remediationState.FinalHealth = $finalHealth
-            $remediationState.Status = $finalHealth.Success ? "Success" : "PartialSuccess"
+            $healthSuccess = Get-RemediationValue -InputObject $finalHealth -Name 'Success'
+            $healthy = $healthSuccess -is [bool] -and $healthSuccess
+            $allRemediated = @($remediationState.Actions | Where-Object { $_['Status'] -ne 'Success' }).Count -eq 0
+            $remediationState.Status = if ($healthy -and $allRemediated) { "Success" } else { "PartialSuccess" }
         }
         catch {
             $remediationState.Status = "Failed"
@@ -142,13 +140,6 @@ function Start-ArcRemediation {
                 Message = $_.Exception.Message
                 Time = Get-Date
                 Details = $_.Exception.StackTrace
-            }
-
-            # Attempt rollback if needed
-            if ($remediationState.BackupTaken) {
-                Write-Warning "Remediation failed, attempting rollback..."
-                $rollback = Restore-AgentConfiguration -ServerName $ServerName -Backup $backup
-                $remediationState.Rollback = $rollback
             }
 
             Write-Log -Message "Remediation failed: $($_.Exception.Message)" -Level Error -Component 'Start-ArcRemediation'
@@ -168,102 +159,150 @@ function Start-ArcRemediation {
     }
 }
 
+# A key's value from a dictionary or a property's value from an object, else $null. The module
+# runs under StrictMode, where a dot-read of a missing key or property throws.
+function Get-RemediationValue {
+    param($InputObject, [string]$Name)
+    if ($null -eq $InputObject) { return $null }
+    if ($InputObject -is [System.Collections.IDictionary]) { return $InputObject[$Name] }
+    $property = $InputObject.PSObject.Properties[$Name]
+    if ($null -ne $property) { return $property.Value }
+    return $null
+}
+
+# An issue's Component as one string, or $null when it has none (no key or property, $null,
+# empty or blank). A string issue has no Component.
+function Get-RemediationComponent {
+    param([AllowNull()][object]$Issue)
+    $value = Get-RemediationValue -InputObject $Issue -Name 'Component'
+    if ($null -eq $value) { return $null }
+    $text = [string]$value
+    if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+    return $text
+}
+
+# Invoke-Command's -ComputerName for a target: none for this computer, so the block runs
+# in-process without WinRM (the rule Get-RemoteServiceStatus uses).
+function Get-RemediationRemoteParameter {
+    param([string]$ServerName)
+    $remoteParams = @{}
+    if (@($env:COMPUTERNAME, 'localhost', '.') -notcontains $ServerName) {
+        $remoteParams.ComputerName = $ServerName
+    }
+    return $remoteParams
+}
+
+# Throws unless the service reads Running on the target after a restart.
+function Assert-RemediationServiceRunning {
+    param([string]$ServerName, [string]$Name)
+    $service = Get-RemoteServiceStatus -ServerName $ServerName -Name $Name
+    if ($null -eq $service) {
+        throw "Service $Name was not found on $ServerName after the restart."
+    }
+    $status = "$(Get-RemediationValue -InputObject $service -Name 'Status')"
+    if ($status -ne 'Running') {
+        throw "Service $Name on $ServerName is '$status' after the restart, not Running."
+    }
+}
+
+<#
+.SYNOPSIS
+Restarts the Azure Arc agent service (himds) on a server.
+
+.DESCRIPTION
+Asks for confirmation (ConfirmImpact High), runs Restart-Service through Invoke-Command on
+the server (in-process for this computer), and verifies the service reads Running there.
+Returns Status Completed, Skipped (not confirmed) or Failed with Error.
+#>
 function Repair-ArcService {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     param (
         [Parameter(Mandatory)]
+        [ValidateScript({ -not [string]::IsNullOrWhiteSpace($_) })]
         [string]$ServerName
     )
 
     $result = @{
         Component = "Arc Service"
+        Status = "Pending"
         Success = $false
         Actions = @()
     }
 
     try {
-        # Check service dependencies
-        $dependencies = Get-ServiceDependencies -ServerName $ServerName -ServiceName "himds"
-        foreach ($dep in $dependencies) {
-            if ($dep.Status -ne "Running") {
-                [void](Start-Service -InputObject $dep)
-                $result.Actions += "Started dependent service: $($dep.Name)"
-            }
+        if (-not $PSCmdlet.ShouldProcess($ServerName, 'Restart the Azure Arc agent service (himds)')) {
+            $result.Status = 'Skipped'
+            return $result
         }
 
-        # Reset service
-        Stop-Service -Name "himds" -Force -ErrorAction Stop
-        Start-Sleep -Seconds 5
-        Start-Service -Name "himds" -ErrorAction Stop
+        $remoteParams = Get-RemediationRemoteParameter -ServerName $ServerName
+        # Restart-Service has no -ComputerName. In-process, Invoke-Command's -ErrorAction does not
+        # stop on an error inside the block, so Restart-Service stops on its own.
+        $null = Invoke-Command @remoteParams -ScriptBlock {
+            param($ServiceName)
+            Restart-Service -Name $ServiceName -Force -ErrorAction Stop
+        } -ArgumentList 'himds' -ErrorAction Stop
+        $result.Actions += "Restarted himds on $ServerName"
 
-        # Verify service status
-        $service = Get-Service -Name "himds"
-        if ($service.Status -eq "Running") {
-            $result.Success = $true
-            $result.Actions += "Successfully restarted Arc service"
-        }
+        Assert-RemediationServiceRunning -ServerName $ServerName -Name 'himds'
+        $result.Actions += "Verified himds is Running on $ServerName"
+        $result.Success = $true
+        $result.Status = 'Completed'
     }
     catch {
+        $result.Status = 'Failed'
         $result.Error = $_.Exception.Message
     }
 
     return $result
 }
 
+<#
+.SYNOPSIS
+Restarts the Azure Monitor Agent service (AzureMonitorAgent) on a server.
+
+.DESCRIPTION
+Asks for confirmation (ConfirmImpact High), runs Restart-Service through Invoke-Command on
+the server (in-process for this computer), and verifies the service reads Running there.
+Returns Status Completed, Skipped (not confirmed) or Failed with Error.
+#>
 function Repair-AMAService {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     param (
         [Parameter(Mandatory)]
-        [string]$ServerName,
-        [Parameter(Mandatory)]
-        [string]$WorkspaceId
+        [ValidateScript({ -not [string]::IsNullOrWhiteSpace($_) })]
+        [string]$ServerName
     )
 
     $result = @{
         Component = "AMA Service"
+        Status = "Pending"
         Success = $false
         Actions = @()
     }
 
-    # The restart below acts on THIS computer: Stop-Service and Start-Service take no
-    # -ComputerName. Refuse a remote target rather than restart the local agent in its
-    # place; a remote restart is not implemented.
-    if (@($env:COMPUTERNAME, 'localhost', '.') -notcontains $ServerName) {
-        $result.Error = "Remote AMA service restart is not implemented; the AzureMonitorAgent service on $ServerName was not changed."
-        return $result
-    }
-
     try {
-        # Check AMA configuration
-        $config = Get-AMAConfig -ServerName $ServerName
-        if (-not $config -or $config.workspaceId -ne $WorkspaceId) {
-            # Reconfigure AMA
-            [void](Set-AMAConfiguration -ServerName $ServerName -WorkspaceId $WorkspaceId)
-            $result.Actions += "Reconfigured AMA workspace settings"
+        if (-not $PSCmdlet.ShouldProcess($ServerName, 'Restart the Azure Monitor Agent service (AzureMonitorAgent)')) {
+            $result.Status = 'Skipped'
+            return $result
         }
 
-        # Reset service
-        Stop-Service -Name "AzureMonitorAgent" -Force -ErrorAction Stop
-        Start-Sleep -Seconds 5
-        Start-Service -Name "AzureMonitorAgent" -ErrorAction Stop
+        $remoteParams = Get-RemediationRemoteParameter -ServerName $ServerName
+        # Restart-Service has no -ComputerName. In-process, Invoke-Command's -ErrorAction does not
+        # stop on an error inside the block, so Restart-Service stops on its own.
+        $null = Invoke-Command @remoteParams -ScriptBlock {
+            param($ServiceName)
+            Restart-Service -Name $ServiceName -Force -ErrorAction Stop
+        } -ArgumentList 'AzureMonitorAgent' -ErrorAction Stop
+        $result.Actions += "Restarted AzureMonitorAgent on $ServerName"
 
-        # Verify service status
-        $service = Get-Service -Name "AzureMonitorAgent"
-        if ($service.Status -eq "Running") {
-            $result.Success = $true
-            $result.Actions += "Successfully restarted AMA service"
-        }
-
-        # Verify data collection
-        $collectionStatus = Test-LogIngestion -ServerName $ServerName -WorkspaceId $WorkspaceId
-        if ($collectionStatus.Success) {
-            $result.Actions += "Verified data collection is active"
-        }
-        else {
-            $result.Actions += "Warning: Data collection verification failed"
-        }
+        Assert-RemediationServiceRunning -ServerName $ServerName -Name 'AzureMonitorAgent'
+        $result.Actions += "Verified AzureMonitorAgent is Running on $ServerName"
+        $result.Success = $true
+        $result.Status = 'Completed'
     }
     catch {
+        $result.Status = 'Failed'
         $result.Error = $_.Exception.Message
     }
 
