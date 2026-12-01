@@ -123,8 +123,12 @@ Describe 'Start-ArcRemediation in module mode (AR-09, AR-114)' {
         @{ Label = 'LOCALHOST'; Server = 'LOCALHOST' }
         @{ Label = '.'; Server = '.' }
         @{ Label = 'its own name'; Server = $env:COMPUTERNAME }
-        @{ Label = 'its own name in lower case'; Server = $env:COMPUTERNAME.ToLowerInvariant() }
+        @{ Label = 'its own name in the other case'; Server = $(if ($env:COMPUTERNAME -ceq $env:COMPUTERNAME.ToLowerInvariant()) { $env:COMPUTERNAME.ToUpperInvariant() } else { $env:COMPUTERNAME.ToLowerInvariant() }) }
     ) {
+        if ($Label -eq 'its own name in the other case') {
+            # Guards against a name with no letters, where both cases are the same string.
+            $Server | Should -Not -BeExactly $env:COMPUTERNAME
+        }
         Mock Get-CimInstance -ModuleName $script:ModuleName -ParameterFilter { -not $ComputerName } { New-CimService }
         $result = Start-ArcRemediation -AnalysisResults @(@{ Component = 'Arc Service' }) -ServerName $Server -LogPath $TestDrive -Confirm:$false
         Get-ActionStatuses $result | Should -Be @('Success')

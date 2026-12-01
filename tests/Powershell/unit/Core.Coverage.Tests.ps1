@@ -1434,7 +1434,8 @@ Describe 'Start-ArcRemediation.ps1 Coverage' {
             [PSCustomObject]@{ Component='Arc Service'; Severity='Critical'; Description='Service stopped' }
         )
 
-        $result = Start-ArcRemediation -AnalysisResults $issues -ServerName 'TEST-SRV' -LogPath $TestDrive -AutoApprove -Confirm:$false
+        # No -Confirm:$false: -AutoApprove itself answers the prompt ($ConfirmPreference is 'None' here as well).
+        $result = Start-ArcRemediation -AnalysisResults $issues -ServerName 'TEST-SRV' -LogPath $TestDrive -AutoApprove
         $result.Status | Should -Be 'Success'
         @($result.Actions).Count | Should -Be 1
         @($result.Actions)[0].Status | Should -Be 'Success'

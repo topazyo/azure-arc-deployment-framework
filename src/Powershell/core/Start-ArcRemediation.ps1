@@ -27,7 +27,8 @@ Issues to remediate; each is read for its Component (a dictionary key or a prope
 Target server for remediation.
 
 .PARAMETER WorkspaceId
-Optional workspace identifier; the final health check then also validates AMA.
+Optional workspace identifier. The restarts do not use it; the final health check
+currently validates AMA whether or not it is given.
 
 .PARAMETER AutoApprove
 Answers the confirmation prompt of each restart. -WhatIf and an explicit -Confirm still apply.
