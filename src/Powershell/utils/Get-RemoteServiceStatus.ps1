@@ -35,8 +35,9 @@ function Get-RemoteServiceStatus {
         [ValidateNotNullOrEmpty()]
         [string]$ServerName,
         [Parameter(Mandatory)]
-        # Interpolated into a WQL filter: no quote or backslash can reach it.
-        [ValidatePattern('^[A-Za-z0-9_.-]+$')]
+        # Interpolated into a WQL filter: no quote or backslash can reach it. \z, not $: $ also
+        # matches before a final newline.
+        [ValidatePattern('^[A-Za-z0-9_.-]+\z')]
         [string]$Name
     )
 
