@@ -221,44 +221,59 @@ Describe 'Service reads of the module''s consumers go to the target (AR-59)' {
         }
     }
 
-    # Owner decision at PR-39: the restart acts on this computer, so a remote target is refused.
+    # PR-41 (AR-09) replaced PR-39's refusal of a remote target: the restart runs on the target
+    # through Invoke-Command, and its state is read back from the target. -Confirm:$false: the
+    # restart asks for confirmation (ConfirmImpact High), and nothing here may prompt.
     Context 'Repair-AMAService' {
+        BeforeAll {
+            $script:SavedConfirmPreference = $global:ConfirmPreference
+            $global:ConfirmPreference = 'None'
+        }
+        AfterAll {
+            $global:ConfirmPreference = $script:SavedConfirmPreference
+        }
+
         BeforeEach {
             $m = $script:ModuleName
-            Mock Get-AMAConfig -ModuleName $m { @{ WorkspaceId = 'ws-1' } }
-            Mock Stop-Service -ModuleName $m { }
-            Mock Start-Service -ModuleName $m { }
-            Mock Start-Sleep -ModuleName $m { }
-            Mock Get-Service -ModuleName $m { [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Running' } }
+            Mock Invoke-Command -ModuleName $m { }
+            Mock Stop-Service -ModuleName $m { throw 'unexpected local Stop-Service' }
+            Mock Start-Service -ModuleName $m { throw 'unexpected local Start-Service' }
+            Mock Restart-Service -ModuleName $m { throw 'unexpected local Restart-Service' }
+            Mock Get-Service -ModuleName $m { throw 'unexpected local Get-Service' }
+            Mock Get-CimInstance -ModuleName $m { throw 'unexpected local CIM read' }
+            Mock Get-CimInstance -ModuleName $m -ParameterFilter { $ComputerName -eq $script:Remote } { New-CimService -Name 'AzureMonitorAgent' }
         }
 
-        It 'refuses a remote target without touching any service' {
+        It 'restarts a remote target''s service on that target, never on this computer' {
             $result = InModuleScope $script:ModuleName -Parameters @{ Server = $script:Remote } {
                 param($Server)
-                Repair-AMAService -ServerName $Server -WorkspaceId 'ws-1'
+                Repair-AMAService -ServerName $Server -Confirm:$false
             }
-            $result.Success | Should -BeFalse
-            $result.Error | Should -BeExactly "Remote AMA service restart is not implemented; the AzureMonitorAgent service on $($script:Remote) was not changed."
-            Should -Invoke Get-AMAConfig -ModuleName $script:ModuleName -Times 0 -Exactly
+            $result.Success | Should -BeTrue
+            Should -Invoke Invoke-Command -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+                "$ComputerName" -eq $script:Remote -and $ArgumentList[0] -eq 'AzureMonitorAgent'
+            }
+            Should -Invoke Get-CimInstance -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $ComputerName -eq $script:Remote }
+            Should -Invoke Get-CimInstance -ModuleName $script:ModuleName -Times 0 -Exactly -ParameterFilter { -not $ComputerName }
             Should -Invoke Stop-Service -ModuleName $script:ModuleName -Times 0 -Exactly
             Should -Invoke Start-Service -ModuleName $script:ModuleName -Times 0 -Exactly
+            Should -Invoke Restart-Service -ModuleName $script:ModuleName -Times 0 -Exactly
         }
 
-        It 'restarts the service when the target is this computer' {
-            InModuleScope $script:ModuleName { Repair-AMAService -ServerName 'localhost' -WorkspaceId 'ws-1' } | Out-Null
-            Should -Invoke Get-AMAConfig -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $ServerName -eq 'localhost' }
-            Should -Invoke Stop-Service -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
-        }
-
-        It 'restarts the service when the target is this computer as <Label>' -ForEach @(
+        It 'restarts the service without -ComputerName when the target is this computer as <Label>' -ForEach @(
+            @{ Label = 'localhost'; Server = 'localhost' }
             @{ Label = '.'; Server = '.' }
             @{ Label = 'its own name'; Server = $env:COMPUTERNAME }
         ) {
-            InModuleScope $script:ModuleName -Parameters @{ Server = $Server } {
+            Mock Get-CimInstance -ModuleName $script:ModuleName -ParameterFilter { -not $ComputerName } { New-CimService -Name 'AzureMonitorAgent' }
+            $result = InModuleScope $script:ModuleName -Parameters @{ Server = $Server } {
                 param($Server)
-                Repair-AMAService -ServerName $Server -WorkspaceId 'ws-1'
-            } | Out-Null
-            Should -Invoke Stop-Service -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
+                Repair-AMAService -ServerName $Server -Confirm:$false
+            }
+            $result.Success | Should -BeTrue
+            Should -Invoke Invoke-Command -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+                -not $ComputerName -and $ArgumentList[0] -eq 'AzureMonitorAgent'
+            }
         }
     }
 }

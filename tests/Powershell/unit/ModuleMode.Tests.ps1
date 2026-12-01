@@ -152,8 +152,8 @@ Describe 'Module mode: Start-ArcRemediation' {
     It 'does not fail on unset framework log globals' {
         "$($script:S.Result.Message)" | Should -Not -Match $script:Ar14Pattern
     }
-    # KnownDefect (no card yet): Start-ArcRemediation.ps1:68 calls Backup-AgentConfiguration, which nothing defines.
-    It 'does not call the undefined Backup-AgentConfiguration' -Tag 'KnownDefect' {
+    # AR-09, fixed by PR-41: the main path called Backup-AgentConfiguration, which nothing defines.
+    It 'does not call the undefined Backup-AgentConfiguration' {
         "$($script:P.Result.Message)" | Should -Not -Match 'Backup-AgentConfiguration'
     }
 }

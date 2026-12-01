@@ -1400,13 +1400,21 @@ Describe 'Test-ValidationMatrix.ps1 Coverage' {
 # 9. Start-ArcRemediation.ps1  (103 commands / 0% covered)
 # ---------------------------------------------------------------------------
 Describe 'Start-ArcRemediation.ps1 Coverage' {
+    # PR-41 (AR-09): only the Arc and AMA service restarts remain, run through Invoke-Command and
+    # confirmed with ConfirmImpact High. Every call passes -Confirm:$false or -WhatIf, so nothing
+    # here can prompt; Invoke-Command is mocked, so nothing restarts.
     BeforeAll {
-        foreach ($fn in @('Backup-AgentConfiguration','Get-RemediationStrategy','Repair-ArcService','Repair-AMAService','Restore-AgentConfiguration','Get-RemediationApproval','Test-Remediation','Test-DeploymentHealth')) {
-            if (-not (Get-Command $fn -ErrorAction SilentlyContinue)) {
-                Set-Item "Function:global:$fn" -Value { param() @{ Success=$true; Status='Completed' } }
-            }
+        $script:SavedConfirmPreference = $global:ConfirmPreference
+        $global:ConfirmPreference = 'None'
+        if (-not (Get-Command Test-DeploymentHealth -ErrorAction SilentlyContinue)) {
+            Set-Item 'Function:global:Test-DeploymentHealth' -Value { param() @{ Success=$true; Status='Completed' } }
         }
+        . (Join-Path $script:SrcRoot 'utils\Get-RemoteServiceStatus.ps1')
         . (Join-Path $script:SrcRoot 'core\Start-ArcRemediation.ps1')
+    }
+
+    AfterAll {
+        $global:ConfirmPreference = $script:SavedConfirmPreference
     }
 
     BeforeEach {
@@ -1414,67 +1422,63 @@ Describe 'Start-ArcRemediation.ps1 Coverage' {
         Mock New-Item    {} -ParameterFilter { $ItemType -eq 'Directory' }
         Mock Start-Transcript {} -ErrorAction SilentlyContinue
         Mock Stop-Transcript  {} -ErrorAction SilentlyContinue
+        Mock Invoke-Command {}
+        Mock Get-RemoteServiceStatus { [PSCustomObject]@{ Name = $Name; Status = 'Running' } }
     }
 
     It 'runs remediation for Arc Service issues with AutoApprove' {
-        Mock Backup-AgentConfiguration  { @{ Path='C:\Backup\arc'; Success=$true } }
-        Mock Get-RemediationStrategy    { @{ Strategy='Restart' } }
-        Mock Repair-ArcService          { @{ Success=$true; Status='Completed' } }
-        Mock Test-Remediation           { @{ Success=$true } }
+        Mock Repair-ArcService          { @{ Component='Arc Service'; Status='Completed'; Success=$true; Actions=@() } }
         Mock Test-DeploymentHealth      { @{ Success=$true } }
 
         $issues = @(
             [PSCustomObject]@{ Component='Arc Service'; Severity='Critical'; Description='Service stopped' }
         )
 
-        $result = Start-ArcRemediation -AnalysisResults $issues -ServerName 'TEST-SRV' -LogPath $TestDrive -AutoApprove
-        $result | Should -Not -BeNullOrEmpty
-        $result.Actions.Count | Should -BeGreaterThan 0
+        $result = Start-ArcRemediation -AnalysisResults $issues -ServerName 'TEST-SRV' -LogPath $TestDrive -AutoApprove -Confirm:$false
+        $result.Status | Should -Be 'Success'
+        @($result.Actions).Count | Should -Be 1
+        @($result.Actions)[0].Status | Should -Be 'Success'
+        Should -Invoke Repair-ArcService -Times 1 -Exactly -ParameterFilter { $ServerName -eq 'TEST-SRV' }
     }
 
-    It 'skips action when not approved (AutoApprove not set)' {
-        Mock Backup-AgentConfiguration { @{ Path='C:\Backup\arc'; Success=$true } }
-        Mock Get-RemediationStrategy   { @{ Strategy='Restart' } }
-        Mock Get-RemediationApproval   { $false }
+    It 'skips the restart under -WhatIf' {
+        Mock Test-DeploymentHealth { @{ Success=$true } }
 
         $issues = @(
             [PSCustomObject]@{ Component='Arc Service'; Severity='Critical'; Description='Service stopped' }
         )
 
-        $result = Start-ArcRemediation -AnalysisResults $issues -ServerName 'TEST-SRV' -LogPath $TestDrive
-        ($result.Actions | Where-Object { $_.Status -eq 'Skipped' }) | Should -Not -BeNullOrEmpty
+        $result = Start-ArcRemediation -AnalysisResults $issues -ServerName 'TEST-SRV' -LogPath $TestDrive -WhatIf
+        @($result.Actions)[0].Status | Should -Be 'Skipped'
+        @($result.Actions)[0].Reason | Should -Be 'Not approved'
+        Should -Invoke Invoke-Command -Times 0 -Exactly
     }
 
-    It 'handles exception and restores backup' {
-        Mock Backup-AgentConfiguration  { @{ Path='C:\Backup\arc'; Success=$true } }
-        Mock Get-RemediationStrategy    { throw 'Strategy lookup failed' }
-        Mock Restore-AgentConfiguration { @{ Success=$true } }
+    It 'reports Failed when the final health check throws' {
+        Mock Test-DeploymentHealth { throw 'Health check failed' }
 
         $issues = @(
             [PSCustomObject]@{ Component='Arc Service'; Severity='Critical' }
         )
 
-        $result = Start-ArcRemediation -AnalysisResults $issues -ServerName 'TEST-SRV' -LogPath $TestDrive -AutoApprove
-        $result | Should -Not -BeNullOrEmpty
+        $result = Start-ArcRemediation -AnalysisResults $issues -ServerName 'TEST-SRV' -LogPath $TestDrive -Confirm:$false -ErrorAction SilentlyContinue
+        $result.Status | Should -Be 'Failed'
+        $result.Error.Message | Should -Be 'Health check failed'
+        Should -Invoke Test-DeploymentHealth -Times 1 -Exactly
     }
 
-    It 'Repair-ArcService runs stop/start service with mocked cmdlets' {
-        Mock Stop-Service  {} -ParameterFilter { $Name -eq 'himds' }
-        Mock Start-Service {} -ParameterFilter { $Name -eq 'himds' }
-        Mock Get-Service   { [PSCustomObject]@{ Status='Running' } } -ParameterFilter { $Name -eq 'himds' }
-
-        $result = Repair-ArcService -ServerName 'TEST-SRV'
-        $result | Should -Not -BeNullOrEmpty
+    It 'Repair-ArcService restarts himds on the target through Invoke-Command' {
+        $result = Repair-ArcService -ServerName 'TEST-SRV' -Confirm:$false
+        $result.Success | Should -BeTrue
+        $result.Status | Should -Be 'Completed'
+        Should -Invoke Invoke-Command -Times 1 -Exactly -ParameterFilter { "$ComputerName" -eq 'TEST-SRV' -and $ArgumentList[0] -eq 'himds' }
+        Should -Invoke Get-RemoteServiceStatus -Times 1 -Exactly -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'himds' }
     }
 
-    It 'Repair-AMAService restarts AzureMonitorAgent service' {
-        Mock Stop-Service  {} -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
-        Mock Start-Service {} -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
-        Mock Get-Service   { [PSCustomObject]@{ Status='Running' } } -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
-
-        # This computer: a remote name is refused before any restart (PR-39).
-        $result = Repair-AMAService -ServerName 'localhost' -WorkspaceId 'ws-123'
-        $result | Should -Not -BeNullOrEmpty
+    It 'Repair-AMAService restarts AzureMonitorAgent on this computer without -ComputerName' {
+        $result = Repair-AMAService -ServerName 'localhost' -Confirm:$false
+        $result.Success | Should -BeTrue
+        Should -Invoke Invoke-Command -Times 1 -Exactly -ParameterFilter { -not $ComputerName -and $ArgumentList[0] -eq 'AzureMonitorAgent' }
     }
 }
 
