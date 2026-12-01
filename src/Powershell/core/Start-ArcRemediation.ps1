@@ -225,6 +225,14 @@ function Repair-AMAService {
         Actions = @()
     }
 
+    # The restart below acts on THIS computer: Stop-Service and Start-Service take no
+    # -ComputerName. Refuse a remote target rather than restart the local agent in its
+    # place; a remote restart is not implemented.
+    if (@($env:COMPUTERNAME, 'localhost', '.') -notcontains $ServerName) {
+        $result.Error = "Remote AMA service restart is not implemented; the AzureMonitorAgent service on $ServerName was not changed."
+        return $result
+    }
+
     try {
         # Check AMA configuration
         $config = Get-AMAConfig -ServerName $ServerName

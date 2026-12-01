@@ -68,16 +68,11 @@ function Test-DeploymentHealth {
             }
 
             if ($ValidateAMA) {
-                # Check AMA Service
-                $serviceParams = @{ Name = "AzureMonitorAgent" }
-                if ((Get-Command Get-Service).Parameters.ContainsKey("ComputerName")) {
-                    $serviceParams["ComputerName"] = $ServerName
-                }
-
+                # Check AMA Service on the target, never on the local machine (AR-59).
                 # A probe that cannot run fails closed (AR-57).
                 try {
-                    $amaService = Get-Service @serviceParams -ErrorAction Stop
-                    $amaServiceState = Get-HealthProbeValue -InputObject $amaService -Name 'Status'
+                    $amaService = Get-RemoteServiceStatus -ServerName $ServerName -Name 'AzureMonitorAgent'
+                    $amaServiceState = if ($null -eq $amaService) { 'NotInstalled' } else { Get-HealthProbeValue -InputObject $amaService -Name 'Status' }
                     $amaServiceStatus = "$amaServiceState" -eq 'Running'
                     $amaServiceDetails = "Service Status: $amaServiceState"
                 }

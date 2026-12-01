@@ -23,6 +23,7 @@ BeforeAll {
     . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\core\Get-ArcAgentConfig.ps1')
     . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\core\Get-AMAConfig.ps1')
     . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\utils\Write-Log.ps1')
+    . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\utils\Get-RemoteServiceStatus.ps1')
 
     $testServer = "TestServer"
     $testWorkspaceId = "TestWorkspaceId"
@@ -44,11 +45,11 @@ BeforeAll {
     # \\server\c$ shares or the network (overridden in contexts as needed). The values are
     # sentinels that differ from the ARC_DIAG_TESTDATA canned data, so the assertions on them
     # pass only when the collector really ran.
-    Mock Get-Service { }
-    Mock Get-Service -ParameterFilter { $Name -contains 'himds' } {
+    Mock Get-RemoteServiceStatus { }
+    Mock Get-RemoteServiceStatus -ParameterFilter { $Name -eq 'himds' } {
         [PSCustomObject]@{ Name = 'himds'; Status = 'Stopped'; StartType = 'Manual' }
     }
-    Mock Get-Service -ParameterFilter { $Name -contains 'AzureMonitorAgent' } {
+    Mock Get-RemoteServiceStatus -ParameterFilter { $Name -eq 'AzureMonitorAgent' } {
         [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Running'; StartType = 'Disabled' }
     }
     Mock Get-SystemState { @{ OS = @{ Version = "10.0.20348"; BuildNumber = "20348" }; Hardware = @{ CPU = @{ LoadPercentage = 37 }; Memory = @{ AvailableGB = 12 } } } }
@@ -128,7 +129,7 @@ Describe 'Start-ArcDiagnostics' {
             $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
             $result.ArcStatus.ServiceStatus | Should -Be "Stopped"
             $result.ArcStatus.StartType | Should -Be "Manual"
-            Should -Invoke Get-Service -Times 1 -Exactly -ParameterFilter { $Name -contains 'himds' }
+            Should -Invoke Get-RemoteServiceStatus -Times 1 -Exactly -ParameterFilter { $Name -eq 'himds' -and $ServerName -eq $testServer }
         }
 
         It 'Should collect Arc agent configuration' {
@@ -156,13 +157,13 @@ Describe 'Start-ArcDiagnostics' {
             $result = Start-ArcDiagnostics -ServerName $testServer -WorkspaceId $testWorkspaceId -OutputPath $TestDrive
             $result.AMAStatus.ServiceStatus | Should -Be "Running"
             $result.AMAStatus.StartType | Should -Be "Disabled"
-            Should -Invoke Get-Service -Times 1 -Exactly -ParameterFilter { $Name -contains 'AzureMonitorAgent' }
+            Should -Invoke Get-RemoteServiceStatus -Times 1 -Exactly -ParameterFilter { $Name -eq 'AzureMonitorAgent' -and $ServerName -eq $testServer }
         }
 
         It 'Should skip AMA status when no workspace is provided' {
             $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
             $result.AMAStatus.Count | Should -Be 0
-            Should -Invoke Get-Service -Times 0 -Exactly -ParameterFilter { $Name -contains 'AzureMonitorAgent' }
+            Should -Invoke Get-RemoteServiceStatus -Times 0 -Exactly -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
             Should -Invoke Get-AMAConfig -Times 0 -Exactly
             # The canned path also leaves AMAStatus empty; this proves the real path ran.
             $result.ArcStatus.ServiceStatus | Should -Be 'Stopped'
@@ -334,11 +335,11 @@ Describe 'Start-ArcDiagnostics' {
 
     }
 
-    # AR-11, fixed by PR-38: with the himds service absent, Get-Service returns nothing; the
-    # Arc section used to reject that $null and abort the whole collection.
+    # AR-11, fixed by PR-38: with the himds service absent, the service query returns nothing;
+    # the Arc section used to reject that $null and abort the whole collection.
     Context 'Arc service absent' {
         It 'collects diagnostics when the himds service is absent' {
-            Mock Get-Service -ParameterFilter { $Name -contains 'himds' } { }
+            Mock Get-RemoteServiceStatus -ParameterFilter { $Name -eq 'himds' } { }
 
             $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
             $result.PSObject.Properties.Name | Should -Not -Contain 'Error'

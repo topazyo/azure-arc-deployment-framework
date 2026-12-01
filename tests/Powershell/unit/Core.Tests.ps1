@@ -206,12 +206,11 @@ Describe 'Deploy-ArcAgent' {
 
 Describe 'Start-ArcDiagnostics' {
     BeforeAll {
-        Mock Get-Service -ModuleName $script:ModuleName -MockWith { 
+        Mock Get-RemoteServiceStatus -ModuleName $script:ModuleName -MockWith {
             return [PSCustomObject]@{
                 Name = "himds"
                 Status = "Running"
                 StartType = "Automatic"
-                DependentServices = @()
             }
         }
         Mock Get-ArcAgentConfig -ModuleName $script:ModuleName -MockWith { return @{ Version = "1.0" } }
@@ -242,12 +241,11 @@ Describe 'Start-ArcDiagnostics' {
     }
 
     It 'Should include AMA diagnostics when specified' {
-        Mock Get-Service -ModuleName $script:ModuleName -MockWith { 
+        Mock Get-RemoteServiceStatus -ModuleName $script:ModuleName -MockWith {
             return [PSCustomObject]@{
                 Name = "AzureMonitorAgent"
                 Status = "Running"
                 StartType = "Automatic"
-                DependentServices = @()
             }
         }
         
@@ -256,7 +254,7 @@ Describe 'Start-ArcDiagnostics' {
     }
 
     It 'Should handle diagnostic collection failures' {
-        Mock Get-Service -ModuleName $script:ModuleName -MockWith { throw "Service query failed" }
+        Mock Get-RemoteServiceStatus -ModuleName $script:ModuleName -MockWith { throw "Service query failed" }
 
         # The failed service query is recorded in the Arc section; the collection goes on (AR-11).
         $result = Start-ArcDiagnostics -ServerName $mockConfig.ServerName -OutputPath $TestDrive

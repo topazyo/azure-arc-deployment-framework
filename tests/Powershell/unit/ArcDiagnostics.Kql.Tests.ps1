@@ -112,8 +112,8 @@ Describe 'Start-ArcDiagnostics with a crafted server name (N-4)' {
         Mock Write-Log -ModuleName $m { }
         Mock Write-Progress -ModuleName $m { }
         Mock Get-SystemState -ModuleName $m { @{} }
-        Mock Get-Service -ModuleName $m {
-            [PSCustomObject]@{ Status = 'Running'; StartType = 'Automatic'; DependentServices = @() }
+        Mock Get-RemoteServiceStatus -ModuleName $m {
+            [PSCustomObject]@{ Status = 'Running'; StartType = 'Automatic' }
         }
         Mock Get-ArcAgentConfig -ModuleName $m { @{} }
         Mock Get-LastHeartbeat -ModuleName $m { $null }

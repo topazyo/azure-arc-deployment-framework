@@ -46,13 +46,14 @@ function Get-AMAConfig {
 
     process {
         try {
-            # Check if AMA service exists
-            $service = Get-Service -Name "AzureMonitorAgent" -ComputerName $ServerName -ErrorAction SilentlyContinue
+            # Check if AMA service exists on the target (AR-59). A query that fails throws to the
+            # catch below and is reported as an Error, not as an absent service.
+            $service = Get-RemoteServiceStatus -ServerName $ServerName -Name 'AzureMonitorAgent'
             if (-not $service) {
                 Write-Verbose "AMA service not found on $ServerName"
                 Write-Log -Message "AMA service not found on $ServerName" -Level Warning
                 $configResult.Error = "AMA service not installed"
-                return $configResult
+                return  # the end block emits the one result
             }
 
             $configResult.ServiceStatus = $service.Status
@@ -88,7 +89,7 @@ function Get-AMAConfig {
                 Write-Verbose "AMA configuration files not found on $ServerName"
                 Write-Log -Message "AMA configuration files not found on $ServerName" -Level Warning
                 $configResult.Error = "Configuration files not found"
-                return $configResult
+                return  # the end block emits the one result
             }
 
             $configResult.ConfigFound = $true

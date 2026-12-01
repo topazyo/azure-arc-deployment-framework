@@ -1074,66 +1074,48 @@ Describe 'Get-AMAConfig.ps1 Coverage' {
             }
         }
         . (Join-Path $script:SrcRoot 'core\Get-AMAConfig.ps1')
+        . (Join-Path $script:SrcRoot 'utils\Get-RemoteServiceStatus.ps1')
     }
 
     BeforeEach {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
+        # A call no Mock below matches must not reach a real WinRM query.
+        Mock Get-RemoteServiceStatus { throw 'unmocked service read' }
     }
 
     It 'returns config when AMA service is running' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Running'; StartType='Automatic'; DisplayName='Azure Monitor Agent' }
-        }
-        try {
-            Mock Invoke-Command {
-                @{
-                    SettingsJson = @{ workspaceId = 'ws-123' }
-                    AgentJson    = @{ version = '1.0' }
-                    ConfigJson   = $null
-                    MonitoringConfigJson = $null
-                }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'AzureMonitorAgent' }
+        Mock Invoke-Command {
+            @{
+                SettingsJson = @{ workspaceId = 'ws-123' }
+                AgentJson    = @{ version = '1.0' }
+                ConfigJson   = $null
+                MonitoringConfigJson = $null
             }
+        }
 
-            $result = Get-AMAConfig -ServerName 'TEST-SRV'
-            $result | Should -Not -BeNullOrEmpty
-            $result.ServiceStatus | Should -Be 'Running'
-        }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        $result = Get-AMAConfig -ServerName 'TEST-SRV'
+        $result | Should -Not -BeNullOrEmpty
+        $result.ServiceStatus | Should -Be 'Running'
     }
 
     It 'returns config with service not installed' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
-            $null
-        }
-        try {
-            Mock Invoke-Command { @{} } -ParameterFilter { $ComputerName -ne $null }
+        Mock Get-RemoteServiceStatus { $null }
+        Mock Invoke-Command { @{} } -ParameterFilter { $ComputerName -ne $null }
 
-            $result = Get-AMAConfig -ServerName 'TEST-SRV'
-            $result | Should -Not -BeNullOrEmpty
-            @($result.Error) | Should -Contain 'AMA service not installed'
-        }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        $result = Get-AMAConfig -ServerName 'TEST-SRV'
+        $result | Should -Not -BeNullOrEmpty
+        @($result.Error) | Should -Contain 'AMA service not installed'
     }
 
     It 'handles Get-Service exception gracefully' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
-            throw 'Access denied'
-        }
-        try {
-            $result = Get-AMAConfig -ServerName 'TEST-SRV'
-            $result | Should -Not -BeNullOrEmpty
-            $result.Error | Should -Match 'Access denied'
-        }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        Mock Get-RemoteServiceStatus { throw 'Access denied' }
+
+        $result = Get-AMAConfig -ServerName 'TEST-SRV'
+        $result | Should -Not -BeNullOrEmpty
+        $result.Error | Should -Match 'Access denied'
     }
 
     It 'Get-AMALogCollectionStatus returns status with Invoke-Command mocked' {
@@ -1149,30 +1131,27 @@ Describe 'Get-AMAConfig.ps1 Coverage' {
 Describe 'Get-ArcAgentConfig.ps1 Coverage' {
     BeforeAll {
         . (Join-Path $script:SrcRoot 'core\Get-ArcAgentConfig.ps1')
+        . (Join-Path $script:SrcRoot 'utils\Get-RemoteServiceStatus.ps1')
     }
 
     BeforeEach {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
+        # A call no Mock below matches must not reach a real WinRM query.
+        Mock Get-RemoteServiceStatus { throw 'unmocked service read' }
     }
 
     It 'returns config when agent is reachable and config files exist' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name='himds'; Status='Running'; StartType='Automatic'; DisplayName='Azure Connected Machine Agent' }
         }
-        try {
-            Mock Test-Connection { $true }
-            Mock Test-Path       { $true }
-            Mock Get-ChildItem   { @([PSCustomObject]@{ Name='agentconfig.json'; FullName='C:\arc\agentconfig.json'; LastWriteTime=(Get-Date) }) }
-            Mock Get-Content     { '{"tenantId":"tenant-1","subscriptionId":"sub-1","resourceGroup":"rg-1","resourceName":"TEST-SRV"}' }
+        Mock Test-Connection { $true }
+        Mock Test-Path       { $true }
+        Mock Get-ChildItem   { @([PSCustomObject]@{ Name='agentconfig.json'; FullName='C:\arc\agentconfig.json'; LastWriteTime=(Get-Date) }) }
+        Mock Get-Content     { '{"tenantId":"tenant-1","subscriptionId":"sub-1","resourceGroup":"rg-1","resourceName":"TEST-SRV"}' }
 
-            $result = Get-ArcAgentConfig -ServerName 'TEST-SRV'
-            $result | Should -Not -BeNullOrEmpty
-            $result.ConfigFound | Should -Be $true
-        }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        $result = Get-ArcAgentConfig -ServerName 'TEST-SRV'
+        $result | Should -Not -BeNullOrEmpty
+        $result.ConfigFound | Should -Be $true
     }
 
     It 'returns error when server is unreachable' {
@@ -1184,99 +1163,87 @@ Describe 'Get-ArcAgentConfig.ps1 Coverage' {
     }
 
     It 'returns parsed config object when -AsObject is specified' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name='himds'; Status='Running'; StartType='Automatic'; DisplayName='Azure Connected Machine Agent' }
         }
-        try {
-            Mock Test-Connection { $true }
-            Mock Test-Path       { $true }
-            Mock Get-ChildItem   { @([PSCustomObject]@{ Name='agentconfig.json'; FullName='C:\arc\agentconfig.json'; LastWriteTime=(Get-Date) }) }
-            Mock Get-Content     { '{"tenantId":"t-1","subscriptionId":"s-1","resourceGroup":"rg-1","resourceName":"SRV"}' }
+        Mock Test-Connection { $true }
+        Mock Test-Path       { $true }
+        Mock Get-ChildItem   { @([PSCustomObject]@{ Name='agentconfig.json'; FullName='C:\arc\agentconfig.json'; LastWriteTime=(Get-Date) }) }
+        Mock Get-Content     { '{"tenantId":"t-1","subscriptionId":"s-1","resourceGroup":"rg-1","resourceName":"SRV"}' }
 
-            $result = Get-ArcAgentConfig -ServerName 'TEST-SRV' -AsObject
-            $result | Should -Not -BeNullOrEmpty
-        }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        $result = Get-ArcAgentConfig -ServerName 'TEST-SRV' -AsObject
+        $result | Should -Not -BeNullOrEmpty
     }
 
     It 'returns detailed full config with extensions logs registry env and key info' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
+        Mock Get-RemoteServiceStatus {
             switch ($Name) {
                 'himds' { [PSCustomObject]@{ Name='himds'; Status='Running'; StartType='Automatic'; DisplayName='Azure Connected Machine Agent' } ; break }
                 'gcad'  { [PSCustomObject]@{ Name='gcad'; Status='Running'; StartType='Automatic'; DisplayName='Guest Configuration Arc Service' } ; break }
                 default { $null }
             }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' }
+        Mock Test-Connection { $true }
+        Mock Test-Path {
+            $Path -in @(
+                '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent',
+                '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\agentconfig.json',
+                '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\gc_agent_config.json',
+                '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\extensionconfig.json',
+                '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\identityconfig.json',
+                '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\state',
+                '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\Extensions',
+                '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\Extensions\CustomScript\status',
+                '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\logs',
+                '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\state\heartbeat'
+            )
         }
-        try {
-            Mock Test-Connection { $true }
-            Mock Test-Path {
-                $Path -in @(
-                    '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent',
-                    '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\agentconfig.json',
-                    '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\gc_agent_config.json',
-                    '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\extensionconfig.json',
-                    '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\identityconfig.json',
-                    '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\state',
-                    '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\Extensions',
-                    '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\Extensions\CustomScript\status',
-                    '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\logs',
-                    '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\state\heartbeat'
+        Mock Get-Content {
+            switch ($Path) {
+                '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\agentconfig.json' { '{"resourceId":"/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.HybridCompute/machines/TEST-SRV","tenantId":"tenant-1","location":"eastus","machineName":"TEST-SRV","tags":{"env":"test"},"authentication":{"secret":"abc"}}' }
+                '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\gc_agent_config.json' { '{"mode":"monitor"}' }
+                '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\extensionconfig.json' { '{"extensions":["CustomScript"]}' }
+                '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\identityconfig.json' { '{"principalId":"pid-1"}' }
+                default { '{}' }
+            }
+        }
+        Mock Get-ChildItem {
+            if ($Path -eq '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\Extensions' -and $Directory) {
+                return @([PSCustomObject]@{ Name='CustomScript'; FullName='\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\Extensions\CustomScript' })
+            }
+            if ($Path -eq '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\Extensions\CustomScript\config\*.settings') {
+                return @([PSCustomObject]@{ Name='0.settings' })
+            }
+            if ($Path -eq '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\logs' -and $File) {
+                return @([PSCustomObject]@{ Name='himds.log'; Length=100; LastWriteTime=(Get-Date) })
+            }
+            @()
+        }
+        Mock Get-Item {
+            [PSCustomObject]@{ LastWriteTime = (Get-Date).AddMinutes(-3) }
+        } -ParameterFilter { $Path -eq '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\state\heartbeat' }
+        Mock Invoke-Command {
+            if ($ScriptBlock.ToString() -like '*Azure Connected Machine Agent*') {
+                [PSCustomObject]@{ InstallationType='MSI'; ConfigVersion='1.0' }
+            }
+            else {
+                @(
+                    [PSCustomObject]@{ Name='AZURE_TENANT_ID'; Value='tenant-1' },
+                    [PSCustomObject]@{ Name='ARC_MODE'; Value='connected' }
                 )
             }
-            Mock Get-Content {
-                switch ($Path) {
-                    '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\agentconfig.json' { '{"resourceId":"/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.HybridCompute/machines/TEST-SRV","tenantId":"tenant-1","location":"eastus","machineName":"TEST-SRV","tags":{"env":"test"},"authentication":{"secret":"abc"}}' }
-                    '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\gc_agent_config.json' { '{"mode":"monitor"}' }
-                    '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\extensionconfig.json' { '{"extensions":["CustomScript"]}' }
-                    '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\identityconfig.json' { '{"principalId":"pid-1"}' }
-                    default { '{}' }
-                }
-            }
-            Mock Get-ChildItem {
-                if ($Path -eq '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\Extensions' -and $Directory) {
-                    return @([PSCustomObject]@{ Name='CustomScript'; FullName='\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\Extensions\CustomScript' })
-                }
-                if ($Path -eq '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\Extensions\CustomScript\config\*.settings') {
-                    return @([PSCustomObject]@{ Name='0.settings' })
-                }
-                if ($Path -eq '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\logs' -and $File) {
-                    return @([PSCustomObject]@{ Name='himds.log'; Length=100; LastWriteTime=(Get-Date) })
-                }
-                @()
-            }
-            Mock Get-Item {
-                [PSCustomObject]@{ LastWriteTime = (Get-Date).AddMinutes(-3) }
-            } -ParameterFilter { $Path -eq '\\TEST-SRV\c$\Program Files\Azure Connected Machine Agent\config\state\heartbeat' }
-            Mock Invoke-Command {
-                if ($ScriptBlock.ToString() -like '*Azure Connected Machine Agent*') {
-                    [PSCustomObject]@{ InstallationType='MSI'; ConfigVersion='1.0' }
-                }
-                else {
-                    @(
-                        [PSCustomObject]@{ Name='AZURE_TENANT_ID'; Value='tenant-1' },
-                        [PSCustomObject]@{ Name='ARC_MODE'; Value='connected' }
-                    )
-                }
-            }
-            Mock Get-NetworkConfiguration { @{ ProxySettings=@{}; Connectivity=@{} } }
+        }
+        Mock Get-NetworkConfiguration { @{ ProxySettings=@{}; Connectivity=@{} } }
 
-            $result = Get-ArcAgentConfig -ServerName 'TEST-SRV' -DetailLevel Full
-            $result.ConfigFound | Should -Be $true
-            $result.ServiceConfig.HIMDSService.Status | Should -Be 'Running'
-            @($result.Extensions).Count | Should -Be 1
-            @($result.Logs).Count | Should -Be 1
-            $result.RegistryConfig.InstallationType | Should -Be 'MSI'
-            @($result.EnvironmentVariables).Count | Should -Be 2
-            $result.KeyInfo.SubscriptionId | Should -Be 'sub1'
-            $result.ParsedConfig.AgentConfig.authentication.secret | Should -Be '*** REDACTED ***'
-        }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        $result = Get-ArcAgentConfig -ServerName 'TEST-SRV' -DetailLevel Full
+        $result.ConfigFound | Should -Be $true
+        $result.ServiceConfig.HIMDSService.Status | Should -Be 'Running'
+        @($result.Extensions).Count | Should -Be 1
+        @($result.Logs).Count | Should -Be 1
+        $result.RegistryConfig.InstallationType | Should -Be 'MSI'
+        @($result.EnvironmentVariables).Count | Should -Be 2
+        $result.KeyInfo.SubscriptionId | Should -Be 'sub1'
+        $result.ParsedConfig.AgentConfig.authentication.secret | Should -Be '*** REDACTED ***'
     }
 
     It 'Get-NetworkConfiguration returns network info with Invoke-Command mocked' {
@@ -1505,7 +1472,8 @@ Describe 'Start-ArcRemediation.ps1 Coverage' {
         Mock Start-Service {} -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
         Mock Get-Service   { [PSCustomObject]@{ Status='Running' } } -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
 
-        $result = Repair-AMAService -ServerName 'TEST-SRV' -WorkspaceId 'ws-123'
+        # This computer: a remote name is refused before any restart (PR-39).
+        $result = Repair-AMAService -ServerName 'localhost' -WorkspaceId 'ws-123'
         $result | Should -Not -BeNullOrEmpty
     }
 }
@@ -1534,6 +1502,7 @@ Describe 'Start-ArcDiagnostics.ps1 Coverage' {
         # Get-AMAConfig Describe, whose Get-Command guard would then skip the real file.
         . (Join-Path $script:SrcRoot 'core\Get-ArcAgentConfig.ps1')
         . (Join-Path $script:SrcRoot 'core\Get-AMAConfig.ps1')
+        . (Join-Path $script:SrcRoot 'utils\Get-RemoteServiceStatus.ps1')
     }
 
     BeforeEach {
@@ -1568,7 +1537,7 @@ Describe 'Start-ArcDiagnostics.ps1 Coverage' {
 
     It 'runs normal path with all external functions mocked' {
         Mock Get-SystemState { @{ OS = @{ Version = '10.0' } } }
-        Mock Get-Service {
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name = 'himds'; Status = 'Running'; StartType = 'Automatic' }
         }
         Mock Get-ArcAgentConfig { @{ version = '1.0' } }
@@ -1588,7 +1557,7 @@ Describe 'Start-ArcDiagnostics.ps1 Coverage' {
 
     It 'runs normal path with WorkspaceId and AMA mocks' {
         Mock Get-SystemState { @{} }
-        Mock Get-Service {
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name = 'himds'; Status = 'Running'; StartType = 'Automatic' }
         }
         Mock Get-ArcAgentConfig { @{} }
@@ -1613,7 +1582,7 @@ Describe 'Start-ArcDiagnostics.ps1 Coverage' {
 
     It 'handles exception gracefully when Get-SystemState throws' {
         Mock Get-SystemState { throw 'Cannot reach server' }
-        Mock Get-Service { throw 'Access denied' }
+        Mock Get-RemoteServiceStatus { throw 'Access denied' }
         # Every section now runs after a failure (PR-38), so mock the collectors that would
         # otherwise reach the network (Test-NetworkPaths is Start-ArcDiagnostics.ps1's own).
         Mock Get-ArcAgentConfig { @{} }
@@ -2042,6 +2011,7 @@ Describe 'Test-DeploymentHealth.ps1 Coverage' {
             Set-Item 'Function:global:Test-ArcConnection' -Value { param() @{ Status = $true; Success = $true } }
         }
         . (Join-Path $script:SrcRoot 'core\Test-DeploymentHealth.ps1')
+        . (Join-Path $script:SrcRoot 'utils\Get-RemoteServiceStatus.ps1')
     }
 
     BeforeEach {
@@ -2074,7 +2044,7 @@ Describe 'Test-DeploymentHealth.ps1 Coverage' {
     It 'checks AMA service when -ValidateAMA is specified' {
         Mock Get-ArcAgentStatus { @{ Status = 'Connected'; Details = @{} } }
         Mock Test-ArcConnection { @{ Status = $true; Success = $true; Details = @{} } }
-        Mock Get-Service { [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Running' } }
+        Mock Get-RemoteServiceStatus { [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Running' } }
         $result = Test-DeploymentHealth -ServerName 'TEST-SRV' -ValidateAMA
         $result | Should -Not -BeNullOrEmpty
     }
@@ -2212,207 +2182,150 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
         if (-not (Get-Command Get-AMAConfig -ErrorAction SilentlyContinue)) {
             . (Join-Path $script:SrcRoot 'core\Get-AMAConfig.ps1')
         }
+        . (Join-Path $script:SrcRoot 'utils\Get-RemoteServiceStatus.ps1')
     }
 
     BeforeEach {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
+        # A call the filtered Mock does not match must not reach a real WinRM query.
+        Mock Get-RemoteServiceStatus { throw 'unmocked service read' }
+        Mock Get-RemoteServiceStatus {
+            [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Running'; StartType='Automatic' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'AzureMonitorAgent' }
     }
 
     It 'populates DCRs when MonitoringConfigJson has dataCollectionRules' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
-            [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Running'; StartType='Automatic' }
-        }
-        try {
-            Mock Invoke-Command {
-                @{
-                    SettingsJson         = @{ workspaceId = 'ws-dcr-test' }
-                    AgentJson            = @{ version = '2.1' }
-                    ConfigJson           = $null
-                    MonitoringConfigJson = @{
-                        dataCollectionRules = @(
-                            @{ id = '/sub/dcr1'; name = 'DCR-One'; streams = @('Event'); dataSources = @('WinEvent') }
-                            @{ id = '/sub/dcr2'; name = 'DCR-Two'; streams = @('Perf');  dataSources = @('WinPerf')  }
-                        )
-                    }
+        Mock Invoke-Command {
+            @{
+                SettingsJson         = @{ workspaceId = 'ws-dcr-test' }
+                AgentJson            = @{ version = '2.1' }
+                ConfigJson           = $null
+                MonitoringConfigJson = @{
+                    dataCollectionRules = @(
+                        @{ id = '/sub/dcr1'; name = 'DCR-One'; streams = @('Event'); dataSources = @('WinEvent') }
+                        @{ id = '/sub/dcr2'; name = 'DCR-Two'; streams = @('Perf');  dataSources = @('WinPerf')  }
+                    )
                 }
             }
-            $result = Get-AMAConfig -ServerName 'TEST-SRV'
-            $result | Should -Not -BeNullOrEmpty
-            $result.ConfigFound | Should -Be $true
-            @($result.DCRs).Count | Should -BeGreaterOrEqual 2
         }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        $result = Get-AMAConfig -ServerName 'TEST-SRV'
+        $result | Should -Not -BeNullOrEmpty
+        $result.ConfigFound | Should -Be $true
+        @($result.DCRs).Count | Should -BeGreaterOrEqual 2
     }
 
     It 'redacts workspaceKey when -IncludeSecrets is not set' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
-            [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Running'; StartType='Automatic' }
-        }
-        try {
-            Mock Invoke-Command {
-                @{
-                    SettingsJson = [PSCustomObject]@{ workspaceId = 'ws-secret-test'; workspaceKey = 'real-secret-key' }
-                    AgentJson    = $null
-                    ConfigJson   = $null
-                    MonitoringConfigJson = $null
-                }
+        Mock Invoke-Command {
+            @{
+                SettingsJson = [PSCustomObject]@{ workspaceId = 'ws-secret-test'; workspaceKey = 'real-secret-key' }
+                AgentJson    = $null
+                ConfigJson   = $null
+                MonitoringConfigJson = $null
             }
-            $result = Get-AMAConfig -ServerName 'TEST-SRV'
-            $result.ConfigDetails.Settings.workspaceKey | Should -Be '***REDACTED***'
         }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        $result = Get-AMAConfig -ServerName 'TEST-SRV'
+        $result.ConfigDetails.Settings.workspaceKey | Should -Be '***REDACTED***'
     }
 
     It 'returns config when config files are null (Invoke-Command returns null)' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
-            [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Running'; StartType='Automatic' }
-        }
-        try {
-            Mock Invoke-Command { $null }
-            $result = Get-AMAConfig -ServerName 'TEST-SRV'
-            $result | Should -Not -BeNullOrEmpty
-            @($result.Error) | Should -Contain 'Configuration files not found'
-        }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        Mock Invoke-Command { $null }
+        $result = Get-AMAConfig -ServerName 'TEST-SRV'
+        $result | Should -Not -BeNullOrEmpty
+        @($result.Error) | Should -Contain 'Configuration files not found'
     }
 
     It 'runs in -Detailed mode and calls Invoke-Command multiple times' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
-            [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Running'; StartType='Automatic' }
-        }
-        try {
-            Mock Invoke-Command {
-                @{ SettingsJson = @{ workspaceId = 'ws-det' }; AgentJson = $null; ConfigJson = $null; MonitoringConfigJson = $null }
-            } -ParameterFilter { $ScriptBlock.ToString() -like '*Azure Monitor Agent\config*' }
-            Mock Invoke-Command {
-                @{ DisplayName = 'Azure Monitor Agent'; ImagePath = 'C:\bin\ama.exe'; Start = 2; Type = 16 }
-            } -ParameterFilter { $ScriptBlock.ToString() -like '*CurrentControlSet\\Services\\AzureMonitorAgent*' }
-            Mock Invoke-Command {
-                @{ FileVersion = '1.9.0.0'; ProductVersion = '1.9.0.0' }
-            } -ParameterFilter { $ScriptBlock.ToString() -like '*AzureMonitorAgent.exe*' }
-            Mock Get-AMALogCollectionStatus { @{ LogCount = 3; RecentErrorCount = 0 } }
-            $result = Get-AMAConfig -ServerName 'TEST-SRV' -Detailed
-            $result | Should -Not -BeNullOrEmpty
-            $result.ConfigFound | Should -Be $true
-            $result.Version | Should -Be '1.9.0.0'
-        }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        Mock Invoke-Command {
+            @{ SettingsJson = @{ workspaceId = 'ws-det' }; AgentJson = $null; ConfigJson = $null; MonitoringConfigJson = $null }
+        } -ParameterFilter { $ScriptBlock.ToString() -like '*Azure Monitor Agent\config*' }
+        Mock Invoke-Command {
+            @{ DisplayName = 'Azure Monitor Agent'; ImagePath = 'C:\bin\ama.exe'; Start = 2; Type = 16 }
+        } -ParameterFilter { $ScriptBlock.ToString() -like '*CurrentControlSet\\Services\\AzureMonitorAgent*' }
+        Mock Invoke-Command {
+            @{ FileVersion = '1.9.0.0'; ProductVersion = '1.9.0.0' }
+        } -ParameterFilter { $ScriptBlock.ToString() -like '*AzureMonitorAgent.exe*' }
+        Mock Get-AMALogCollectionStatus { @{ LogCount = 3; RecentErrorCount = 0 } }
+        $result = Get-AMAConfig -ServerName 'TEST-SRV' -Detailed
+        $result | Should -Not -BeNullOrEmpty
+        $result.ConfigFound | Should -Be $true
+        $result.Version | Should -Be '1.9.0.0'
     }
 
     It 'extracts workspaceId from SettingsJson into top-level property' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
-            [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Running'; StartType='Automatic' }
-        }
-        try {
-            Mock Invoke-Command {
-                @{
-                    SettingsJson = @{ workspaceId = 'ws-extract-test' }
-                    AgentJson    = $null
-                    ConfigJson   = $null
-                    MonitoringConfigJson = $null
-                }
+        Mock Invoke-Command {
+            @{
+                SettingsJson = @{ workspaceId = 'ws-extract-test' }
+                AgentJson    = $null
+                ConfigJson   = $null
+                MonitoringConfigJson = $null
             }
-            $result = Get-AMAConfig -ServerName 'TEST-SRV'
-            $result.WorkspaceId | Should -Be 'ws-extract-test'
         }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        $result = Get-AMAConfig -ServerName 'TEST-SRV'
+        $result.WorkspaceId | Should -Be 'ws-extract-test'
     }
 
     It 'executes config parsing scriptblock locally and populates config sections' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
-            [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Running'; StartType='Automatic' }
+        Mock Invoke-Command { & $ScriptBlock }
+        Mock Test-Path {
+            $Path -in @(
+                'C:\Program Files\Azure Monitor Agent\config',
+                'C:\Program Files\Azure Monitor Agent\config\settings.json',
+                'C:\Program Files\Azure Monitor Agent\config\agent.json',
+                'C:\Program Files\Azure Monitor Agent\config\config.json',
+                'C:\Program Files\Azure Monitor Agent\config\monitoring_config.json'
+            )
         }
-        try {
-            Mock Invoke-Command { & $ScriptBlock }
-            Mock Test-Path {
-                $Path -in @(
-                    'C:\Program Files\Azure Monitor Agent\config',
-                    'C:\Program Files\Azure Monitor Agent\config\settings.json',
-                    'C:\Program Files\Azure Monitor Agent\config\agent.json',
-                    'C:\Program Files\Azure Monitor Agent\config\config.json',
-                    'C:\Program Files\Azure Monitor Agent\config\monitoring_config.json'
-                )
+        Mock Get-Content {
+            switch ($Path) {
+                'C:\Program Files\Azure Monitor Agent\config\settings.json' { '{"workspaceId":"ws-local","workspaceKey":"secret-local"}' }
+                'C:\Program Files\Azure Monitor Agent\config\agent.json' { '{"version":"3.1.4"}' }
+                'C:\Program Files\Azure Monitor Agent\config\config.json' { '{"mode":"full"}' }
+                'C:\Program Files\Azure Monitor Agent\config\monitoring_config.json' { '{"dataCollectionRules":[{"id":"/sub/dcr-local","name":"LocalDcr","streams":["Perf"],"dataSources":["Counter"]}]}' }
+                default { '{}' }
             }
-            Mock Get-Content {
-                switch ($Path) {
-                    'C:\Program Files\Azure Monitor Agent\config\settings.json' { '{"workspaceId":"ws-local","workspaceKey":"secret-local"}' }
-                    'C:\Program Files\Azure Monitor Agent\config\agent.json' { '{"version":"3.1.4"}' }
-                    'C:\Program Files\Azure Monitor Agent\config\config.json' { '{"mode":"full"}' }
-                    'C:\Program Files\Azure Monitor Agent\config\monitoring_config.json' { '{"dataCollectionRules":[{"id":"/sub/dcr-local","name":"LocalDcr","streams":["Perf"],"dataSources":["Counter"]}]}' }
-                    default { '{}' }
-                }
-            }
+        }
 
-            $result = Get-AMAConfig -ServerName 'TEST-SRV'
-            $result.ConfigFound | Should -Be $true
-            $result.WorkspaceId | Should -Be 'ws-local'
-            $result.ConfigDetails.Agent.version | Should -Be '3.1.4'
-            $result.ConfigDetails.Settings.workspaceKey | Should -Be '***REDACTED***'
-            @($result.DCRs).Count | Should -Be 1
-        }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        $result = Get-AMAConfig -ServerName 'TEST-SRV'
+        $result.ConfigFound | Should -Be $true
+        $result.WorkspaceId | Should -Be 'ws-local'
+        $result.ConfigDetails.Agent.version | Should -Be '3.1.4'
+        $result.ConfigDetails.Settings.workspaceKey | Should -Be '***REDACTED***'
+        @($result.DCRs).Count | Should -Be 1
     }
 
     It 'executes detailed remote scriptblocks locally and populates registry version and Azure associations' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
-            [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Running'; StartType='Automatic' }
+        Mock Invoke-Command { & $ScriptBlock }
+        Mock Test-Path {
+            $Path -in @(
+                'C:\Program Files\Azure Monitor Agent\config',
+                'C:\Program Files\Azure Monitor Agent\config\settings.json',
+                'HKLM:\SYSTEM\CurrentControlSet\Services\AzureMonitorAgent',
+                'C:\Program Files\Azure Monitor Agent\Agent\AzureMonitorAgent.exe'
+            )
         }
-        try {
-            Mock Invoke-Command { & $ScriptBlock }
-            Mock Test-Path {
-                $Path -in @(
-                    'C:\Program Files\Azure Monitor Agent\config',
-                    'C:\Program Files\Azure Monitor Agent\config\settings.json',
-                    'HKLM:\SYSTEM\CurrentControlSet\Services\AzureMonitorAgent',
-                    'C:\Program Files\Azure Monitor Agent\Agent\AzureMonitorAgent.exe'
-                )
-            }
-            Mock Get-Content {
-                '{"workspaceId":"ws-detailed"}'
-            } -ParameterFilter { $Path -eq 'C:\Program Files\Azure Monitor Agent\config\settings.json' }
-            Mock Get-ItemProperty {
-                [PSCustomObject]@{ DisplayName='Azure Monitor Agent'; ImagePath='C:\ama.exe'; Start=2; Type=16 }
-            }
-            Mock Get-Item {
-                [PSCustomObject]@{ VersionInfo = [PSCustomObject]@{ FileVersion='2.0.1.0'; ProductVersion='2.0.1.0' } }
-            }
-            Mock Get-AzConnectedMachine {
-                [PSCustomObject]@{ Id='/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.HybridCompute/machines/TEST-SRV' }
-            }
-            Mock Get-AzDataCollectionRuleAssociation {
-                @([PSCustomObject]@{ Name='assoc-1'; DataCollectionRuleId='/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Insights/dataCollectionRules/dcr1' })
-            }
-            Mock Get-AMALogCollectionStatus { @{ LogCount = 4; RecentErrorCount = 1 } }
+        Mock Get-Content {
+            '{"workspaceId":"ws-detailed"}'
+        } -ParameterFilter { $Path -eq 'C:\Program Files\Azure Monitor Agent\config\settings.json' }
+        Mock Get-ItemProperty {
+            [PSCustomObject]@{ DisplayName='Azure Monitor Agent'; ImagePath='C:\ama.exe'; Start=2; Type=16 }
+        }
+        Mock Get-Item {
+            [PSCustomObject]@{ VersionInfo = [PSCustomObject]@{ FileVersion='2.0.1.0'; ProductVersion='2.0.1.0' } }
+        }
+        Mock Get-AzConnectedMachine {
+            [PSCustomObject]@{ Id='/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.HybridCompute/machines/TEST-SRV' }
+        }
+        Mock Get-AzDataCollectionRuleAssociation {
+            @([PSCustomObject]@{ Name='assoc-1'; DataCollectionRuleId='/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.Insights/dataCollectionRules/dcr1' })
+        }
+        Mock Get-AMALogCollectionStatus { @{ LogCount = 4; RecentErrorCount = 1 } }
 
-            $result = Get-AMAConfig -ServerName 'TEST-SRV' -Detailed
-            $result.ConfigFound | Should -Be $true
-            $result.ConfigDetails.Registry.DisplayName | Should -Be 'Azure Monitor Agent'
-            $result.Version | Should -Be '2.0.1.0'
-            @($result.AzureDCRAssociations).Count | Should -Be 1
-            $result.LogCollection.LogCount | Should -Be 4
-        }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        $result = Get-AMAConfig -ServerName 'TEST-SRV' -Detailed
+        $result.ConfigFound | Should -Be $true
+        $result.ConfigDetails.Registry.DisplayName | Should -Be 'Azure Monitor Agent'
+        $result.Version | Should -Be '2.0.1.0'
+        @($result.AzureDCRAssociations).Count | Should -Be 1
+        $result.LogCollection.LogCount | Should -Be 4
     }
 
     It 'Get-AMALogCollectionStatus aggregates logs events and buffer files when scriptblock runs locally' {

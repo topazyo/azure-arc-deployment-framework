@@ -75,26 +75,26 @@ function Get-ArcAgentConfig {
                 throw "Azure Connected Machine Agent is not installed on $ServerName"
             }
 
-            # Get service configuration
-            $himdsService = Get-Service -Name "himds" -ComputerName $ServerName -ErrorAction SilentlyContinue
-            $gcadService = Get-Service -Name "gcad" -ComputerName $ServerName -ErrorAction SilentlyContinue
-
-            $configResult.ServiceConfig = @{
-                HIMDSService = if ($himdsService) {
-                    @{
-                        Status = $himdsService.Status
-                        StartType = $himdsService.StartType
-                        DisplayName = $himdsService.DisplayName
-                    }
-                } else { $null }
-                GCADService = if ($gcadService) {
-                    @{
-                        Status = $gcadService.Status
-                        StartType = $gcadService.StartType
-                        DisplayName = $gcadService.DisplayName
-                    }
-                } else { $null }
+            # Get service configuration from the target (AR-59). $null means the service is
+            # absent; a query that failed is recorded as an Error, never as an absent service,
+            # and does not stop the file reads below, which use the admin share, not WinRM.
+            $serviceConfig = @{}
+            foreach ($serviceEntry in @(@{ Key = 'HIMDSService'; Name = 'himds' }, @{ Key = 'GCADService'; Name = 'gcad' })) {
+                try {
+                    $service = Get-RemoteServiceStatus -ServerName $ServerName -Name $serviceEntry.Name
+                    $serviceConfig[$serviceEntry.Key] = if ($null -ne $service) {
+                        @{
+                            Status = $service.Status
+                            StartType = $service.StartType
+                            DisplayName = $service.DisplayName
+                        }
+                    } else { $null }
+                }
+                catch {
+                    $serviceConfig[$serviceEntry.Key] = @{ Error = "Service query failed: $($_.Exception.Message)" }
+                }
             }
+            $configResult.ServiceConfig = $serviceConfig
 
             # Read configuration files. The raw text stays in this local table: the
             # returned ConfigFiles carries it only with -IncludeSecrets, because callers
