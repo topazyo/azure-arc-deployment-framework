@@ -257,6 +257,7 @@ Describe 'Invoke-ArcAnalysis on the output of Start-ArcDiagnostics' {
         $result.ServerName | Should -BeExactly 'ARC-SRV.invalid'
         $result.Findings | Should -Contain 'Arc:ServiceNotRunning'
         $result.RiskScore | Should -Be 0.9
+        Should -Invoke Get-RemoteServiceStatus -ModuleName $script:ModuleName -Times 1 -Exactly
     }
 
     It 'scores an absent himds service as not found at 0.9' {
@@ -265,6 +266,7 @@ Describe 'Invoke-ArcAnalysis on the output of Start-ArcDiagnostics' {
         $result = Invoke-ArcAnalysis -DiagnosticData $diagnostics
         $result.Findings | Should -Contain 'Arc:ServiceNotFound'
         $result.RiskScore | Should -Be 0.9
+        Should -Invoke Get-RemoteServiceStatus -ModuleName $script:ModuleName -Times 1 -Exactly
     }
 
     It 'scores a failed himds query as unknown at 0.5' {
@@ -274,5 +276,6 @@ Describe 'Invoke-ArcAnalysis on the output of Start-ArcDiagnostics' {
         $result.Findings | Should -Contain 'Arc:ServiceStatusUnknown'
         $result.RiskScore | Should -Be 0.5
         $result.Recommendations | Should -Not -Contain $script:NoAction
+        Should -Invoke Get-RemoteServiceStatus -ModuleName $script:ModuleName -Times 1 -Exactly
     }
 }
