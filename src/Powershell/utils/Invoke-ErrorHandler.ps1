@@ -31,8 +31,9 @@ If a handler or step throws, the remaining steps do not run and ErrorHandled sta
 `$false`, even when an earlier step succeeded.
 
 .PARAMETER ThrowException
-Rethrows the original error when no handler or step handled it. If a handler or step
-throws, that error is rethrown instead.
+Rethrows the original error when no handler or step handled it. If handling itself fails
+(a handler or step throws, or a pattern's regex is invalid), that error is rethrown
+instead.
 
 .OUTPUTS
 PSCustomObject
@@ -219,8 +220,9 @@ function Get-ErrorHandlerMember {
     $value = $null
     if ($InputObject -is [System.Collections.IDictionary]) {
         # Enumerate the keys: a generic Dictionary implements IDictionary.Contains only
-        # explicitly, so PowerShell finds no Contains overload on it.
-        foreach ($key in $InputObject.Keys) {
+        # explicitly, so PowerShell finds no Contains overload on it. PSBase.Keys, because
+        # .Keys returns the value of a key named 'Keys' when the dictionary has one.
+        foreach ($key in $InputObject.PSBase.Keys) {
             if ($key -eq $Name) {
                 $value = $InputObject[$key]
                 break

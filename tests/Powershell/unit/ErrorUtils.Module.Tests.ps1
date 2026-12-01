@@ -117,6 +117,7 @@ Describe 'Invoke-ErrorHandler in module mode' {
             @{ Shape = 'hashtable'; Step = { @{ Success = $true } } }
             @{ Shape = 'ordered dictionary'; Step = { [ordered]@{ Success = $true } } }
             @{ Shape = 'object'; Step = { [pscustomobject]@{ Success = $true } } }
+            @{ Shape = 'hashtable that also has a Keys key'; Step = { @{ Keys = 'x'; Success = $true } } }
             @{ Shape = 'generic dictionary'; Step = {
                     $d = [System.Collections.Generic.Dictionary[string, object]]::new()
                     $d['Success'] = $true
