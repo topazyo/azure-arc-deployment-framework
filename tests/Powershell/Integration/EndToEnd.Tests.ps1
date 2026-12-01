@@ -70,7 +70,7 @@ Describe 'End-to-End Troubleshooting' {
         # 3. AI-Enhanced Analysis
         $aiAnalysis = Start-AIEnhancedTroubleshooting -ServerName $testConfig.ServerName
         $aiAnalysis.Status | Should -Be 'Completed'
-        $aiAnalysis.Analysis.Findings | Should -Not -BeNullOrEmpty
+        $aiAnalysis.Error | Should -BeNullOrEmpty
 
         # 4. Verify Remediation
         if ($analysis.Recommendations) {

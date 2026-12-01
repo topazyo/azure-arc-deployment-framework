@@ -12,16 +12,22 @@ Runs, in order:
 Returns one report object with ServerName, WorkspaceId, Status, PredictiveInsights,
 Diagnostics, Analysis, Remediation and Error. Status is 'Completed' when every step ran,
 and 'Failed' when a step failed: the AI engine failed, diagnostics failed or recorded a
-collection error, the analysis failed or (with -AutoRemediate) found nothing to pass on, or
-the remediation failed or returned no report. Error then holds the reason, and the steps
-after it did not run. Under -WhatIf nothing runs and Status is 'Skipped'.
+top-level collection Error, the analysis failed or (with -AutoRemediate) found nothing to
+pass on, or the remediation failed or returned no report. Error then holds the reason, and
+the steps after it did not run. A diagnostics section that could not be read is not a
+failure of the run: the analysis reports it as a finding. Under -WhatIf nothing runs and
+Status is 'Skipped'.
 
 -AutoRemediate passes the analysis findings, which are strings: Start-ArcRemediation acts
 only on issues whose Component is 'Arc Service' or 'AMA Service', so it reports each
-finding NotImplemented and restarts nothing. It is never given -AutoApprove.
+finding NotImplemented, restarts nothing and returns 'PartialSuccess'. It is never given
+-AutoApprove. It still runs its final Test-DeploymentHealth check against -ServerName.
+When it fails, its own error record also reaches the caller's error stream, beside this
+report's 'Failed', whatever -ErrorAction the caller passed.
 
 The diagnostics report is written under .\Diagnostics and the remediation transcript and
-report under .\Logs\Remediation, relative to the current directory.
+report under .\Logs\Remediation, relative to the current directory. Start-ArcDiagnostics
+also sets $global:AzureArcFramework_LogPath when it is not set yet.
 
 .PARAMETER ServerName
 Target server to troubleshoot. An empty or blank name is refused.
@@ -107,8 +113,8 @@ function Start-AIEnhancedTroubleshooting {
 
             # -ErrorAction Continue: Start-ArcRemediation reports its own failure with Write-Error,
             # and a caller's -ErrorAction Stop would make that terminating and skip its end block
-            # (Stop-Transcript and its report). Until PR-43 it also emits its transcript lines;
-            # keep its report object only.
+            # (Stop-Transcript and its report). Until plan card PR-43 it also emits its transcript
+            # lines; keep its report object only.
             $remediation = @(Start-ArcRemediation -AnalysisResults $findings -ServerName $ServerName -WorkspaceId $WorkspaceId -ErrorAction Continue) |
                 Where-Object { $null -ne $_ -and $_.PSObject.BaseObject -is [System.Management.Automation.PSCustomObject] } |
                 Select-Object -Last 1
@@ -125,9 +131,14 @@ function Start-AIEnhancedTroubleshooting {
         $report.Status = 'Completed'
     }
     catch {
+        $failure = $_.Exception.Message
         $report.Status = 'Failed'
-        $report.Error = $_.Exception.Message
-        Write-Log -Message "AI-enhanced troubleshooting failed: $($_.Exception.Message)" -Level Error -Component 'Start-AIEnhancedTroubleshooting'
+        $report.Error = $failure
+        # A failure to log must not replace the Failed report with an exception.
+        try {
+            Write-Log -Message "AI-enhanced troubleshooting failed: $failure" -Level Error -Component 'Start-AIEnhancedTroubleshooting'
+        }
+        catch { Write-Warning "Failed to write the troubleshooting failure to the framework log: $($_.Exception.Message)" }
     }
 
     return [PSCustomObject]$report

@@ -2,8 +2,10 @@
 # StrictMode, rebuilt on the module's working exports. It used to call Initialize-AIComponents
 # with an unset $AIConfig, so every run returned Status 'Failed'. Now it runs Get-PredictiveInsights
 # (only with -AIModelDirectory), then Start-ArcDiagnostics, then Invoke-ArcAnalysis, then (with
-# -AutoRemediate) Start-ArcRemediation, and returns one report object. Any producer failure makes
-# the report 'Failed' with the error, never 'Completed'. -AutoRemediate passes the analysis findings
+# -AutoRemediate) Start-ArcRemediation, and returns one report object. A producer that fails (a
+# throw, a top-level diagnostics Error, an analysis error, a failed or missing remediation report)
+# makes the report 'Failed' with the error; a diagnostics section that could not be read becomes an
+# analysis finding instead. -AutoRemediate passes the analysis findings
 # (strings) and never -AutoApprove: Start-ArcRemediation reports them NotImplemented, so nothing is
 # restarted from this export.
 #
@@ -87,6 +89,7 @@ Describe 'Start-AIEnhancedTroubleshooting in module mode' {
             $r.Count | Should -Be 1
             $r[0].Status | Should -BeExactly 'Completed'
             @($r[0].PSObject.Properties.Name) | Should -Be $script:ReportKeys
+            Should -Invoke Start-ArcDiagnostics -ModuleName $script:ModuleName -Times 1 -Exactly
         }
 
         It 'returns one report with the same keys when it fails' {
@@ -185,6 +188,16 @@ Describe 'Start-AIEnhancedTroubleshooting in module mode' {
             Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
                 $Level -eq 'Error' -and $Component -eq 'Start-AIEnhancedTroubleshooting' -and $Message -like '*AI Engine script failed.*'
             }
+        }
+
+        It 'still returns the Failed report when the failure cannot be logged' {
+            Mock Get-PredictiveInsights -ModuleName $script:ModuleName { throw 'AI Engine script failed.' }
+            Mock Write-Log -ModuleName $script:ModuleName { throw 'log boom' }
+            $r = @(Start-AIEnhancedTroubleshooting -ServerName $script:Server -AIModelDirectory 'C:\models' -WarningAction SilentlyContinue)
+            $r.Count | Should -Be 1
+            $r[0].Status | Should -BeExactly 'Failed'
+            $r[0].Error | Should -BeExactly 'AI Engine script failed.'
+            Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 1 -Exactly
         }
     }
 
