@@ -73,7 +73,9 @@ Describe 'Install-AMAExtension takes no workspace key' {
                 Install-AMAExtension -ServerName 'TEST-SRV.invalid' -WorkspaceId 'ws-1' -WorkspaceKey $Key
             }
         } | Should -Throw -PassThru
-        $err.FullyQualifiedErrorId | Should -BeLike 'NamedParameterNotFound,Install-AMAExtension*'
+        # Called through InModuleScope, the error ID ends in ',InModuleScope': compare the prefix.
+        $err.FullyQualifiedErrorId | Should -BeLike 'NamedParameterNotFound,*'
+        $err.Exception.Message | Should -BeLike "*parameter name 'WorkspaceKey'*"
         Should -Invoke Set-AzVMExtension -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
@@ -84,7 +86,9 @@ Describe 'Install-AMAExtension takes no workspace key' {
                 Install-AMAExtension 'TEST-SRV.invalid' 'ws-1' $Key
             }
         } | Should -Throw -PassThru
-        $err.FullyQualifiedErrorId | Should -BeLike 'ParameterArgumentTransformationError,Install-AMAExtension*'
+        # The third position now belongs to -CollectionRules, a [hashtable].
+        $err.FullyQualifiedErrorId | Should -BeLike 'ParameterArgumentTransformationError,*'
+        $err.Exception.Message | Should -BeLike "*parameter 'CollectionRules'*"
         Should -Invoke Set-AzVMExtension -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
