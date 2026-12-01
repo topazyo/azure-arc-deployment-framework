@@ -5,8 +5,6 @@ function Install-AMAExtension {
         [string]$ServerName,
         [Parameter(Mandatory)]
         [string]$WorkspaceId,
-        [Parameter(Mandatory)]
-        [string]$WorkspaceKey,
         [Parameter()]
         [hashtable]$CollectionRules
     )
@@ -30,7 +28,9 @@ function Install-AMAExtension {
             }
             $installState.Steps += @{ Name = "Prerequisites"; Status = "Success" }
 
-            # Install AMA
+            # Install AMA. The agent authenticates with the machine's managed identity and
+            # its data collection rules name the destination, so no workspace key is sent;
+            # public Settings must never carry a credential (AR-118).
             $amaParams = @{
                 Name = "AzureMonitorAgent"
                 ServerName = $ServerName
@@ -38,7 +38,6 @@ function Install-AMAExtension {
                 ExtensionType = "AzureMonitorAgent"
                 Settings = @{
                     workspaceId = $WorkspaceId
-                    workspaceKey = $WorkspaceKey
                 }
             }
 

@@ -77,7 +77,7 @@ Describe 'Deploy-ArcAgent' {
                 Should -Not -Throw
             
             { Deploy-ArcAgent -ServerName 'TestServer' -DeployAMA } | 
-                Should -Throw "*WorkspaceId and WorkspaceKey are required*"
+                Should -Throw "*WorkspaceId is required for AMA deployment*"
         }
     }
 
@@ -119,7 +119,7 @@ Describe 'Deploy-ArcAgent' {
             Mock Write-Log { }
 
             $result = Deploy-ArcAgent -ServerName 'TestServer' -ConfigurationParams $mockConfig `
-                -DeployAMA -WorkspaceId $mockConfig.WorkspaceId -WorkspaceKey $mockConfig.WorkspaceKey
+                -DeployAMA -WorkspaceId $mockConfig.WorkspaceId
             $result.Status | Should -Be "Failed"
             $result.Error | Should -Be "Arc deployment failed: Install failed"
             Should -Invoke Install-AMAExtension -Times 0 -Exactly
@@ -138,7 +138,7 @@ Describe 'Deploy-ArcAgent' {
             Mock Write-Log { }
 
             $result = Deploy-ArcAgent -ServerName 'TestServer' -ConfigurationParams $mockConfig `
-                -DeployAMA -WorkspaceId $mockConfig.WorkspaceId -WorkspaceKey $mockConfig.WorkspaceKey
+                -DeployAMA -WorkspaceId $mockConfig.WorkspaceId
             $result.Status | Should -Be "Failed"
             $result.Error | Should -Be "AMA deployment failed: Extension failed"
             $result.AMADeployed | Should -Be $false
@@ -158,8 +158,7 @@ Describe 'Deploy-ArcAgent' {
             $result = Deploy-ArcAgent -ServerName 'TestServer' `
                 -ConfigurationParams $mockConfig `
                 -DeployAMA `
-                -WorkspaceId $mockConfig.WorkspaceId `
-                -WorkspaceKey $mockConfig.WorkspaceKey
+                -WorkspaceId $mockConfig.WorkspaceId
 
             $result.Status | Should -Be "Success"
             $result.AMADeployed | Should -Be $true
@@ -205,8 +204,7 @@ Describe 'Deploy-ArcAgent' {
             $result = Deploy-ArcAgent -ServerName 'TestServer' `
                 -ConfigurationParams $mockConfig `
                 -DeployAMA `
-                -WorkspaceId $mockConfig.WorkspaceId `
-                -WorkspaceKey $mockConfig.WorkspaceKey
+                -WorkspaceId $mockConfig.WorkspaceId
 
             $result.Status | Should -Be "Success"
             Should -Invoke Test-DeploymentHealth -Times 1 -ParameterFilter { $ValidateAMA -eq $true }

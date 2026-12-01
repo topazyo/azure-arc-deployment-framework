@@ -800,18 +800,18 @@ Describe 'Install-AMAExtension.ps1 Coverage' {
     }
 
     It 'returns Success when all steps pass' {
-        $result = Install-AMAExtension -ServerName 'TEST-SRV' -WorkspaceId 'ws-1' -WorkspaceKey 'key-1'
+        $result = Install-AMAExtension -ServerName 'TEST-SRV' -WorkspaceId 'ws-1'
         $result | Should -Not -BeNullOrEmpty
     }
 
     It 'returns Failed when prerequisites check fails' {
         Mock Test-AMAPrerequisites { @{ Success = $false; Error = 'OS not supported' } }
-        $result = Install-AMAExtension -ServerName 'TEST-SRV' -WorkspaceId 'ws-1' -WorkspaceKey 'key-1'
+        $result = Install-AMAExtension -ServerName 'TEST-SRV' -WorkspaceId 'ws-1'
         $result.Status | Should -BeIn @('Failed', 'Error')
     }
 
     It 'applies collection rules when CollectionRules hashtable provided' {
-        $result = Install-AMAExtension -ServerName 'TEST-SRV' -WorkspaceId 'ws-1' -WorkspaceKey 'key-1' `
+        $result = Install-AMAExtension -ServerName 'TEST-SRV' -WorkspaceId 'ws-1' `
             -CollectionRules @{ EnableSecurityEvents = $true }
         $result | Should -Not -BeNullOrEmpty
     }
@@ -820,7 +820,7 @@ Describe 'Install-AMAExtension.ps1 Coverage' {
         Mock Test-AMAPrerequisites { @{ Success = $true } }
         Mock Set-AzVMExtension { throw 'Extension deployment failed' }
         Mock Set-AzConnectedMachineExtension { throw 'Extension deployment failed' }
-        { Install-AMAExtension -ServerName 'TEST-SRV' -WorkspaceId 'ws-1' -WorkspaceKey 'key-1' } |
+        { Install-AMAExtension -ServerName 'TEST-SRV' -WorkspaceId 'ws-1' } |
             Should -Not -Throw
     }
 }
