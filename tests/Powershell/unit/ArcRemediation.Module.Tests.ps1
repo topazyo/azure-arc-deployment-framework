@@ -134,9 +134,13 @@ Describe 'Start-ArcRemediation in module mode (AR-09, AR-114)' {
         Should -Invoke Get-CimInstance -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { -not $ComputerName -and $Filter -eq "Name='himds'" }
     }
 
-    It 'refuses a blank server name without restarting anything' {
-        $result = Start-ArcRemediation -AnalysisResults @(@{ Component = 'Arc Service' }) -ServerName '   ' -LogPath $TestDrive -Confirm:$false -ErrorAction SilentlyContinue
+    It 'refuses a blank server name for <Component> without restarting anything' -ForEach @(
+        @{ Component = 'Arc Service' }
+        @{ Component = 'AMA Service' }
+    ) {
+        $result = Start-ArcRemediation -AnalysisResults @(@{ Component = $Component }) -ServerName '   ' -LogPath $TestDrive -Confirm:$false -ErrorAction SilentlyContinue
         $result.Status | Should -Be 'Failed'
+        $result.Error.Message | Should -Match 'ServerName'
         Should -Invoke Invoke-Command -ModuleName $script:ModuleName -Times 0 -Exactly
         Should -Invoke Get-CimInstance -ModuleName $script:ModuleName -Times 0 -Exactly
     }
@@ -210,6 +214,7 @@ Describe 'Start-ArcRemediation in module mode (AR-09, AR-114)' {
         @{ Label = '$null'; Health = $null }
         @{ Label = 'a hashtable without Success'; Health = @{ Components = @() } }
         @{ Label = 'an object without Success'; Health = [PSCustomObject]@{ Components = @() } }
+        @{ Label = 'Success as the string True'; Health = [PSCustomObject]@{ Success = 'True' } }
     ) {
         Mock Test-DeploymentHealth -ModuleName $script:ModuleName { $Health }
         $result = Start-ArcRemediation -AnalysisResults @(@{ Component = 'Arc Service' }) -ServerName $script:Remote -LogPath $TestDrive -Confirm:$false
