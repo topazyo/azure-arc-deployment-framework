@@ -186,9 +186,7 @@ function Find-ErrorPattern {
     )
 
     foreach ($pattern in $Patterns) {
-        if ($null -eq $pattern) {
-            continue
-        }
+        # Invoke-ErrorHandler, the only caller, drops $null patterns before this call.
         # $ErrorObj is a PSCustomObject from Convert-ErrorToObject (has Message, ErrorId, Category).
         # Use ErrorId (FullyQualifiedErrorId) for exception-type matching — it commonly embeds the type name.
         $messagePattern = Get-ErrorHandlerMember -InputObject $pattern -Name 'Pattern'

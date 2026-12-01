@@ -211,13 +211,6 @@ Describe 'Invoke-ErrorHandler in module mode' {
             Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 0 -Exactly -ParameterFilter { $Component -eq 'Invoke-ErrorHandler' }
         }
 
-        It 'Find-ErrorPattern skips a $null pattern it is given directly' {
-            $found = InModuleScope $script:ModuleName {
-                Find-ErrorPattern -ErrorObj ([pscustomobject]@{ Message = 'boom'; ErrorId = 'boom' }) -Patterns @($null, @{ Name = 'b'; Pattern = 'boom' })
-            }
-            $found.Name | Should -BeExactly 'b'
-        }
-
         It 'runs a matching pattern handler that has no Name' {
             $config = @{ Patterns = @(@{ Pattern = 'boom'; Handler = { @{ Success = $true } } }) }
             $r = AzureArcFramework\Invoke-ErrorHandler -ErrorRecord (New-ThrownRecord) -Context 'pr31' -HandlerConfig $config
