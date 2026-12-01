@@ -14,7 +14,13 @@ PowerShell error record to convert.
 Includes the exception stack trace in the output object.
 
 .PARAMETER IncludeInnerException
-Includes nested exception information when present.
+Includes nested exception information when present, as an object with Type, Message,
+StackTrace (only with -IncludeStackTrace) and its own InnerException. Only the first inner
+exception is followed, so an AggregateException contributes its InnerException alone.
+
+.NOTES
+InvocationInfo is $null when the record carries none (for example an ErrorRecord built
+directly from an exception).
 
 .OUTPUTS
 PSCustomObject
@@ -33,17 +39,47 @@ function Convert-ErrorToObject {
         [switch]$IncludeInnerException
     )
 
+    begin {
+        # An inner exception is an Exception, not an ErrorRecord, so it is converted here
+        # directly instead of through Convert-ErrorToObject.
+        function ConvertTo-ExceptionObject {
+            param (
+                [Parameter(Mandatory)]
+                [System.Exception]$Exception,
+                [Parameter()]
+                [switch]$IncludeStackTrace
+            )
+
+            $exceptionObject = [ordered]@{
+                Type = $Exception.GetType().FullName
+                Message = $Exception.Message
+            }
+            if ($IncludeStackTrace) {
+                $exceptionObject['StackTrace'] = $Exception.StackTrace
+            }
+            if ($Exception.InnerException) {
+                $exceptionObject['InnerException'] = ConvertTo-ExceptionObject -Exception $Exception.InnerException -IncludeStackTrace:$IncludeStackTrace
+            }
+            [PSCustomObject]$exceptionObject
+        }
+    }
+
     process {
+        $invocation = $ErrorRecord.InvocationInfo
         $errorObject = @{
             Timestamp = Get-Date
             Message = $ErrorRecord.Exception.Message
             Category = $ErrorRecord.CategoryInfo.Category
             ErrorId = $ErrorRecord.FullyQualifiedErrorId
-            InvocationInfo = @{
-                ScriptName = $ErrorRecord.InvocationInfo.ScriptName
-                ScriptLineNumber = $ErrorRecord.InvocationInfo.ScriptLineNumber
-                Line = $ErrorRecord.InvocationInfo.Line
-                PositionMessage = $ErrorRecord.InvocationInfo.PositionMessage
+            InvocationInfo = if ($null -ne $invocation) {
+                @{
+                    ScriptName = $invocation.ScriptName
+                    ScriptLineNumber = $invocation.ScriptLineNumber
+                    Line = $invocation.Line
+                    PositionMessage = $invocation.PositionMessage
+                }
+            } else {
+                $null
             }
             TargetObject = $ErrorRecord.TargetObject
         }
@@ -53,9 +89,7 @@ function Convert-ErrorToObject {
         }
 
         if ($IncludeInnerException -and $ErrorRecord.Exception.InnerException) {
-            $errorObject.InnerException = Convert-ErrorToObject `
-                -ErrorRecord $ErrorRecord.Exception.InnerException `
-                -IncludeStackTrace:$IncludeStackTrace
+            $errorObject.InnerException = ConvertTo-ExceptionObject -Exception $ErrorRecord.Exception.InnerException -IncludeStackTrace:$IncludeStackTrace
         }
 
         return [PSCustomObject]$errorObject
