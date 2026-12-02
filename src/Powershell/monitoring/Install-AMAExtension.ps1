@@ -47,13 +47,21 @@ function Install-AMAExtension {
             }
             $installState.Steps += @{ Name = "Installation"; Status = "Success" }
 
-            # Configure data collection rules
+            # Configure data collection rules. The caller's rules are a Custom rule configuration;
+            # Set-DataCollectionRules reports Status and Changes, plus Error when it failed (AR-112).
             if ($CollectionRules) {
-                $dcrResult = Set-DataCollectionRules -ServerName $ServerName -Rules $CollectionRules
-                $installState.Steps += @{
+                $dcrResult = Set-DataCollectionRules -ServerName $ServerName -WorkspaceId $WorkspaceId -RuleType Custom -CustomConfig $CollectionRules
+                $dcrStep = @{
                     Name = "DCR Configuration"
-                    Status = $dcrResult.Success ? "Success" : "Failed"
-                    Details = $dcrResult.Details
+                    Status = $dcrResult.Status
+                    Details = $dcrResult.Changes
+                }
+                if ($dcrResult.PSObject.Properties['Error']) {
+                    $dcrStep.Error = $dcrResult.Error
+                }
+                $installState.Steps += $dcrStep
+                if ($dcrResult.Status -eq 'Failed') {
+                    throw "Data collection rule configuration failed: $($dcrStep.Error)"
                 }
             }
 
