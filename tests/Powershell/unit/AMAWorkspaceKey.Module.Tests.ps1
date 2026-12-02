@@ -203,15 +203,12 @@ Describe 'Deploy-ArcAgent takes no workspace key' {
     It 'returns the same refusal as a Failed result under -ErrorAction SilentlyContinue' {
         $config = @{ WorkspaceKey = $script:Sentinel }
 
-        $result = Deploy-ArcAgent -ServerName 'TEST-SRV.invalid' -DeployAMA -ConfigurationParams $config -ErrorAction SilentlyContinue
+        $result = @(Deploy-ArcAgent -ServerName 'TEST-SRV.invalid' -DeployAMA -ConfigurationParams $config -ErrorAction SilentlyContinue)
 
-        # This early return is emitted again by end{} (pipeline pollution, PR-43), so check
-        # every emitted object rather than their count.
-        @($result).Count | Should -BeGreaterThan 0
-        foreach ($emitted in @($result)) {
-            $emitted.Status | Should -Be 'Failed'
-            $emitted.Error | Should -BeExactly 'WorkspaceId is required for AMA deployment'
-        }
+        # The early exit leaves the one result to end{} (PR-43, AR-55).
+        $result.Count | Should -Be 1
+        $result[0].Status | Should -Be 'Failed'
+        $result[0].Error | Should -BeExactly 'WorkspaceId is required for AMA deployment'
         Should -Invoke Install-AMAExtension -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 }
