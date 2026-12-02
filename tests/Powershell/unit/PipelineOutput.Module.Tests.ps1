@@ -107,10 +107,12 @@ Describe 'Deploy-ArcAgent emits one result (AR-55)' {
     It 'still throws and emits nothing when the prerequisite check throws without -ErrorAction' {
         Mock Test-ArcPrerequisites -ModuleName $script:ModuleName { throw 'prereq boom' }
 
-        $script:Emitted = 'unset'
-        { $script:Emitted = @(Deploy-ArcAgent -ServerName 'TEST-SRV.invalid' -Confirm:$false 2>$null) } |
+        # Collect through the pipeline: an assignment would be lost with the throw, so it could
+        # not show an object emitted before it.
+        $script:Emitted = @()
+        { Deploy-ArcAgent -ServerName 'TEST-SRV.invalid' -Confirm:$false 2>$null | ForEach-Object { $script:Emitted += , $_ } } |
             Should -Throw -ExpectedMessage 'prereq boom'
-        $script:Emitted | Should -BeExactly 'unset'
+        $script:Emitted.Count | Should -Be 0
         Should -Invoke Test-ArcPrerequisites -ModuleName $script:ModuleName -Times 1 -Exactly
         Should -Invoke Install-ArcAgentInternal -ModuleName $script:ModuleName -Times 0 -Exactly
     }
@@ -267,11 +269,9 @@ Describe 'Start-ArcTroubleshooter emits only its session (AR-55)' {
         $out = @(Start-ArcTroubleshooter -ServerName $script:Server -OutputPath $script:Work -AutoRemediate -Confirm:$false)
         $out.Count | Should -Be 1
         $out[0].Status | Should -BeExactly 'Completed'
-        $remediation = @($out[0].Remediation)
-        $remediation.Count | Should -Be 1
-        Get-TypeName $remediation[0] | Should -BeExactly 'System.Management.Automation.PSCustomObject'
-        $remediation[0].Status | Should -BeExactly 'PartialSuccess'
 
+        # The report on disk is checked before the Remediation count, so that a transcript line
+        # that reaches the remediation output fails here, on the file.
         $reports = @(Get-ChildItem -Path $script:Work -Filter 'TroubleshootingReport_*.json')
         $reports.Count | Should -Be 1
         $text = Get-Content -Path $reports[0].FullName -Raw
@@ -279,6 +279,11 @@ Describe 'Start-ArcTroubleshooter emits only its session (AR-55)' {
         $text | Should -Match 'NotImplemented'
         $text | Should -Not -Match 'Transcript (started|stopped)'
         @(Get-ChildItem -Path (Join-Path $script:Work 'Logs\Remediation') -Filter 'RemediationReport_*.json').Count | Should -Be 1
+
+        $remediation = @($out[0].Remediation)
+        $remediation.Count | Should -Be 1
+        Get-TypeName $remediation[0] | Should -BeExactly 'System.Management.Automation.PSCustomObject'
+        $remediation[0].Status | Should -BeExactly 'PartialSuccess'
 
         # One transcript and health check for the troubleshooter, one for the remediation it ran.
         Should -Invoke Start-Transcript -ModuleName $script:ModuleName -Times 2 -Exactly
