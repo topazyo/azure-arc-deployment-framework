@@ -113,8 +113,8 @@ function Start-AIEnhancedTroubleshooting {
 
             # -ErrorAction Continue: Start-ArcRemediation reports its own failure with Write-Error,
             # and a caller's -ErrorAction Stop would make that terminating and skip its end block
-            # (Stop-Transcript and its report). Until plan card PR-43 it also emits its transcript
-            # lines; keep its report object only.
+            # (Stop-Transcript and its report). It emits only its report object (AR-55); keep that
+            # object even if a stray non-report object comes with it.
             $remediation = @(Start-ArcRemediation -AnalysisResults $findings -ServerName $ServerName -WorkspaceId $WorkspaceId -ErrorAction Continue) |
                 Where-Object { $null -ne $_ -and $_.PSObject.BaseObject -is [System.Management.Automation.PSCustomObject] } |
                 Select-Object -Last 1

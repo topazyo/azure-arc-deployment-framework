@@ -59,9 +59,9 @@ function Start-ArcTroubleshooter {
             Remediation = @()
         }
 
-        # Start logging
+        # Start logging. The cmdlet's status line would be a second output object (AR-55).
         $logPath = Join-Path $OutputPath "ArcTroubleshooting_$(Get-Date -Format 'yyyyMMdd_HHmmss').log"
-        Start-Transcript -Path $logPath
+        Start-Transcript -Path $logPath | Out-Null
         Write-Verbose "Starting troubleshooting session $($troubleshootingSession.SessionId)"
     }
 
@@ -155,7 +155,7 @@ function Start-ArcTroubleshooter {
         $reportPath = Join-Path $OutputPath "TroubleshootingReport_$(Get-Date -Format 'yyyyMMdd_HHmmss').json"
         $report | ConvertTo-Json -Depth 10 | Out-File $reportPath
 
-        Stop-Transcript
+        Stop-Transcript | Out-Null
         return [PSCustomObject]$troubleshootingSession
     }
 }

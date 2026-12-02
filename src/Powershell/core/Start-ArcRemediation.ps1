@@ -77,9 +77,9 @@ function Start-ArcRemediation {
             New-Item -Path $LogPath -ItemType Directory -Force | Out-Null
         }
 
-        # Start logging
+        # Start logging. The cmdlet's status line would be a second output object (AR-55).
         $logFile = Join-Path $LogPath "Remediation_$(Get-Date -Format 'yyyyMMdd_HHmmss').log"
-        Start-Transcript -Path $logFile
+        Start-Transcript -Path $logFile | Out-Null
     }
 
     process {
@@ -149,7 +149,7 @@ function Start-ArcRemediation {
 
     end {
         $remediationState.EndTime = Get-Date
-        Stop-Transcript
+        Stop-Transcript | Out-Null
 
         # Export remediation report
         $reportPath = Join-Path $LogPath "RemediationReport_$(Get-Date -Format 'yyyyMMdd_HHmmss').json"
