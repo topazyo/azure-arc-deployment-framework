@@ -635,15 +635,18 @@ Describe 'Set-DataCollectionRules.ps1 Coverage' {
         }
         Set-Item 'Function:global:Test-DataCollectionRule' -Value { param() @{ Success = $true } } -Force
         . (Join-Path $script:SrcRoot 'monitoring\Set-DataCollectionRules.ps1')
+        # Outside the module there is no config root; give the dot-sourced function the real one,
+        # so these rows read the shipped src/config/dcr-templates.json (AR-49).
+        $script:ConfigPath = Join-Path $script:SrcRoot '..\config'
+    }
+
+    AfterAll {
+        Remove-Variable -Name ConfigPath -Scope Script -ErrorAction SilentlyContinue
     }
 
     BeforeEach {
         Set-Item -Path Function:global:Write-Log -Value {
             param([string]$Message, [string]$Level = 'INFO', [string]$Path, [string]$Component)
-        }
-        # Return a raw JSON string so ConvertFrom-Json (real) parses it correctly
-        Mock Get-Content {
-            '{"security":{"resourceGroup":"rg-test","location":"eastus","dataSources":{},"streams":[],"destinations":{}},"performance":{"resourceGroup":"rg-test","location":"eastus","dataSources":{},"streams":[],"destinations":{}}}'
         }
         Mock New-AzDataCollectionRule { [PSCustomObject]@{ Id = '/subscriptions/sub-1/dcr-test' } }
         Mock New-AzDataCollectionRuleAssociation { [PSCustomObject]@{ Id = '/assoc/test' } }
@@ -652,18 +655,34 @@ Describe 'Set-DataCollectionRules.ps1 Coverage' {
 
     It 'returns result object when WhatIf is used' {
         $result = Set-DataCollectionRules -ServerName 'TEST-SRV' -WorkspaceId 'ws-1' -WhatIf
-        $result | Should -Not -BeNullOrEmpty
+        $result.Status | Should -BeExactly 'Failed'
+        $result.Error | Should -BeExactly "Data collection rule configuration for RuleType 'Security' is missing: location, resourceGroup, dataSources."
+        Should -Invoke New-AzDataCollectionRule -Times 0 -Exactly
     }
 
-    It 'creates Security rule with Confirm false' {
+    # The shipped templates name no location or resource group (AR-49): a Security or
+    # Performance rule is refused before any Azure call. Before PR-48 this row fed a made-up
+    # flat template through a Get-Content mock and asserted that a Security rule was created.
+    It 'refuses a Security rule: the shipped template names no location or resource group' {
         $result = Set-DataCollectionRules -ServerName 'TEST-SRV' -WorkspaceId 'ws-1' -RuleType 'Security' -Confirm:$false
-        $result | Should -Not -BeNullOrEmpty
-        Assert-MockCalled New-AzDataCollectionRule -Times 1
+        $result.Status | Should -BeExactly 'Failed'
+        $result.Error | Should -BeExactly "Data collection rule configuration for RuleType 'Security' is missing: location, resourceGroup, dataSources."
+        Should -Invoke New-AzDataCollectionRule -Times 0 -Exactly
     }
 
-    It 'creates Performance rule' {
+    It 'refuses a Performance rule: the shipped template names no location or resource group' {
         $result = Set-DataCollectionRules -ServerName 'TEST-SRV' -WorkspaceId 'ws-1' -RuleType 'Performance' -Confirm:$false
-        $result | Should -Not -BeNullOrEmpty
+        $result.Status | Should -BeExactly 'Failed'
+        $result.Error | Should -BeExactly "Data collection rule configuration for RuleType 'Performance' is missing: location, resourceGroup, dataSources."
+        Should -Invoke New-AzDataCollectionRule -Times 0 -Exactly
+    }
+
+    It 'creates a Custom rule with Confirm false' {
+        $custom = @{ resourceGroup = 'rg-custom'; location = 'westus'; dataSources = @{}; streams = @('Microsoft-Perf'); destinations = @{} }
+        $result = Set-DataCollectionRules -ServerName 'TEST-SRV' -WorkspaceId 'ws-1' -RuleType 'Custom' -CustomConfig $custom -Confirm:$false
+        $result.Status | Should -BeExactly 'Success'
+        Should -Invoke New-AzDataCollectionRule -Times 1 -Exactly
+        Should -Invoke New-AzDataCollectionRuleAssociation -Times 1 -Exactly
     }
 
     It 'handles Get-Content failure gracefully' {
