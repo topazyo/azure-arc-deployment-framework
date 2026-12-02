@@ -109,7 +109,7 @@ function Deploy-ArcAgent {
             $deploymentState.Error = "WorkspaceId is required for AMA deployment"
 
             if ($callErrorAction -eq 'SilentlyContinue' -or $callErrorAction -eq 'Continue' -or $callErrorAction -eq 'Ignore') {
-                return [PSCustomObject]$deploymentState
+                return  # end{} emits the one result (AR-55)
             }
 
             throw "WorkspaceId is required for AMA deployment"
@@ -131,7 +131,7 @@ function Deploy-ArcAgent {
                 $rethrowOnFailure = $true
 
                 if ($callErrorAction -eq 'SilentlyContinue' -or $callErrorAction -eq 'Continue' -or $callErrorAction -eq 'Ignore') {
-                    return [PSCustomObject]$deploymentState
+                    return  # end{} emits the one result (AR-55)
                 }
 
                 throw
@@ -144,7 +144,7 @@ function Deploy-ArcAgent {
                 $rethrowOnFailure = $true
 
                 if ($callErrorAction -eq 'SilentlyContinue' -or $callErrorAction -eq 'Continue' -or $callErrorAction -eq 'Ignore') {
-                    return [PSCustomObject]$deploymentState
+                    return  # end{} emits the one result (AR-55)
                 }
 
                 throw "Prerequisites not met: $($prereqCheck.Error)"
