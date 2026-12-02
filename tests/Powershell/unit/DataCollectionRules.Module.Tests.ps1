@@ -117,20 +117,28 @@ Describe 'Set-DataCollectionRules reads the module templates and refuses an inco
         Should -Invoke New-AzDataCollectionRule -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
-    It 'creates a Security rule from a template that names a location and a resource group' {
+    # Each type's template is complete and carries its own stream, so a rule built from the wrong
+    # key (or from the other type) is refused or carries the other stream.
+    It 'creates a <RuleType> rule from a template that names a location and a resource group' -ForEach @(
+        @{ RuleType = 'Security'; Stream = 'Microsoft-SecurityEvent' }
+        @{ RuleType = 'Performance'; Stream = 'Microsoft-Perf' }
+    ) {
         $root = Join-Path $TestDrive 'config-full'
         New-Item -ItemType Directory -Path $root -Force | Out-Null
         # 'dataSources' is an empty object: present, so the rule is not refused for it.
-        Set-Content -Path (Join-Path $root 'dcr-templates.json') -Value '{"templates":{"security":{"location":"eastus","resourceGroup":"rg-pr48","dataSources":{},"streams":["Microsoft-SecurityEvent"],"destinations":{}}}}'
+        Set-Content -Path (Join-Path $root 'dcr-templates.json') -Value '{"templates":{"security":{"location":"eastus","resourceGroup":"rg-pr48","dataSources":{},"streams":["Microsoft-SecurityEvent"],"destinations":{}},"performance":{"location":"eastus","resourceGroup":"rg-pr48","dataSources":{},"streams":["Microsoft-Perf"],"destinations":{}}}}'
 
         $out = @(Invoke-WithConfigRoot -Path $root -Call {
-                InModuleScope $script:ModuleName { Set-DataCollectionRules -ServerName 'SRV-01.invalid' -WorkspaceId 'ws-pr48' -RuleType Security -Confirm:$false 3>$null }
+                InModuleScope $script:ModuleName -Parameters @{ RuleType = $RuleType } {
+                    param($RuleType)
+                    Set-DataCollectionRules -ServerName 'SRV-01.invalid' -WorkspaceId 'ws-pr48' -RuleType $RuleType -Confirm:$false 3>$null
+                }
             })
         $out.Count | Should -Be 1
         $out[0].Status | Should -BeExactly 'Success'
         Should -Invoke New-AzDataCollectionRule -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
             $Location -eq 'eastus' -and $ResourceGroupName -eq 'rg-pr48' -and
-            @($DataFlow).Count -eq 1 -and @($DataFlow)[0].Streams -contains 'Microsoft-SecurityEvent'
+            @($DataFlow).Count -eq 1 -and (@(@($DataFlow)[0].Streams) -join ',') -eq $Stream
         }
         Should -Invoke New-AzDataCollectionRuleAssociation -ModuleName $script:ModuleName -Times 1 -Exactly
         Should -Invoke Test-DataCollectionRule -ModuleName $script:ModuleName -Times 1 -Exactly
@@ -276,7 +284,7 @@ Describe 'Install-AMAExtension passes its rules as a Custom configuration (AR-11
         Should -Invoke Set-AzVMExtension -ModuleName $script:ModuleName -Times 1 -Exactly
     }
 
-    It 'records the rule step as not run under -WhatIf, while the extension install still runs' {
+    It 'records the rule step as not run under -WhatIf, while the stubbed extension call is still made (Install-AMAExtension has no ShouldProcess, S8.2)' {
         # Install-AMAExtension has no -WhatIf of its own (S8.2, outside this card), so the
         # preference reaches Set-DataCollectionRules only through the caller's scope.
         $out = @(InModuleScope $script:ModuleName -Parameters @{ Cfg = (New-FullRuleConfig) } {

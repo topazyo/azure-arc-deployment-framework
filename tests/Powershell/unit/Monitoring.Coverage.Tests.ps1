@@ -653,7 +653,7 @@ Describe 'Set-DataCollectionRules.ps1 Coverage' {
         Mock Test-DataCollectionRule { @{ Success = $true } }
     }
 
-    It 'returns result object when WhatIf is used' {
+    It 'refuses the default Security rule under WhatIf' {
         $result = Set-DataCollectionRules -ServerName 'TEST-SRV' -WorkspaceId 'ws-1' -WhatIf
         $result.Status | Should -BeExactly 'Failed'
         $result.Error | Should -BeExactly "Data collection rule configuration for RuleType 'Security' is missing: location, resourceGroup, dataSources."
