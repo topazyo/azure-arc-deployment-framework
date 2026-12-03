@@ -27,14 +27,23 @@ function Set-DataCollectionRules {
     process {
         try {
             if (-not $defaultConfigs -and $RuleType -ne 'Custom') {
-                $defaultConfigs = Get-Content ".\Config\dcr-templates.json" | ConvertFrom-Json
+                # The templates ship in the module's config root, not the caller's working directory (AR-49).
+                $templatePath = Join-Path $script:ConfigPath 'dcr-templates.json'
+                $defaultConfigs = Get-Content -LiteralPath $templatePath -Raw -ErrorAction Stop | ConvertFrom-Json
             }
 
-            # Select base configuration
+            # Select base configuration. The template file keeps each type under 'templates' (AR-49).
             $baseConfig = switch ($RuleType) {
-                'Security' { $defaultConfigs.security }
-                'Performance' { $defaultConfigs.performance }
+                'Security' { $defaultConfigs.templates.security }
+                'Performance' { $defaultConfigs.templates.performance }
                 'Custom' { $CustomConfig }
+            }
+
+            # A rule needs a location, a resource group and data sources; no shipped template names
+            # a location or a resource group. Refuse before any Azure call (AR-49).
+            $missing = @('location', 'resourceGroup', 'dataSources' | Where-Object { -not (Test-DcrConfigField -Config $baseConfig -Name $_) })
+            if ($missing.Count -gt 0) {
+                throw "Data collection rule configuration for RuleType '$RuleType' is missing: $($missing -join ', ')."
             }
 
             # Create DCR
@@ -102,17 +111,15 @@ function Set-DataCollectionRules {
                 $dcrParams.DestinationLogAnalytic = $logAnalyticsDestinations
             }
 
-            $dataFlows = if ($streams.Count -gt 0) {
-                @(
+            # @() keeps an empty result an empty array; a bare 'else { @() }' assigned $null (AR-112).
+            $dataFlows = @(
+                if ($streams.Count -gt 0) {
                     [PSCustomObject]@{
                         Streams = $streams
                         Destinations = @('LA-Destination')
                     }
-                )
-            }
-            else {
-                @()
-            }
+                }
+            )
 
             if ($dataFlows.Count -gt 0) {
                 if ($dcrParameterNames -contains 'DataFlows') {
@@ -163,6 +170,33 @@ function Set-DataCollectionRules {
     end {
         return [PSCustomObject]$dcrState
     }
+}
+
+function Test-DcrConfigField {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter()][object]$Config, [Parameter(Mandatory)][string]$Name)
+
+    if ($null -eq $Config) {
+        return $false
+    }
+
+    if ($Config -is [System.Collections.IDictionary]) {
+        if (-not $Config.Contains($Name)) {
+            return $false
+        }
+        $value = $Config[$Name]
+    }
+    else {
+        $property = $Config.PSObject.Properties[$Name]
+        if ($null -eq $property) {
+            return $false
+        }
+        $value = $property.Value
+    }
+
+    # Blank means a whitespace string only: an empty table or array of data sources is present.
+    return -not ($null -eq $value -or ($value -is [string] -and [string]::IsNullOrWhiteSpace($value)))
 }
 
 function ConvertTo-ArraySafe {
