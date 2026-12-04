@@ -252,17 +252,17 @@ def check_c4(doc: Doc) -> list[str]:
 
 
 def call_text(text: str, end: int) -> str:
-    """The rest of the call that starts before ``end``, with nested (...) and {...} blanked."""
+    """The rest of the call that starts before ``end``, with comments and nested (...) and {...} blanked."""
     rest = mask_powershell(text)[end:]
-    while (blanked := re.sub(r"\([^()]*\)|\{[^{}]*\}", lambda m: "\0" * len(m.group()), rest)) != rest:
+    while (blanked := re.sub(r"\([^()]*\)|\{[^{}]*\}", lambda m: " " * len(m.group()), rest)) != rest:
         rest = blanked
     rest = re.split(r"[\n|;})]", rest)[0]
-    return "".join(" " if mask == "\0" else char for char, mask in zip(text[end:], rest))
+    return "".join(" " if mask == " " else char for char, mask in zip(text[end:], rest))
 
 
 # `-Parameter`: `A` or `B` in prose, and Parameter = 'A' in a splatted hashtable.
 _DOCUMENTED_VALUES = re.compile(
-    r"""(?:`-(\w+)`:\s*|(?:^|[;{])\s*(\w+)\s*=\s*)((?:(?:,|\s|or\b)*[`'"][\w.-]+[`'"])+)"""
+    r"""(?:`-(\w+)`:\s*|(?:^|[;{])\s*(\w+)\s*=\s*)((?:(?:,|\s|or\b)*[`'"]\w[\w.-]*[`'"])+)"""
 )
 
 
@@ -474,8 +474,9 @@ CONTROLS: dict[str, tuple[str, str, list[tuple[int, str]]]] = {
             "Get-PredictiveInsights -AnalysisType $x; Get-Other -AnalysisType Nope",
             "Get-PredictiveInsights -ServerName (Get-Other -AnalysisType Nope)",
             "$p = @{ AnalysisType = 'Health'; ServerName = 'Nope' }",
+            "Get-PredictiveInsights -ServerName x # -AnalysisType defaults to Full",
         )
-        + "\n`-AnalysisType`: `Full`, `Health` or `Failure`. `-ServerName`: `Nope`",
+        + "\n`-AnalysisType`: `Full`, `Health` or `Failure`, `-ServerName`: `Nope`",
         [],
     ),
     "c6-indented-fence": ("C6", "1. x\n   ```python\n   import os\n   ```", []),
