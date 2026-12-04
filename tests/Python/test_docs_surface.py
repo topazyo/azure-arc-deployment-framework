@@ -14,6 +14,7 @@ import ast
 import json
 import re
 import subprocess
+import textwrap
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -67,6 +68,8 @@ def parse_doc(path: str, text: str) -> Doc:
     current: Fence | None = None
     for number, line in enumerate(text.splitlines(), 1):
         marker = re.match(r"\s*```\s*([\w-]*)", line)
+        if marker and marker.group(1) and current is not None:
+            raise ValueError(f"{path}:{number}: fence opened inside the fence from line {current.line - 1}")
         if marker and current is None:
             current = Fence(marker.group(1).lower(), number + 1, "")
             doc.fences.append(current)
@@ -76,6 +79,8 @@ def parse_doc(path: str, text: str) -> Doc:
             current.text += line + "\n"
         else:
             doc.prose.append((number, line))
+    if current is not None:
+        raise ValueError(f"{path}:{current.line - 1}: fence never closed")
     return doc
 
 
@@ -246,17 +251,39 @@ def check_c4(doc: Doc) -> list[str]:
     return problems
 
 
+def call_text(text: str, end: int) -> str:
+    """The rest of the call that starts before ``end``, with nested (...) and {...} blanked."""
+    rest = mask_powershell(text)[end:]
+    while (blanked := re.sub(r"\([^()]*\)|\{[^{}]*\}", lambda m: "\0" * len(m.group()), rest)) != rest:
+        rest = blanked
+    rest = re.split(r"[\n|;})]", rest)[0]
+    return "".join(" " if mask == "\0" else char for char, mask in zip(text[end:], rest))
+
+
+# `-Parameter`: `A` or `B` in prose, and Parameter = 'A' in a splatted hashtable.
+_DOCUMENTED_VALUES = re.compile(
+    r"""(?:`-(\w+)`:\s*|(?:^|[;{])\s*(\w+)\s*=\s*)((?:(?:,|\s|or\b)*[`'"][\w.-]+[`'"])+)"""
+)
+
+
 def check_c5(doc: Doc) -> list[str]:
     problems = []
     for fence in doc.fences_in("powershell", "ps1", "pwsh"):
-        masked = mask_powershell(fence.text)
         for offset, name, end in powershell_commands(fence.text):
-            stop = re.compile(r"[\n|;})]").search(masked, end)
-            call = fence.text[end:stop.start() if stop else len(masked)]
-            for parameter, value in re.findall(r"""-(\w+)[\s:]+['"]?([\w.-]+)""", call):
+            for parameter, value in re.findall(r"""-(\w+)[\s:]+['"]?(\w[\w.-]*)""", call_text(fence.text, end)):
                 allowed = validate_sets().get((name.lower(), parameter.lower()))
                 if allowed is not None and value.lower() not in allowed:
                     problems.append(f"{doc.path}:{fence.line + offset}: C5 {name} -{parameter} rejects {value}")
+    by_parameter: dict[str, frozenset[str]] = {}
+    for (_, parameter), allowed in validate_sets().items():
+        by_parameter[parameter] = by_parameter.get(parameter, frozenset()) | allowed
+    for line, text in enumerate(doc.text.splitlines(), 1):
+        for match in _DOCUMENTED_VALUES.finditer(text):
+            parameter = match.group(1) or match.group(2)
+            allowed = by_parameter.get(parameter.lower())
+            for value in re.findall(r"""[`'"]([\w.-]+)[`'"]""", match.group(3)):
+                if allowed is not None and value.lower() not in allowed:
+                    problems.append(f"{doc.path}:{line}: C5 -{parameter} rejects {value}")
     return problems
 
 
@@ -268,7 +295,7 @@ def check_c6(doc: Doc) -> list[str]:
     ]
     for fence in doc.fences_in("python", "py"):
         try:
-            tree = ast.parse(fence.text)
+            tree = ast.parse(textwrap.dedent(fence.text))
         except SyntaxError as error:
             problems.append(f"{doc.path}:{fence.line + (error.lineno or 1) - 1}: C6 {error.msg}")
             continue
@@ -276,7 +303,7 @@ def check_c6(doc: Doc) -> list[str]:
             (message.lineno, message.message % message.message_args)
             for message in pyflakes_checker.Checker(tree).messages
             if not isinstance(message, pyflakes_messages.UnusedImport)
-            and not set(map(str, message.message_args)) & set(ALLOWLIST["python_placeholders"])
+            and not set(map(str, message.message_args)) & set(ALLOWLIST["python_placeholders"].get(doc.path, {}))
         ]
         for node in ast.walk(tree):
             modules = [alias.name for alias in node.names] if isinstance(node, ast.Import) else []
@@ -325,9 +352,11 @@ def check_c8(doc: Doc) -> list[str]:
     finder = powershell_sources()["src/Powershell/remediation/Find-IssuePatterns.ps1"]
     operators = set(re.findall(r'(?m)^\s*"(\w+)"\s*\{', finder.split("switch ($operator)")[1]))
     problems, names = [], set()
+    if not re.search(r"Location:\s*`?[\w./-]+\.json", doc.text):
+        problems.append(f"{doc.path}:1: C8 no fixture Location to check against")
     for number, line in doc.prose:
         location = re.search(r"Location:\s*`?([\w./-]+\.json)", line)
-        if line.startswith("#"):
+        if line.startswith("## "):
             names = set()
         elif location:
             names = set(json_names(json.loads((REPO_ROOT / location.group(1)).read_text(encoding="utf-8"))))
@@ -425,16 +454,32 @@ CONTROLS: dict[str, tuple[str, str, list[tuple[int, str]]]] = {
         fenced("powershell", "Get-PredictiveInsights -ServerName x `", "  -AnalysisType 'Nope'"),
         [(2, "Nope")],
     ),
+    "c5-after-switch": (
+        "C5",
+        fenced("powershell", "Get-PredictiveInsights -Verbose -AnalysisType Nope"),
+        [(2, "Nope")],
+    ),
+    "c5-after-group": (
+        "C5",
+        fenced("powershell", "Get-PredictiveInsights -ServerName (Get-Content x | Select -First 1) -AnalysisType Nope"),
+        [(2, "Nope")],
+    ),
+    "c5-prose": ("C5", "* `-AnalysisType`: `Full` or `Nope`; runs.", [(1, "Nope")]),
+    "c5-splat": ("C5", fenced("powershell", "$p = @{", "  AnalysisType = 'Nope'", "}"), [(3, "Nope")]),
     "c5-allowed": (
         "C5",
         fenced(
             "powershell",
             'Get-PredictiveInsights -AnalysisType "full"',
             "Get-PredictiveInsights -AnalysisType $x; Get-Other -AnalysisType Nope",
-        ),
+            "Get-PredictiveInsights -ServerName (Get-Other -AnalysisType Nope)",
+            "$p = @{ AnalysisType = 'Health'; ServerName = 'Nope' }",
+        )
+        + "\n`-AnalysisType`: `Full`, `Health` or `Failure`. `-ServerName`: `Nope`",
         [],
     ),
-    "c6-undefined": ("C6", fenced("python", "import os", "x: Any = 1", "function_under_test()"), [(3, "Any")]),
+    "c6-indented-fence": ("C6", "1. x\n   ```python\n   import os\n   ```", []),
+    "c6-undefined": ("C6", fenced("python", "import os", "x: Any = 1"), [(3, "Any")]),
     "c6-module": (
         "C6",
         fenced(
@@ -464,9 +509,10 @@ CONTROLS: dict[str, tuple[str, str, list[tuple[int, str]]]] = {
     "c7-comment": ("C7", fenced("python", "# If 'no_such_key' is true, 'is_healthy' is set"), [(2, "no_such_key")]),
     "c8-missing": (
         "C8",
-        FIXTURE + "- `patterns`\n- `MatchAll` or `Equals`\n- `AppliesToId`",
-        [(2, "patterns"), (3, "MatchAll"), (4, "AppliesToId")],
+        FIXTURE + "- `patterns`\n### Shape\n- `MatchAll` or `Equals`\n- `AppliesToId`",
+        [(2, "patterns"), (4, "MatchAll"), (5, "AppliesToId")],
     ),
+    "c8-no-location": ("C8", "- `issuePatterns`", [(1, "Location")]),
     "c8-allowed": (
         "C8",
         "`Before`\n" + FIXTURE + "- `issuePatterns` `High` `MatchesRegex` `Find-IssuePatterns`\n## Next\n`After`",
@@ -492,6 +538,19 @@ def test_doc_commands_apply_to_that_doc_only() -> None:
     text = fenced("powershell", "Test-Function")
     assert check_c1(parse_doc("CONTRIBUTING.md", text)) == []
     assert len(check_c1(parse_doc("README.md", text))) == 1
+
+
+def test_python_placeholders_apply_to_that_doc_only() -> None:
+    text = fenced("python", "function_under_test()")
+    assert check_c6(parse_doc("CONTRIBUTING.md", text)) == []
+    assert len(check_c6(parse_doc("README.md", text))) == 1
+
+
+def test_unbalanced_fences_raise() -> None:
+    with pytest.raises(ValueError, match=r"^docs/control\.md:2: fence opened inside"):
+        parse_doc("docs/control.md", "```\n```powershell\nGet-Fake\n```")
+    with pytest.raises(ValueError, match=r"^docs/control\.md:1: fence never closed"):
+        parse_doc("docs/control.md", "```powershell\nGet-Fake")
 
 
 def test_script_is_one_powershell_fence() -> None:
