@@ -1,0 +1,39 @@
+{
+  "commands": [
+    "Connect-AzAccount",
+    "ConvertFrom-Json",
+    "Format-List",
+    "Get-Command",
+    "Get-Content",
+    "Import-Module",
+    "Install-Module",
+    "Invoke-Pester",
+    "Invoke-ScriptAnalyzer",
+    "New-Guid",
+    "Read-Host",
+    "Remove-Item",
+    "Remove-Module",
+    "Set-ExecutionPolicy",
+    "Start-Transcript",
+    "Uninstall-Module",
+    "Write-Error",
+    "Write-Host"
+  ],
+  "doc_commands": {
+    "CONTRIBUTING.md": {
+      "Test-Function": "placeholder in the Pester template"
+    }
+  },
+  "paths": {
+    "src/Python/models_placeholder": "default --modeldir of invoke_ai_engine.py; created by the user, never tracked"
+  },
+  "python_placeholders": {
+    "CONTRIBUTING.md": {
+      "function_under_test": "placeholder in the pytest template",
+      "expected": "placeholder in the pytest template"
+    }
+  },
+  "config_keys": {
+    "is_healthy": "example target column in docs/Model-Training.md, not a config key"
+  }
+}
