@@ -11,7 +11,8 @@ impact scores, and returns issues prioritized for operator review.
 Collected troubleshooting phases to analyze.
 
 .PARAMETER ConfigPath
-Pattern definition file used during analysis.
+Pattern definition file used during analysis. Defaults to analysis-patterns.json in the module's
+config folder (installed or repository layout).
 
 .OUTPUTS
 PSCustomObject
@@ -22,10 +23,19 @@ function Invoke-TroubleshootingAnalysis {
         [Parameter(Mandatory)]
         [array]$Data,
         [Parameter()]
-        [string]$ConfigPath = (Join-Path $PSScriptRoot '..\..\config\analysis-patterns.json')
+        [string]$ConfigPath
     )
 
     begin {
+        # Unbound, the patterns file comes from the config folder the module resolved for its
+        # installed or repository layout (AR-23); this file dot-sourced on its own reads the
+        # repository's src\config.
+        if (-not $PSBoundParameters.ContainsKey('ConfigPath')) {
+            $configRoot = Get-Variable -Name ConfigPath -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+            if (-not $configRoot) { $configRoot = Join-Path $PSScriptRoot '..\..\config' }
+            $ConfigPath = Join-Path $configRoot 'analysis-patterns.json'
+        }
+
         $analysisResults = @{
             Timestamp = Get-Date
             Issues = @()

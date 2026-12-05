@@ -172,9 +172,11 @@ Function Start-AIRemediationWorkflow {
 
         $enginePath = $AIEngineScriptPath
         if (-not $enginePath) {
-            $basePath = $PSScriptRoot
-            $enginePath = Join-Path $basePath "../../Python/invoke_ai_engine.py"
-            $enginePath = [System.IO.Path]::GetFullPath($enginePath)
+            # The module sets PythonRoot for its installed or repository layout (AR-23). This file
+            # dot-sourced on its own falls back to the repository's src\Python beside it.
+            $pythonRoot = Get-Variable -Name PythonRoot -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+            if (-not $pythonRoot) { $pythonRoot = Join-Path $PSScriptRoot '..\..\Python' }
+            $enginePath = [System.IO.Path]::GetFullPath((Join-Path $pythonRoot 'invoke_ai_engine.py'))
         }
 
         if (-not (Test-Path $enginePath -PathType Leaf)) {

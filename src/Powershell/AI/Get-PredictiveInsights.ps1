@@ -144,13 +144,11 @@ function Get-PredictiveInsights {
             }
         }
         else {
-            # Try to determine script path relative to this script's location
-            # $PSScriptRoot is the directory of the script being run.
-            # Navigate up to 'src' and then down to 'Python/invoke_ai_engine.py'
-            $basePath = $PSScriptRoot
-            # Assuming this script is in src/Powershell/AI/
-            $aiEngineScript = Join-Path $basePath "../../Python/invoke_ai_engine.py"
-            $aiEngineScript = [System.IO.Path]::GetFullPath($aiEngineScript) # Resolve relative path
+            # The module sets PythonRoot for its installed or repository layout (AR-23). This file
+            # dot-sourced on its own falls back to the repository's src\Python beside it.
+            $pythonRoot = Get-Variable -Name PythonRoot -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+            if (-not $pythonRoot) { $pythonRoot = Join-Path $PSScriptRoot '..\..\Python' }
+            $aiEngineScript = [System.IO.Path]::GetFullPath((Join-Path $pythonRoot 'invoke_ai_engine.py'))
 
             if (-not (Test-Path $aiEngineScript)) {
                 Write-PredictiveInsightsLog -Message "AI Engine script 'invoke_ai_engine.py' not found at '$aiEngineScript'. Please specify correct path via -ScriptPath." `
