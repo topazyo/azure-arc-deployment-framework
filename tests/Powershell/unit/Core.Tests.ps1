@@ -93,6 +93,8 @@ Describe 'Test-ArcPrerequisites' {
         }
 
         Mock Test-OSCompatibility -ModuleName $script:ModuleName -MockWith { return $true }
+        # These two mocks replace the module's unimplemented stubs; the real call is pinned in
+        # Prerequisites.Module.Tests.ps1 (AR-32, KnownDefect until AR-06 is fixed by PR-33).
         Mock Test-TLSConfiguration -ModuleName $script:ModuleName -MockWith { return @{ Success = $true; Version = 'TLS1.2' } }
         Mock Test-LAWorkspace -ModuleName $script:ModuleName -MockWith { return @{ Success = $true; Details = 'Mock workspace OK' } }
 
