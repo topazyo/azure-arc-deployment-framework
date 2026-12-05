@@ -49,14 +49,14 @@ BeforeAll {
     # Every row starts without the AI test hooks; AI.Integration.Tests.ps1 leaves
     # ARC_AI_FORCE_MOCKS set. Save the caller's values and put them back in AfterAll.
     $script:SavedEnv = @{}
-    foreach ($name in 'ARC_AI_FORCE_MOCKS', 'ARC_AI_FORCE_PYTHON_FAIL', 'PATH') {
-        $script:SavedEnv[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+    foreach ($envName in 'ARC_AI_FORCE_MOCKS', 'ARC_AI_FORCE_PYTHON_FAIL', 'PATH') {
+        $script:SavedEnv[$envName] = [Environment]::GetEnvironmentVariable($envName, 'Process')
     }
 }
 
 AfterAll {
-    foreach ($name in $script:SavedEnv.Keys) {
-        [Environment]::SetEnvironmentVariable($name, $script:SavedEnv[$name], 'Process')
+    foreach ($envName in $script:SavedEnv.Keys) {
+        [Environment]::SetEnvironmentVariable($envName, $script:SavedEnv[$envName], 'Process')
     }
 }
 
@@ -134,8 +134,8 @@ Describe 'ConvertTo-NativeArgumentString' {
 
 Describe 'Get-PredictiveInsights: native argument passing' {
     BeforeEach {
-        foreach ($name in 'ARC_AI_FORCE_MOCKS', 'ARC_AI_FORCE_PYTHON_FAIL') {
-            [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+        foreach ($envName in 'ARC_AI_FORCE_MOCKS', 'ARC_AI_FORCE_PYTHON_FAIL') {
+            [Environment]::SetEnvironmentVariable($envName, $null, 'Process')
         }
         $common = @{
             PythonExecutable = $script:Python
@@ -212,8 +212,8 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
     }
 
     BeforeEach {
-        foreach ($name in 'ARC_AI_FORCE_MOCKS', 'ARC_AI_FORCE_PYTHON_FAIL') {
-            [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+        foreach ($envName in 'ARC_AI_FORCE_MOCKS', 'ARC_AI_FORCE_PYTHON_FAIL') {
+            [Environment]::SetEnvironmentVariable($envName, $null, 'Process')
         }
         [Environment]::SetEnvironmentVariable('PATH', $script:SavedEnv['PATH'], 'Process')
         Remove-Item -LiteralPath $script:Marker -ErrorAction SilentlyContinue
