@@ -93,12 +93,28 @@ function Test-ArcPrerequisites {
                 Required = $true
             }
 
-            # PowerShell Version
-            $psVersion = if ($useTestData) { [version]'5.1.0' } else { Invoke-Command -ComputerName $ServerName -ScriptBlock { $PSVersionTable.PSVersion } }
+            # PowerShell Version: a host that cannot be reached, or an answer without a
+            # version, fails this check instead of stopping the ones after it.
+            $psVersion = $null
+            if ($useTestData) {
+                $psVersion = [version]'5.1.0'
+            } else {
+                try {
+                    $psVersion = Invoke-Command -ComputerName $ServerName -ScriptBlock { $PSVersionTable.PSVersion } -ErrorAction Stop |
+                        Select-Object -First 1
+                } catch {
+                    Write-Verbose "PowerShell version probe on $ServerName failed: $($_.Exception.Message)"
+                    $psVersion = $null
+                }
+            }
+            $psMajor = $null
+            if ($null -ne $psVersion -and $psVersion.PSObject.Properties.Name -contains 'Major') {
+                $psMajor = $psVersion.Major
+            }
             $results.Checks += @{
                 Component = "PowerShell"
-                Status = $psVersion.Major -ge 5
-                Details = "Version $psVersion"
+                Status = ($null -ne $psMajor) -and ($psMajor -ge 5)
+                Details = if ($null -ne $psMajor) { "Version $psVersion" } else { 'Version not detected' }
                 Required = $true
             }
 
@@ -107,7 +123,7 @@ function Test-ArcPrerequisites {
             $results.Checks += @{
                 Component = "TLS"
                 Status = $tlsCheck.Success
-                Details = $tlsCheck.Version
+                Details = $tlsCheck.Details
                 Required = $true
             }
 
@@ -218,6 +234,10 @@ function Test-ArcPrerequisites {
             # Overall Status
             $failedRequired = @($results.Checks | Where-Object { $_.Required -and -not $_.Status })
             $results.Success = $failedRequired.Count -eq 0
+            if ($failedRequired.Count -gt 0) {
+                # Callers such as Deploy-ArcAgent report Error when Success is false.
+                $results.Error = "Required prerequisite checks failed: $(($failedRequired | ForEach-Object { $_.Component }) -join ', ')"
+            }
         }
         catch {
             $results.Success = $false
