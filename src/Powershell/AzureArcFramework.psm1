@@ -279,30 +279,6 @@ if (-not (Get-Command -Name 'Test-OSCompatibility' -ErrorAction SilentlyContinue
     }
 }
 
-if (-not (Get-Command -Name 'Test-TLSConfiguration' -ErrorAction SilentlyContinue)) {
-    function Test-TLSConfiguration {
-        [CmdletBinding()]
-        param(
-            [Parameter(Mandatory)]
-            [string]$ServerName
-        )
-
-        throw 'Test-TLSConfiguration is not implemented.'
-    }
-}
-
-if (-not (Get-Command -Name 'Test-LAWorkspace' -ErrorAction SilentlyContinue)) {
-    function Test-LAWorkspace {
-        [CmdletBinding()]
-        param(
-            [Parameter(Mandatory)]
-            [string]$WorkspaceId
-        )
-
-        throw 'Test-LAWorkspace is not implemented.'
-    }
-}
-
 if (-not (Get-Command -Name 'Test-AMAConnectivity' -ErrorAction SilentlyContinue)) {
     function Test-AMAConnectivity {
         [CmdletBinding()]
