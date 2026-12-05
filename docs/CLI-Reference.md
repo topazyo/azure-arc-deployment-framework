@@ -36,7 +36,7 @@ python invoke_ai_engine.py --servername <name> [options]
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `--analysistype` | choice | `Full` | Type of analysis: `Full`, `Health`, `Failure`, `Anomaly` |
-| `--serverdatajson` | JSON string | `{}` | Server telemetry data as JSON string |
+| `--serverdatajson` | JSON string | None | Server telemetry data as JSON string |
 | `--remediationoutcomejson` | JSON string | None | Feedback from remediation actions for learning |
 | `--configpath` | path | `src/config/ai_config.json` | Path to AI configuration file |
 | `--modeldir` | path | `src/Python/models_placeholder` | Directory containing model artifacts |
@@ -75,7 +75,7 @@ python invoke_ai_engine.py --servername <name> [options]
 ```
 
 **Notes:**
-- `server_name_id` is strongly recommended but not strictly required
+- `server_name_id` is required. Without `--serverdatajson`, the engine uses the `--servername` value
 - `timestamp` should be ISO 8601 format
 - Metric values should be normalized (0.0-1.0) for percentages
 - Extra fields are tolerated for forward compatibility
@@ -134,14 +134,20 @@ python invoke_ai_engine.py --servername <name> [options]
 
 #### Error Response (stderr)
 
+```bash
+python invoke_ai_engine.py --servername "server-001" --configpath "missing.json"
+```
+
 ```json
 {
-  "error": "ConfigurationError",
-  "message": "Configuration file not found at /path/to/config.json",
+  "error": "FileNotFoundError",
+  "message": "Configuration file not found at: /path/to/missing.json",
   "timestamp": "2024-01-15T10:30:15.123456",
   "details": {
-    "config_path": "/path/to/config.json"
-  }
+    "config_path": "/path/to/missing.json"
+  },
+  "input_servername": "server-001",
+  "input_analysistype": "Full"
 }
 ```
 
@@ -163,7 +169,7 @@ python invoke_ai_engine.py --servername "prod-server-01"
 python invoke_ai_engine.py \
   --servername "prod-server-01" \
   --analysistype Full \
-  --serverdatajson '{"cpu_usage": 0.75, "memory_usage": 0.60}'
+  --serverdatajson '{"server_name_id": "prod-server-01", "cpu_usage": 0.75, "memory_usage": 0.60}'
 
 # Custom config and model directory
 python invoke_ai_engine.py \
@@ -243,11 +249,20 @@ python run_predictor.py --server-name <name> --telemetrydatajson <json> [options
 
 #### Error Response (stdout)
 
+```bash
+python run_predictor.py --server-name "server-001" --model-dir "missing" --telemetrydatajson '{"cpu_usage": 0.75}'
+```
+
 ```json
 {
-  "error": "Model artifacts not found",
-  "model_dir": "/path/to/models",
-  "details": "Missing health_prediction_model.pkl"
+  "error": "ModelError",
+  "message": "Model directory is empty or does not exist",
+  "timestamp": "2024-01-15T10:30:15.123456",
+  "details": {
+    "model_dir": "/path/to/missing"
+  },
+  "input_servername": "server-001",
+  "input_analysistype": "Full"
 }
 ```
 
@@ -256,7 +271,8 @@ python run_predictor.py --server-name <name> --telemetrydatajson <json> [options
 | Code | Meaning |
 |------|---------|
 | 0 | Success (includes structured error with "error" field) |
-| 1 | Fatal error or argument parsing error |
+| 1 | Unhandled Python error (traceback on stderr) |
+| 2 | Argument parsing error (missing or unknown option, invalid choice) |
 
 ### Examples
 
@@ -280,7 +296,7 @@ python run_predictor.py \
 
 ### Get-PredictiveInsights
 
-**Location:** `src/Powershell/Predictive/Get-PredictiveInsights.ps1`
+**Location:** `src/Powershell/AI/Get-PredictiveInsights.ps1`
 
 **Purpose:** PowerShell wrapper that calls `invoke_ai_engine.py` and returns structured results.
 

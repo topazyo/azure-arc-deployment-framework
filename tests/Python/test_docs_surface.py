@@ -1,7 +1,7 @@
 """Static checks that the docs only name commands, flags, paths and keys that exist.
 
-Nothing in a doc is executed. ``CHECKED_DOCS`` starts empty: the change that corrects a
-doc enrols it here with the rules it must satisfy from then on.
+Nothing in a doc is executed. The change that corrects a doc enrols it in ``CHECKED_DOCS``
+with the rules it must satisfy from then on.
 
 C1 PowerShell commands      C2 bash continuations in PowerShell   C3 Python CLI flags
 C4 repository paths         C5 ValidateSet literals               C6 python fences, edit residue
@@ -30,7 +30,9 @@ ALLOWLIST = json.loads(
 )
 
 # Doc path -> rule ids it must satisfy, for example {"docs/Usage.md": ("C1",)}.
-CHECKED_DOCS: dict[str, tuple[str, ...]] = {}
+CHECKED_DOCS: dict[str, tuple[str, ...]] = {
+    "docs/CLI-Reference.md": ("C1", "C2", "C3", "C4", "C5", "C6"),
+}
 
 VERB_NOUN = r"[A-Z][A-Za-z]*-[A-Z]\w*"
 CLI_SCRIPTS = ("invoke_ai_engine.py", "run_predictor.py")
