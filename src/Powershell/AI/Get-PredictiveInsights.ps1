@@ -15,7 +15,10 @@ Target server name passed to the Python AI engine.
 Analysis mode to request from the AI engine.
 
 .PARAMETER PythonExecutable
-Python executable to use for the subprocess invocation.
+Python executable to use for the subprocess invocation. A name that resolves to a .bat or
+.cmd file (for example a pyenv-win shim) is refused, because cmd.exe does not honour the
+argument quoting; pass the path of python.exe instead. A name found on PATH is launched by
+the full path it resolved to.
 
 .PARAMETER ScriptPath
 Optional explicit path to invoke_ai_engine.py.
@@ -100,17 +103,27 @@ function Get-PredictiveInsights {
 
         # CreateProcess starts a .bat or .cmd file through cmd.exe, which does not parse the
         # quoting that ConvertTo-NativeArgumentString applies, so a crafted argument could run
-        # a command. Refuse a batch file before it is started, even for the version probe.
-        function Assert-PythonIsNotBatchFile {
-            param([Parameter(Mandatory)][string]$Name)
+        # a command. Refuse a batch file before it is started, even for the version probe, and
+        # return the file that was checked so that exactly that file is launched. Windows drops
+        # trailing dots and spaces from a file name ('python.bat.' starts python.bat), so the
+        # name is checked with them trimmed, both as given and as resolved.
+        function Resolve-PythonExecutable {
+            param([Parameter(Mandatory)][AllowEmptyString()][string]$Name)
 
+            if ([string]::IsNullOrWhiteSpace($Name)) { return $Name }
             $application = Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue |
                 Select-Object -First 1
-            if ($application -and @('.bat', '.cmd') -contains $application.Extension) {
-                Write-PredictiveInsightsLog -Message "Python executable '$($application.Source)' is a batch file and is refused." `
-                    -Level Error -Component 'Get-PredictiveInsights'
-                throw "Python executable '$($application.Source)' is a batch file; cmd.exe does not honour the argument quoting, so pass the path of python.exe."
+            $candidates = @($Name)
+            if ($application) { $candidates += $application.Source }
+            foreach ($candidate in $candidates) {
+                if ($candidate.TrimEnd('.', ' ') -match '\.(bat|cmd)\z') {
+                    Write-PredictiveInsightsLog -Message "Python executable '$candidate' is a batch file and is refused." `
+                        -Level Error -Component 'Get-PredictiveInsights'
+                    throw "Python executable '$candidate' is a batch file; cmd.exe does not honour the argument quoting, so pass the path of python.exe."
+                }
             }
+            if ($application) { return $application.Source }
+            return $Name
         }
 
         Write-Verbose "Starting Get-PredictiveInsights for server '$ServerName' with analysis type '$AnalysisType'."
@@ -143,7 +156,7 @@ function Get-PredictiveInsights {
         # Check for Python executable. Under forced mocks we skip validation unless explicitly forced to fail.
         $pythonFound = $false
         $forcePythonFail = $false
-        Assert-PythonIsNotBatchFile -Name $PythonExecutable
+        $null = Resolve-PythonExecutable -Name $PythonExecutable
 
         if ($env:ARC_AI_FORCE_MOCKS -eq '1') {
             if ($env:ARC_AI_FORCE_PYTHON_FAIL -eq '1') {
@@ -169,7 +182,7 @@ function Get-PredictiveInsights {
             } catch { Write-Verbose "Primary Python probe failed for '$PythonExecutable'." }
 
             if (-not $pythonFound -and $PythonExecutable -eq "python") {
-                Assert-PythonIsNotBatchFile -Name 'python3'
+                $null = Resolve-PythonExecutable -Name 'python3'
                 try {
                     & python3 --version 2>$null | Out-Null
                     if ($? -or $LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) {
@@ -187,6 +200,8 @@ function Get-PredictiveInsights {
             throw "Python executable not found."
         }
         Write-Verbose "Using Python executable '$PythonExecutable'."
+        # The probes above ran the name as given; launch the file the batch check resolved.
+        $pythonLaunchPath = Resolve-PythonExecutable -Name $PythonExecutable
 
         # DEBT-SEC-025: Generate correlation ID if not supplied so PS↔Python calls can be traced
         if ([string]::IsNullOrWhiteSpace($CorrelationId)) {
@@ -234,7 +249,7 @@ function Get-PredictiveInsights {
                 "arc_stderr_${CorrelationId}_${attempt}.txt")
 
             try {
-                $process = Start-Process -FilePath $PythonExecutable -ArgumentList $arguments `
+                $process = Start-Process -FilePath $pythonLaunchPath -ArgumentList $arguments `
                     -NoNewWindow -PassThru `
                     -RedirectStandardOutput $stdOutFile `
                     -RedirectStandardError  $stdErrFile `

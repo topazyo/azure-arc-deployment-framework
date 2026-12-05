@@ -254,15 +254,34 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
         Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
-    It 'accepts a bare name that PATH resolves to python.exe' {
+    It 'refuses a batch file named <Name>' -ForEach @(
+        # Windows drops trailing dots and spaces from a file name, so these start python.bat.
+        @{ Name = 'with a trailing dot'; Given = 'python.bat.'; Shown = 'python.bat.' }
+        @{ Name = 'with a trailing space'; Given = 'python.bat '; Shown = 'python.bat ' }
+        @{ Name = 'without its extension'; Given = 'python'; Shown = 'python.bat' }
+    ) {
+        $exe = Join-Path $script:BinDir $Given
+        { Get-PredictiveInsights -ServerName 'SRV09' -PythonExecutable $exe -ScriptPath $script:Echo } |
+            Should -Throw -ExpectedMessage "Python executable '*$Shown' is a batch file*"
+        Test-Path -LiteralPath $script:Marker | Should -BeFalse
+        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+
+    It 'still reports an empty Python executable as not found' {
+        { Get-PredictiveInsights -ServerName 'SRV10' -PythonExecutable '' -ScriptPath $script:Echo } |
+            Should -Throw -ExpectedMessage 'Python executable not found.'
+        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+
+    It 'launches the full path that a bare python name resolves to' {
         $env:PATH = "$(Split-Path -Parent $script:Python);$env:PATH"
         Mock Start-Process -ModuleName $script:ModuleName { throw 'mocked' }
         $env:ARC_AI_FORCE_MOCKS = '1'
-        $r = Get-PredictiveInsights -ServerName 'SRV08' -PythonExecutable (Split-Path -Leaf $script:Python) -ScriptPath $script:Echo `
-            -CorrelationId 'cid-b5'
+        $bare = [System.IO.Path]::GetFileNameWithoutExtension($script:Python)
+        $r = Get-PredictiveInsights -ServerName 'SRV08' -PythonExecutable $bare -ScriptPath $script:Echo -CorrelationId 'cid-b5'
         $r.PSServerName | Should -BeExactly 'SRV08'
         Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
-            $ArgumentList.Count -eq 1 -and $ArgumentList[0] -clike '* "--servername" "SRV08" *'
+            $FilePath -ceq $script:Python -and $ArgumentList.Count -eq 1 -and $ArgumentList[0] -clike '* "--servername" "SRV08" *'
         }
     }
 }
