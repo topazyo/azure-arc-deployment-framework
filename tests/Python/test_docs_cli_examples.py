@@ -60,7 +60,8 @@ def test_error_example(script: str) -> None:
     stream, sample, done = documented_error(script)
     folder = json.dumps(os.path.realpath(DOC.parent) + os.sep)[1:-1]
     actual = json.loads(getattr(done, stream).replace(folder, "/path/to/"))
-    assert {**actual, "timestamp": sample["timestamp"]} == sample
+    del actual["timestamp"], sample["timestamp"]  # both must have one, but it differs per run
+    assert actual == sample
 
 
 @pytest.mark.parametrize("script", [
@@ -92,8 +93,8 @@ def test_required_fields_are_documented() -> None:
 
 @pytest.mark.parametrize("script", PARSERS)
 def test_none_defaults_are_documented(script: str) -> None:
-    parser = PARSERS[script]()
-    rows = re.findall(r"(?m)^\| `--([\w-]+)` \| [^|]+ \| ([^|]+) \| ", section(script))
+    options = PARSERS[script]()._option_string_actions  # get_default() returns None for unknown options
+    rows = re.findall(r"(?m)^\| `(--[\w-]+)` \| [^|]+ \| ([^|]+) \| ", section(script))
     assert rows
     for option, default in rows:
-        assert (default == "None") == (parser.get_default(option.replace("-", "_")) is None), option
+        assert (default == "None") == (options[option].default is None), option
