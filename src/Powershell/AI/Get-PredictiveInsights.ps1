@@ -111,6 +111,13 @@ function Get-PredictiveInsights {
             param([Parameter(Mandatory)][AllowEmptyString()][string]$Name)
 
             if ([string]::IsNullOrWhiteSpace($Name)) { return $Name }
+            # No Windows file name contains a quote. A quoted name hides its extension from the
+            # check below and from Get-Command, yet Start-Process still starts the file it names.
+            if ($Name.Contains('"')) {
+                Write-PredictiveInsightsLog -Message "Python executable '$Name' contains a double quote and is refused." `
+                    -Level Error -Component 'Get-PredictiveInsights'
+                throw "Python executable '$Name' contains a double quote, which no Windows file name can contain; pass the path of python.exe without quotes."
+            }
             $application = Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue |
                 Select-Object -First 1
             $candidates = @($Name)

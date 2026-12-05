@@ -267,6 +267,17 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
         Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
+    It 'refuses a quoted Python executable path, even under ARC_AI_FORCE_MOCKS' {
+        # Under the forced-mock hook the version probe is skipped, so only this refusal stops a
+        # quoted batch path from reaching Start-Process (probed: the .bat then ran).
+        $env:ARC_AI_FORCE_MOCKS = '1'
+        $exe = '"' + (Join-Path $script:BinDir 'python.bat') + '"'
+        { Get-PredictiveInsights -ServerName 'SRV11' -PythonExecutable $exe -ScriptPath $script:Echo } |
+            Should -Throw -ExpectedMessage "Python executable '*' contains a double quote*"
+        Test-Path -LiteralPath $script:Marker | Should -BeFalse
+        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+
     It 'still reports an empty Python executable as not found' {
         { Get-PredictiveInsights -ServerName 'SRV10' -PythonExecutable '' -ScriptPath $script:Echo } |
             Should -Throw -ExpectedMessage 'Python executable not found.'
