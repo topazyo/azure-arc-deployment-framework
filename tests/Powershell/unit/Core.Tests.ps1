@@ -5,9 +5,6 @@ BeforeAll {
 
     $script:ModuleName = 'AzureArcFramework'
 
-    # Use synthetic prerequisite data to avoid external dependencies during tests
-    $env:ARC_PREREQ_TESTDATA = '1'
-
     # Mock configurations
     $mockConfig = @{
         ServerName = "TEST-SERVER"
@@ -18,6 +15,18 @@ BeforeAll {
 
 Describe 'Test-ArcPrerequisites' {
     BeforeAll {
+        # The OS and disk checks read WMI on every run. Give the module its own Get-WmiObject to
+        # mock, as Prerequisites.Module.Tests.ps1 does, so the -ModuleName mocks below wrap it, not
+        # the host's command (pwsh 7 may have none) or a stub another file left; AfterAll removes
+        # it. Test-ArcPrerequisites runs in the module, so only the -ModuleName mocks apply to it.
+        InModuleScope $script:ModuleName {
+            function script:Get-WmiObject {
+                [CmdletBinding()]
+                param([Parameter(Position = 0)][string]$Class, [string]$ComputerName, [string]$Filter)
+                throw 'Get-WmiObject test stub: mock it.'
+            }
+        }
+
         # Mock system commands
         # Mock for module and global scopes to avoid real WMI calls
         Mock Get-WmiObject -ModuleName $script:ModuleName -MockWith {
@@ -167,6 +176,10 @@ Describe 'Test-ArcPrerequisites' {
     It 'Should include workspace validation when WorkspaceId is provided' {
         $result = Test-ArcPrerequisites -ServerName $mockConfig.ServerName -WorkspaceId $mockConfig.WorkspaceId
         ($result.Checks.Component) | Should -Contain 'LogAnalytics'
+    }
+
+    AfterAll {
+        InModuleScope $script:ModuleName { Remove-Item -Path Function:\Get-WmiObject }
     }
 }
 

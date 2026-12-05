@@ -10,12 +10,6 @@ BeforeAll {
     }
     $global:AzureArcFramework_LogPath = Join-Path $TestDrive 'ArcDiagnostics.log'
 
-    # AR-74: run the real collection path. ARC_DIAG_TESTDATA=1 makes Start-ArcDiagnostics
-    # return canned data without calling any collector (AR-67, removed from src by PR-45),
-    # so clear it for this file and restore the caller's value in AfterAll.
-    $script:SavedDiagTestData = $env:ARC_DIAG_TESTDATA
-    $env:ARC_DIAG_TESTDATA = $null
-
     Import-Module (Join-Path $PSScriptRoot '..\..\..\src\Powershell\AzureArcFramework.psd1') -Force
     . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\core\Start-ArcDiagnostics.ps1')
     # Start-ArcDiagnostics.ps1 no longer carries its own copies of these (PR-38); load the real
@@ -43,8 +37,7 @@ BeforeAll {
 
     # Baseline mocks for every collector, so no test queries the host's services, the
     # \\server\c$ shares or the network (overridden in contexts as needed). The values are
-    # sentinels that differ from the ARC_DIAG_TESTDATA canned data, so the assertions on them
-    # pass only when the collector really ran.
+    # sentinels, so the assertions on them pass only when the collector really ran.
     Mock Get-RemoteServiceStatus { }
     Mock Get-RemoteServiceStatus -ParameterFilter { $Name -eq 'himds' } {
         [PSCustomObject]@{ Name = 'himds'; Status = 'Stopped'; StartType = 'Manual' }
@@ -82,7 +75,6 @@ AfterAll {
             Remove-Variable -Scope Global -Name $name
         }
     }
-    $env:ARC_DIAG_TESTDATA = $script:SavedDiagTestData
 }
 
 Describe 'Start-ArcDiagnostics' {
@@ -314,25 +306,25 @@ Describe 'Start-ArcDiagnostics' {
         }
     }
 
-    # Tests tagged KnownDefect pin a defect and must fail until it is fixed (the CI
-    # KnownDefect step enforces this). Each asserts only its own defect's marker, so any
-    # other failure makes it pass and turns that step red instead of hiding behind the tag.
-    Context 'Known defects' {
-        # KnownDefect AR-67: ARC_DIAG_TESTDATA=1 makes the production function return
-        # canned data. Fixed by PR-45, which must remove the tag and assert the mocked
-        # collector output instead.
-        It 'ignores the ARC_DIAG_TESTDATA test hook' -Tag 'KnownDefect' {
+    # AR-67, fixed by PR-45: ARC_DIAG_TESTDATA=1 used to return canned data ('Arc log 1')
+    # without calling a collector or exporting the report, and end{} then returned nothing.
+    Context 'Removed test hook (AR-67)' {
+        It 'ignores the ARC_DIAG_TESTDATA test hook' {
+            $hookOutput = Join-Path $TestDrive 'hook-run'
+            $savedHook = $env:ARC_DIAG_TESTDATA
             $env:ARC_DIAG_TESTDATA = '1'
             try {
-                $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $TestDrive
+                $result = Start-ArcDiagnostics -ServerName $testServer -OutputPath $hookOutput
             }
             finally {
-                $env:ARC_DIAG_TESTDATA = $null
+                $env:ARC_DIAG_TESTDATA = $savedHook
             }
-            # 'Arc log 1' exists only in the canned data at Start-ArcDiagnostics.ps1:136.
+            @($result).Count | Should -Be 1
+            $result.ArcStatus.Configuration.Version | Should -BeExactly 'mock-arc-config'
             $result.Logs.Arc | Should -Not -Contain 'Arc log 1'
+            @(Get-ChildItem -LiteralPath $hookOutput -Filter 'ArcDiagnostics_*.json').Count | Should -Be 1
+            Should -Invoke Get-ArcAgentConfig -Times 1 -Exactly
         }
-
     }
 
     # AR-11, fixed by PR-38: with the himds service absent, the service query returns nothing;

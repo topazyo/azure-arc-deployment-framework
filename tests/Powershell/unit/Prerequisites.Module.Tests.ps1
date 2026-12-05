@@ -321,6 +321,106 @@ Describe 'Test-ArcPrerequisites in module mode' {
     }
 }
 
+# AR-67 (PR-45): ARC_PREREQ_TESTDATA used to replace the OS, PowerShell and disk reads with
+# canned values, ARC_PREREQ_FAILFAST rethrew a failed WMI read, and ARC_PREREQ_DEBUG wrote the
+# raw WMI objects to %TEMP%. Each row sets one of them; the collectors return sentinels.
+Describe 'Test-ArcPrerequisites ignores the removed ARC_PREREQ_* test hooks (AR-67)' {
+    BeforeEach {
+        Mock Write-Log -ModuleName $script:ModuleName { }
+        Mock Get-WmiObject -ModuleName $script:ModuleName {
+            switch ($Class) {
+                'Win32_OperatingSystem' { [pscustomobject]@{ Version = '10.0.20348'; Caption = 'Sentinel Server 2022' } }
+                'Win32_LogicalDisk' { [pscustomobject]@{ FreeSpace = 2GB } }
+                default { throw "unexpected Get-WmiObject class '$Class'" }
+            }
+        }
+        Mock Invoke-Command -ModuleName $script:ModuleName { throw 'unexpected Invoke-Command: mock it' }
+        Mock Invoke-Command -ModuleName $script:ModuleName -ParameterFilter $script:PsCall { [version]'7.4.1' }
+        Mock Invoke-Command -ModuleName $script:ModuleName -ParameterFilter $script:TlsCall { $script:Healthy }
+        Mock Test-NetConnection -ModuleName $script:ModuleName {
+            [pscustomobject]@{ ComputerName = $ComputerName; TcpTestSucceeded = $true; PingSucceeded = $true }
+        }
+    }
+
+    AfterEach {
+        # Back to this file's cleared state (BeforeAll); AfterAll restores the caller's values.
+        foreach ($name in 'ARC_PREREQ_TESTDATA', 'ARC_PREREQ_FAILFAST', 'ARC_PREREQ_DEBUG') {
+            [Environment]::SetEnvironmentVariable($name, $null)
+        }
+    }
+
+    It 'reads the operating system from WMI with ARC_PREREQ_TESTDATA=1 set' {
+        $env:ARC_PREREQ_TESTDATA = '1'
+
+        $result = Test-ArcPrerequisites -ServerName $script:Server
+
+        $os = @($result.Checks | Where-Object { $_.Component -eq 'OperatingSystem' })
+        $os.Count | Should -Be 1
+        $os[0].Details | Should -BeExactly 'Sentinel Server 2022'
+        $os[0].Details | Should -Not -BeLike '*(Mock)*'
+        Should -Invoke Get-WmiObject -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+            $Class -eq 'Win32_OperatingSystem' -and $ComputerName -eq 'TEST-SRV.invalid'
+        }
+    }
+
+    It 'probes the PowerShell version with ARC_PREREQ_TESTDATA=1 set' {
+        $env:ARC_PREREQ_TESTDATA = '1'
+
+        $result = Test-ArcPrerequisites -ServerName $script:Server
+
+        $ps = @($result.Checks | Where-Object { $_.Component -eq 'PowerShell' })
+        $ps.Count | Should -Be 1
+        $ps[0].Details | Should -BeExactly 'Version 7.4.1'
+        Should -Invoke Invoke-Command -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter $script:PsCall
+    }
+
+    It 'reads the free disk space from WMI with ARC_PREREQ_TESTDATA=1 set' {
+        $env:ARC_PREREQ_TESTDATA = '1'
+
+        $result = Test-ArcPrerequisites -ServerName $script:Server
+
+        $disk = @($result.Checks | Where-Object { $_.Component -eq 'DiskSpace' })
+        $disk.Count | Should -Be 1
+        $disk[0].Status | Should -BeFalse
+        $disk[0].Details | Should -BeExactly 'Free Space: 2 GB'
+        Should -Invoke Get-WmiObject -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+            $Class -eq 'Win32_LogicalDisk' -and $ComputerName -eq 'TEST-SRV.invalid'
+        }
+    }
+
+    It 'reports failed WMI reads as failed checks and runs every check with ARC_PREREQ_FAILFAST=1 set' {
+        $env:ARC_PREREQ_FAILFAST = '1'
+        Mock Get-WmiObject -ModuleName $script:ModuleName { throw 'sentinel WMI failure' }
+
+        $result = Test-ArcPrerequisites -ServerName $script:Server
+
+        @($result.Checks).Count | Should -Be 8
+        $result.Success | Should -BeFalse
+        $result.Error | Should -BeExactly 'Required prerequisite checks failed: OperatingSystem, DiskSpace'
+        Should -Invoke Get-WmiObject -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Class -eq 'Win32_OperatingSystem' }
+        Should -Invoke Get-WmiObject -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Class -eq 'Win32_LogicalDisk' }
+        Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 0 -Exactly -ParameterFilter { $Level -eq 'Error' }
+    }
+
+    It 'writes no debug file to %TEMP% with ARC_PREREQ_DEBUG=1 set' {
+        $dumpDir = Join-Path $TestDrive 'prereq-debug-temp'
+        New-Item -ItemType Directory -Path $dumpDir -Force | Out-Null
+        $savedTemp = $env:TEMP
+        $env:ARC_PREREQ_DEBUG = '1'
+        $env:TEMP = $dumpDir
+        try {
+            $result = Test-ArcPrerequisites -ServerName $script:Server
+        }
+        finally {
+            $env:TEMP = $savedTemp
+        }
+
+        @($result.Checks).Count | Should -Be 8
+        Test-Path -LiteralPath (Join-Path $dumpDir 'arc_prereq_checks.json') | Should -BeFalse
+        Should -Invoke Get-WmiObject -ModuleName $script:ModuleName -Times 2 -Exactly
+    }
+}
+
 Describe 'Deploy-ArcAgent with the real prerequisite check' {
     BeforeEach {
         Mock Write-Log -ModuleName $script:ModuleName { }

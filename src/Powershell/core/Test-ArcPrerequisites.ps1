@@ -44,25 +44,13 @@ function Test-ArcPrerequisites {
     }
 
     process {
-        $useTestData = $env:ARC_PREREQ_TESTDATA -eq '1'
-
         try {
-            # System Requirements
+            # System Requirements: a failed read leaves the OS unknown, so this check fails.
             $osCheck = $null
-            if ($useTestData) {
-                $osCheck = [pscustomobject]@{
-                    Version        = '10.0.19041'
-                    BuildNumber    = '19041'
-                    OSArchitecture = '64-bit'
-                    Caption        = 'Windows Server (Mock)'
-                }
-            } else {
-                try {
-                    $osCheck = Get-WmiObject Win32_OperatingSystem -ComputerName $ServerName -ErrorAction Stop
-                } catch {
-                    if ($env:ARC_PREREQ_FAILFAST -eq '1') { throw }
-                    $osCheck = $null
-                }
+            try {
+                $osCheck = Get-WmiObject Win32_OperatingSystem -ComputerName $ServerName -ErrorAction Stop
+            } catch {
+                $osCheck = $null
             }
 
             $osVersion = $null
@@ -96,16 +84,12 @@ function Test-ArcPrerequisites {
             # PowerShell Version: a host that cannot be reached, or an answer without a
             # version, fails this check instead of stopping the ones after it.
             $psVersion = $null
-            if ($useTestData) {
-                $psVersion = [version]'5.1.0'
-            } else {
-                try {
-                    $psVersion = Invoke-Command -ComputerName $ServerName -ScriptBlock { $PSVersionTable.PSVersion } -ErrorAction Stop |
-                        Select-Object -First 1
-                } catch {
-                    Write-Verbose "PowerShell version probe on $ServerName failed: $($_.Exception.Message)"
-                    $psVersion = $null
-                }
+            try {
+                $psVersion = Invoke-Command -ComputerName $ServerName -ScriptBlock { $PSVersionTable.PSVersion } -ErrorAction Stop |
+                    Select-Object -First 1
+            } catch {
+                Write-Verbose "PowerShell version probe on $ServerName failed: $($_.Exception.Message)"
+                $psVersion = $null
             }
             $psMajor = $null
             if ($null -ne $psVersion -and $psVersion.PSObject.Properties.Name -contains 'Major') {
@@ -174,15 +158,10 @@ function Test-ArcPrerequisites {
 
             # Disk Space
             $diskSpace = $null
-            if ($useTestData) {
-                $diskSpace = [pscustomobject]@{ FreeSpace = 10GB }
-            } else {
-                try {
-                    $diskSpace = Get-WmiObject Win32_LogicalDisk -ComputerName $ServerName -Filter "DeviceID='C:'" -ErrorAction Stop
-                } catch {
-                    if ($env:ARC_PREREQ_FAILFAST -eq '1') { throw }
-                    $diskSpace = $null
-                }
+            try {
+                $diskSpace = Get-WmiObject Win32_LogicalDisk -ComputerName $ServerName -Filter "DeviceID='C:'" -ErrorAction Stop
+            } catch {
+                $diskSpace = $null
             }
 
             $freeSpaceBytes = $null
@@ -212,22 +191,6 @@ function Test-ArcPrerequisites {
                     Status = $freeSpaceGB -ge 5
                     Details = "Free Space: $freeSpaceGB GB"
                     Required = $true
-                }
-            }
-
-            if ($env:ARC_PREREQ_DEBUG -eq '1') {
-                try {
-                    $debugPath = Join-Path -Path $env:TEMP -ChildPath "arc_prereq_checks.json"
-                    $debugPayload = [ordered]@{
-                        Checks   = $results.Checks
-                        Success = $results.Success
-                        ChecksType = $results.Checks.GetType().FullName
-                        OSRaw    = $osCheck
-                        DiskRaw  = $diskSpace
-                    }
-                    $debugPayload | ConvertTo-Json -Depth 6 | Out-File -FilePath $debugPath -Encoding utf8
-                } catch {
-                    Write-Verbose "Failed to write prerequisite debug payload to '$debugPath'."
                 }
             }
 

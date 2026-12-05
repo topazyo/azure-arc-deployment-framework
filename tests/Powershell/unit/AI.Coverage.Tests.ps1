@@ -812,6 +812,44 @@ param($ApprovedAction, [string]$LogPath)
         $result.ActionsExecutedCount | Should -Be 1
     }
 
+    # AR-67 (PR-45): ARC_AI_FORCE_MOCKS=1 used to return a 'mocked' telemetry response without
+    # starting the engine. The engine is a fake process here that writes a sentinel.
+    It 'sends remediation telemetry to the engine with ARC_AI_FORCE_MOCKS=1 set' {
+        Mock Test-Path {
+            if ($Path -like '*Get-RemediationAction-missing.ps1') { return $false }
+            return $true
+        }
+        Mock Start-Process {
+            Set-Content -LiteralPath $RedirectStandardOutput -Value '{"sentinel":"sairw-telemetry"}'
+            Set-Content -LiteralPath $RedirectStandardError -Value ''
+            [pscustomobject]@{ ExitCode = 0 }
+        }
+        $inputData = @([PSCustomObject]@{ ServerName = 'TELEMETRY-SRV'; cpu_usage = 0.7 })
+        $savedHook = $env:ARC_AI_FORCE_MOCKS
+        $env:ARC_AI_FORCE_MOCKS = '1'
+        try {
+            $result = Start-AIRemediationWorkflow `
+                -InputData                  $inputData `
+                -RemediationMode            'Automatic' `
+                -ConvertToAIFeaturesPath    "$TestDrive\ConvertTo-AIFeatures-ok.ps1" `
+                -GetAIRecommendationsPath   "$TestDrive\Get-AIRecommendations-empty.ps1" `
+                -FindIssuePatternsPath      "$TestDrive\Find-IssuePatterns-one.ps1" `
+                -GetRemediationActionPath   "$TestDrive\Get-RemediationAction-missing.ps1" `
+                -StartRemediationActionPath "$TestDrive\Start-RemediationAction-ok.ps1" `
+                -EnableRemediationTelemetry `
+                -AIEngineScriptPath         "$TestDrive\invoke_ai_engine.py" `
+                -LogPath                    "$TestDrive\wf_telemetry.log"
+        }
+        finally {
+            $env:ARC_AI_FORCE_MOCKS = $savedHook
+        }
+
+        $result.ActionsExecutedCount | Should -Be 1
+        @($result.RemediationTelemetryResponses).Count | Should -Be 1
+        $result.RemediationTelemetryResponses[0].sentinel | Should -BeExactly 'sairw-telemetry'
+        Should -Invoke Start-Process -Times 1 -Exactly
+    }
+
     It 'returns CompletedWithValidationFailures when validation reports fail' {
         $inputData = @([PSCustomObject]@{ ServerName = 'VALFAIL-SRV'; cpu_usage = 0.9 })
 
@@ -883,42 +921,37 @@ Describe 'Get-PredictiveInsights.ps1 Coverage' {
         Set-Item -Path Function:global:Write-Log -Value {
             param([string]$Message, [string]$Level = 'INFO', [string]$Path, [string]$Component)
         }
-        $env:ARC_AI_FORCE_MOCKS        = $null
-        $env:ARC_AI_FORCE_PYTHON_FAIL  = $null
+        # The version probe succeeds, and the engine 'runs' as a fake process that writes '{}'.
+        Mock python { }
+        Mock python3 { }
+        Mock Start-Process {
+            Set-Content -LiteralPath $RedirectStandardOutput -Value '{}'
+            Set-Content -LiteralPath $RedirectStandardError -Value ''
+            $process = [pscustomobject]@{ ExitCode = 0 }
+            $process | Add-Member -MemberType ScriptMethod -Name 'WaitForExit' -Value { param($ms) $true }
+            $process | Add-Member -MemberType ScriptMethod -Name 'Kill' -Value { }
+            $process
+        }
     }
 
-    AfterEach {
-        $env:ARC_AI_FORCE_MOCKS        = $null
-        $env:ARC_AI_FORCE_PYTHON_FAIL  = $null
-    }
-
-    It 'returns PSCustomObject with PSServerName when Start-Process stubbed via force mocks' {
-        $env:ARC_AI_FORCE_MOCKS = '1'
-        Mock Start-Process { throw 'mocked process failure' }
+    It 'returns PSCustomObject with PSServerName' {
         $result = Get-PredictiveInsights -ServerName 'TEST-SRV' -ScriptPath $script:FakePyScript
         $result | Should -Not -BeNullOrEmpty
         $result.PSServerName | Should -Be 'TEST-SRV'
+        Should -Invoke Start-Process -Times 1 -Exactly
     }
 
     It 'attaches PSAnalysisType to result' {
-        $env:ARC_AI_FORCE_MOCKS = '1'
-        Mock Start-Process { throw 'mocked' }
         $result = Get-PredictiveInsights -ServerName 'TEST-SRV' -ScriptPath $script:FakePyScript -AnalysisType 'Health'
         $result.PSAnalysisType | Should -Be 'Health'
     }
 
     It 'attaches PSCorrelationId to result when CorrelationId supplied' {
-        $env:ARC_AI_FORCE_MOCKS = '1'
-        Mock Start-Process { throw 'mocked' }
         $result = Get-PredictiveInsights -ServerName 'TEST-SRV' -ScriptPath $script:FakePyScript -CorrelationId 'test-cid-1234'
         $result.PSCorrelationId | Should -Be 'test-cid-1234'
     }
 
     It 'passes Start-Process one quoted argument string' {
-        # The other rows here stub the result when Start-Process fails, so only this row
-        # notices when the argument helper is missing or the string is built wrong.
-        $env:ARC_AI_FORCE_MOCKS = '1'
-        Mock Start-Process { throw 'mocked' }
         Get-PredictiveInsights -ServerName 'TEST-SRV' -ScriptPath $script:FakePyScript -CorrelationId 'cid-c1' | Out-Null
         $expected = "`"$script:FakePyScript`" `"--servername`" `"TEST-SRV`" `"--analysistype`" `"Full`" `"--correlation-id`" `"cid-c1`""
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
@@ -927,25 +960,26 @@ Describe 'Get-PredictiveInsights.ps1 Coverage' {
     }
 
     It 'throws when ScriptPath file does not exist' {
-        $env:ARC_AI_FORCE_MOCKS = '1'
         { Get-PredictiveInsights -ServerName 'TEST-SRV' -ScriptPath 'C:\nonexistent\invoke_ai_engine.py' } |
             Should -Throw
     }
 
-    It 'throws when ARC_AI_FORCE_PYTHON_FAIL=1' {
-        $env:ARC_AI_FORCE_MOCKS       = '1'
-        $env:ARC_AI_FORCE_PYTHON_FAIL = '1'
+    It 'throws when the Python executable is not found' {
+        Mock python { throw 'python not found' }
+        Mock python3 { throw 'python3 not found' }
         { Get-PredictiveInsights -ServerName 'TEST-SRV' -ScriptPath $script:FakePyScript } |
-            Should -Throw
+            Should -Throw -ExpectedMessage 'Python executable not found.'
+        Should -Invoke Start-Process -Times 0 -Exactly
     }
 
     It 'passes AIModelDirectory argument when provided' {
-        $env:ARC_AI_FORCE_MOCKS = '1'
-        Mock Start-Process { throw 'mocked' }
         $result = Get-PredictiveInsights -ServerName 'TEST-SRV' `
             -ScriptPath $script:FakePyScript `
             -AIModelDirectory "$TestDrive\models"
         $result | Should -Not -BeNullOrEmpty
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
+            $ArgumentList[0] -clike "* `"--modeldir`" `"$TestDrive\models`" *"
+        }
     }
 }
 
