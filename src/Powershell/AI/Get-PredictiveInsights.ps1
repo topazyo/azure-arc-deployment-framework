@@ -98,6 +98,21 @@ function Get-PredictiveInsights {
             Write-Verbose "[$Component][$Level] $Message"
         }
 
+        # CreateProcess starts a .bat or .cmd file through cmd.exe, which does not parse the
+        # quoting that ConvertTo-NativeArgumentString applies, so a crafted argument could run
+        # a command. Refuse a batch file before it is started, even for the version probe.
+        function Assert-PythonIsNotBatchFile {
+            param([Parameter(Mandatory)][string]$Name)
+
+            $application = Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if ($application -and @('.bat', '.cmd') -contains $application.Extension) {
+                Write-PredictiveInsightsLog -Message "Python executable '$($application.Source)' is a batch file and is refused." `
+                    -Level Error -Component 'Get-PredictiveInsights'
+                throw "Python executable '$($application.Source)' is a batch file; cmd.exe does not honour the argument quoting, so pass the path of python.exe."
+            }
+        }
+
         Write-Verbose "Starting Get-PredictiveInsights for server '$ServerName' with analysis type '$AnalysisType'."
 
         $aiEngineScript = $ScriptPath
@@ -128,6 +143,7 @@ function Get-PredictiveInsights {
         # Check for Python executable. Under forced mocks we skip validation unless explicitly forced to fail.
         $pythonFound = $false
         $forcePythonFail = $false
+        Assert-PythonIsNotBatchFile -Name $PythonExecutable
 
         if ($env:ARC_AI_FORCE_MOCKS -eq '1') {
             if ($env:ARC_AI_FORCE_PYTHON_FAIL -eq '1') {
@@ -153,6 +169,7 @@ function Get-PredictiveInsights {
             } catch { Write-Verbose "Primary Python probe failed for '$PythonExecutable'." }
 
             if (-not $pythonFound -and $PythonExecutable -eq "python") {
+                Assert-PythonIsNotBatchFile -Name 'python3'
                 try {
                     & python3 --version 2>$null | Out-Null
                     if ($? -or $LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) {
@@ -181,19 +198,20 @@ function Get-PredictiveInsights {
     process {
         Write-Verbose "Retrieving predictive insights for server '$ServerName' (Analysis: $AnalysisType)..."
 
-        $arguments = @(
-            "`"$aiEngineScript`"", # Ensure script path is quoted if it contains spaces
-            "--servername", "`"$ServerName`"",
-            "--analysistype", "`"$AnalysisType`""
-        )
-
+        $argv = @($aiEngineScript, '--servername', $ServerName, '--analysistype', $AnalysisType)
         if ($AIModelDirectory) {
-            $arguments += @("--modeldir", "`"$AIModelDirectory`"")
+            $argv += @('--modeldir', $AIModelDirectory)
         }
         if ($AIConfigPath) {
-            $arguments += @("--configpath", "`"$AIConfigPath`"")
+            $argv += @('--configpath', $AIConfigPath)
         }
-        $arguments += @("--correlation-id", "`"$CorrelationId`"")  # DEBT-SEC-025
+        $argv += @('--correlation-id', $CorrelationId)  # DEBT-SEC-025
+
+        # One string quoted for the C runtime's argv rules (AR-17): a quote or a trailing
+        # backslash in a value can no longer split it or swallow the next argument. Built once,
+        # outside the try below, so a refused value (a NUL character) stops the call here and is
+        # never turned into a stubbed result by the ARC_AI_FORCE_MOCKS catch.
+        $arguments = ConvertTo-NativeArgumentString -Argument $argv
 
         Write-Verbose "Executing: $PythonExecutable $arguments (Timeout: ${TimeoutSeconds}s, MaxRetries: $MaxRetries)"
 
