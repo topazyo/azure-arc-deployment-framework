@@ -160,45 +160,25 @@ function Get-PredictiveInsights {
         }
         Write-Verbose "Using AI Engine script at '$aiEngineScript'."
 
-        # Check for Python executable. Under forced mocks we skip validation unless explicitly forced to fail.
+        # Check for the Python executable: probe the name as given, then python3 for the default.
         $pythonFound = $false
-        $forcePythonFail = $false
         $null = Resolve-PythonExecutable -Name $PythonExecutable
 
-        if ($env:ARC_AI_FORCE_MOCKS -eq '1') {
-            if ($env:ARC_AI_FORCE_PYTHON_FAIL -eq '1') {
-                $forcePythonFail = $true
-            }
-            else {
-                $pythonFound = $true
-            }
-        }
+        try {
+            & $PythonExecutable --version 2>$null | Out-Null
+            if ($? -or $LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) { $pythonFound = $true }
+        } catch { Write-Verbose "Primary Python probe failed for '$PythonExecutable'." }
 
-        if ($forcePythonFail) {
-            try { & $PythonExecutable --version 2>$null | Out-Null } catch { Write-Verbose "Python probe failed during forced failure path for '$PythonExecutable'." }
-            try { & python3 --version 2>$null | Out-Null } catch { Write-Verbose "Fallback python3 probe failed during forced failure path." }
-            Write-PredictiveInsightsLog -Message "Python executable '$PythonExecutable' (and 'python3' if default) not found or not working. Please ensure Python is installed and in PATH, or specify the full path." `
-                -Level Error -Component 'Get-PredictiveInsights'
-            throw "Python executable not found."
-        }
-
-        if (-not $pythonFound) {
+        if (-not $pythonFound -and $PythonExecutable -eq "python") {
+            $null = Resolve-PythonExecutable -Name 'python3'
             try {
-                & $PythonExecutable --version 2>$null | Out-Null
-                if ($? -or $LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) { $pythonFound = $true }
-            } catch { Write-Verbose "Primary Python probe failed for '$PythonExecutable'." }
-
-            if (-not $pythonFound -and $PythonExecutable -eq "python") {
-                $null = Resolve-PythonExecutable -Name 'python3'
-                try {
-                    & python3 --version 2>$null | Out-Null
-                    if ($? -or $LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) {
-                        $PythonExecutable = "python3"
-                        $pythonFound = $true
-                        Write-Verbose "Defaulted to 'python3'."
-                    }
-                } catch { Write-Verbose "Fallback python3 probe failed." }
-            }
+                & python3 --version 2>$null | Out-Null
+                if ($? -or $LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) {
+                    $PythonExecutable = "python3"
+                    $pythonFound = $true
+                    Write-Verbose "Defaulted to 'python3'."
+                }
+            } catch { Write-Verbose "Fallback python3 probe failed." }
         }
 
         if (-not $pythonFound) {
@@ -231,8 +211,8 @@ function Get-PredictiveInsights {
 
         # One string quoted for the C runtime's argv rules (AR-17): a quote or a trailing
         # backslash in a value can no longer split it or swallow the next argument. Built once,
-        # outside the try below, so a refused value (a NUL character) stops the call here and is
-        # never turned into a stubbed result by the ARC_AI_FORCE_MOCKS catch.
+        # before the retry loop, so a refused value (a NUL character) stops the call here,
+        # before any process starts.
         $arguments = ConvertTo-NativeArgumentString -Argument $argv
 
         Write-Verbose "Executing: $PythonExecutable $arguments (Timeout: ${TimeoutSeconds}s, MaxRetries: $MaxRetries)"
@@ -255,6 +235,8 @@ function Get-PredictiveInsights {
                 [System.IO.Path]::GetTempPath(),
                 "arc_stderr_${CorrelationId}_${attempt}.txt")
 
+            # A launch failure ends the call: throw is script-terminating, so a caller without
+            # a try never goes on into the timeout and retry path below.
             try {
                 $process = Start-Process -FilePath $pythonLaunchPath -ArgumentList $arguments `
                     -NoNewWindow -PassThru `
@@ -268,19 +250,7 @@ function Get-PredictiveInsights {
                     try { $process.Kill() } catch { Write-Verbose "Failed to terminate timed-out AI Engine process cleanly: $($_.Exception.Message)" }
                 }
             }
-            catch {
-                if ($env:ARC_AI_FORCE_MOCKS -eq '1') {
-                    if (-not (Test-Path $stdOutFile)) { Set-Content -Path $stdOutFile -Value '{}' }
-                    if (-not (Test-Path $stdErrFile)) { Set-Content -Path $stdErrFile -Value '' }
-                    $process = [pscustomobject]@{ ExitCode = 0 }
-                    Write-Verbose 'Start-Process failed under mocks; using stubbed process result.'
-                }
-                else { throw }
-            }
-
-            if (-not $process -and $env:ARC_AI_FORCE_MOCKS -eq '1') {
-                $process = [pscustomobject]@{ ExitCode = 0 }
-            }
+            catch { throw }
 
             $stdOut = Get-Content -Path $stdOutFile -Raw -ErrorAction SilentlyContinue
             $stdErr = Get-Content -Path $stdErrFile -Raw -ErrorAction SilentlyContinue
@@ -288,12 +258,6 @@ function Get-PredictiveInsights {
             if ($null -eq $stdErr) { $stdErr = '' }
             Remove-Item $stdOutFile -ErrorAction SilentlyContinue
             Remove-Item $stdErrFile -ErrorAction SilentlyContinue
-
-            # Under mocks with no forced failure adjust exit code before retry check
-            if ($env:ARC_AI_FORCE_MOCKS -eq '1' -and $env:ARC_AI_FORCE_PYTHON_FAIL -ne '1' `
-                    -and [string]::IsNullOrWhiteSpace($stdErr)) {
-                $process = [pscustomobject]@{ ExitCode = 0 }
-            }
 
             if ($timedOut) {
                 Write-PredictiveInsightsLog -Message "AI Engine timed out after $TimeoutSeconds seconds (attempt $attempt/$maxAttempts, CorrelationId: $CorrelationId)" `

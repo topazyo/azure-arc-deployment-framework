@@ -39,8 +39,6 @@ function Start-ArcDiagnostics {
     )
 
     begin {
-        $useTestData = $env:ARC_DIAG_TESTDATA -eq '1'
-
         # Ensure logging path exists for Write-Log consumers; default to OutputPath if not preset
         $existingLogPath = $null
         try { $existingLogPath = Get-Variable -Name AzureArcFramework_LogPath -Scope Global -ValueOnly -ErrorAction Stop } catch { Write-Verbose 'Global log path is not preset; defaulting to the diagnostics output path.' }
@@ -148,57 +146,6 @@ function Start-ArcDiagnostics {
             try {
                 Write-Log -Level Information -Message "Starting diagnostic collection for $ServerName"
             } catch { Write-Warning "Failed to write the diagnostics start to the framework log: $($_.Exception.Message)" }
-            if ($useTestData) {
-                $diagnosticResults.SystemState = @{
-                    OS = @{ Version = '10.0.17763'; BuildNumber = '17763' }
-                    Hardware = @{ CPU = @{ LoadPercentage = 10 }; Memory = @{ AvailableGB = 16 } }
-                }
-
-                $diagnosticResults.ArcStatus = @{
-                    ServiceStatus = 'Running'
-                    StartType = 'Automatic'
-                    Dependencies = @()
-                    Configuration = @{ Version = '1.0' }
-                    LastHeartbeat = (Get-Date).AddMinutes(-5)
-                }
-
-                if ($WorkspaceId) {
-                    $diagnosticResults.AMAStatus = @{
-                        ServiceStatus = 'Running'
-                        StartType = 'Automatic'
-                        Configuration = @{ WorkspaceId = $WorkspaceId }
-                        DataCollection = @{ Status = 'Active'; LastHeartbeat = Get-Date }
-                        DCRStatus = @{ State = 'Enabled' }
-                    }
-                }
-
-                $diagnosticResults.Connectivity = @{
-                    Arc = @{ Success = $true }
-                    AMA = if ($WorkspaceId) { @{ Success = $true } }
-                    Proxy = @{ ProxyServer = $null; ProxyPort = $null }
-                    NetworkPaths = @()
-                }
-
-                $diagnosticResults.Logs = @{
-                    Arc = @('Arc log 1')
-                    AMA = if ($WorkspaceId) { @('AMA log 1') }
-                    System = @('System log 1')
-                    Security = @('Security log 1')
-                }
-
-                if ($DetailedScan) {
-                    $diagnosticResults.DetailedAnalysis = @{
-                        CertificateChain = @{ Valid = $true }
-                        ProxyConfiguration = @{}
-                        FirewallRules = @{}
-                        PerformanceMetrics = @{}
-                        SecurityBaseline = @{ Status = 'Pass' }
-                    }
-                }
-
-                Write-Output ([PSCustomObject]$diagnosticResults)
-                return
-            }
             # Each collector runs through Invoke-DiagnosticCollector, so one failing item is
             # recorded as @{ Status; Message } and the remaining sections still run (AR-11).
 
@@ -296,7 +243,6 @@ function Start-ArcDiagnostics {
     }
 
     end {
-        if ($useTestData) { return }
         return [PSCustomObject]$diagnosticResults
     }
 }

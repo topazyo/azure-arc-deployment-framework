@@ -170,15 +170,6 @@ Function Start-AIRemediationWorkflow {
 
         if (-not $EnableRemediationTelemetry) { return $null }
 
-        if ($env:ARC_AI_FORCE_MOCKS -eq '1') {
-            return [pscustomobject]@{
-                status = 'mocked'
-                reason = 'ARC_AI_FORCE_MOCKS'
-                pending_retrain_requests = @()
-                payload_echo = $Payload
-            }
-        }
-
         $enginePath = $AIEngineScriptPath
         if (-not $enginePath) {
             $basePath = $PSScriptRoot
