@@ -847,7 +847,39 @@ param($ApprovedAction, [string]$LogPath)
         $result.ActionsExecutedCount | Should -Be 1
         @($result.RemediationTelemetryResponses).Count | Should -Be 1
         $result.RemediationTelemetryResponses[0].sentinel | Should -BeExactly 'sairw-telemetry'
-        Should -Invoke Start-Process -Times 1 -Exactly
+        # An explicit -AIEngineScriptPath wins over the default engine (AR-23, PR-47).
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $ArgumentList[0] -eq "`"$TestDrive\invoke_ai_engine.py`"" }
+    }
+
+    # AR-23 (PR-47): dot-sourced without the module, the default telemetry engine is the
+    # repository's src\Python\invoke_ai_engine.py. The module's PythonRoot must not be in scope.
+    It 'sends remediation telemetry to the repository engine when dot-sourced without -AIEngineScriptPath' {
+        Mock Test-Path {
+            if ($Path -like '*Get-RemediationAction-missing.ps1') { return $false }
+            return $true
+        }
+        Mock Start-Process {
+            Set-Content -LiteralPath $RedirectStandardOutput -Value '{"sentinel":"sairw-default-engine"}'
+            Set-Content -LiteralPath $RedirectStandardError -Value ''
+            [pscustomobject]@{ ExitCode = 0 }
+        }
+        Remove-Variable -Name PythonRoot -Scope Script -ErrorAction SilentlyContinue
+        Get-Variable -Name PythonRoot -Scope Script -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        $expected = '"' + [System.IO.Path]::GetFullPath((Join-Path $script:SrcRoot '..\Python\invoke_ai_engine.py')) + '"'
+
+        $result = Start-AIRemediationWorkflow `
+            -InputData                  @([PSCustomObject]@{ ServerName = 'TELEMETRY-SRV'; cpu_usage = 0.7 }) `
+            -RemediationMode            'Automatic' `
+            -ConvertToAIFeaturesPath    "$TestDrive\ConvertTo-AIFeatures-ok.ps1" `
+            -GetAIRecommendationsPath   "$TestDrive\Get-AIRecommendations-empty.ps1" `
+            -FindIssuePatternsPath      "$TestDrive\Find-IssuePatterns-one.ps1" `
+            -GetRemediationActionPath   "$TestDrive\Get-RemediationAction-missing.ps1" `
+            -StartRemediationActionPath "$TestDrive\Start-RemediationAction-ok.ps1" `
+            -EnableRemediationTelemetry `
+            -LogPath                    "$TestDrive\wf_telemetry_default.log"
+
+        $result.ActionsExecutedCount | Should -Be 1
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $ArgumentList[0] -ieq $expected }
     }
 
     It 'returns CompletedWithValidationFailures when validation reports fail' {
@@ -979,6 +1011,20 @@ Describe 'Get-PredictiveInsights.ps1 Coverage' {
         $result | Should -Not -BeNullOrEmpty
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
             $ArgumentList[0] -clike "* `"--modeldir`" `"$TestDrive\models`" *"
+        }
+    }
+
+    # AR-23 (PR-47): dot-sourced without the module, the default engine is the repository's
+    # src\Python\invoke_ai_engine.py beside this file. The module's PythonRoot must not be in scope.
+    It 'defaults to the repository engine when dot-sourced without -ScriptPath' {
+        Remove-Variable -Name PythonRoot -Scope Script -ErrorAction SilentlyContinue
+        Get-Variable -Name PythonRoot -Scope Script -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        $expected = '"' + [System.IO.Path]::GetFullPath((Join-Path $script:SrcRoot '..\Python\invoke_ai_engine.py')) + '" '
+
+        Get-PredictiveInsights -ServerName 'TEST-SRV' | Out-Null
+
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
+            $ArgumentList[0].StartsWith($expected, [System.StringComparison]::OrdinalIgnoreCase)
         }
     }
 }
