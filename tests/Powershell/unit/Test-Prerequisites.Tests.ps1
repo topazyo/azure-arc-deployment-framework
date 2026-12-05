@@ -26,11 +26,10 @@ BeforeAll {
     }
     Mock Invoke-Command { [version]'5.1' }
     # The OS and disk reads on the target server; rows override these as needed. The mocks wrap
-    # this file's own throwing stub, not the host's command (pwsh 7 may have none) or a stub an
-    # earlier file left. A module-less global of that name is saved and restored in AfterAll.
-    $script:SavedWmiGlobal = Get-Command -Name Get-WmiObject -CommandType Function -ErrorAction SilentlyContinue |
-        Where-Object { $null -eq $_.Module } | Select-Object -First 1 -ExpandProperty ScriptBlock
-    Set-Item -Path Function:global:Get-WmiObject -Value {
+    # this file's own throwing stub, defined in the script scope where Test-ArcPrerequisites was
+    # dot-sourced, not the host's command (pwsh 7 may have none) or a global another file left.
+    # The global function table is not touched.
+    function script:Get-WmiObject {
         [CmdletBinding()]
         param([Parameter(Position = 0)][string]$Class, [string]$ComputerName, [string]$Filter)
         throw 'Get-WmiObject test stub: mock it.'
@@ -41,16 +40,6 @@ BeforeAll {
             'Win32_LogicalDisk' { [PSCustomObject]@{ FreeSpace = 10GB } }
             default { throw "unexpected Get-WmiObject class '$Class'" }
         }
-    }
-}
-
-AfterAll {
-    if ($script:SavedWmiGlobal) {
-        Set-Item -Path Function:global:Get-WmiObject -Value $script:SavedWmiGlobal
-    }
-    else {
-        $globalState = (Get-Variable -Name ExecutionContext -Scope Global -ValueOnly).SessionState
-        $globalState.InvokeProvider.Item.Remove('Function:\Get-WmiObject', $false)
     }
 }
 

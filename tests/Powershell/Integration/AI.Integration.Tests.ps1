@@ -31,7 +31,8 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
             if (-not (Test-Path $Global:TempModelDir)) {
                 New-Item -ItemType Directory -Path $Global:TempModelDir -Force | Out-Null
             }
-            # 'python' is mocked in BeforeEach, so the version probe passes without a real one.
+            # 'python' is mocked in BeforeEach. Discovery below replaces it with a real
+            # interpreter's path when one is found; that path is probed for real.
             $Global:PythonExePath = 'python'
             $Global:ModelSetupSucceeded = $true
         }

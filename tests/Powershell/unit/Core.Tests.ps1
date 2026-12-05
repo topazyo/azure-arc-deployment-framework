@@ -16,8 +16,9 @@ BeforeAll {
 Describe 'Test-ArcPrerequisites' {
     BeforeAll {
         # The OS and disk checks read WMI on every run. Give the module its own Get-WmiObject to
-        # mock, as Prerequisites.Module.Tests.ps1 does, so the mocks below do not depend on the
-        # host's command (pwsh 7 may have none) or on a stub another file left; AfterAll removes it.
+        # mock, as Prerequisites.Module.Tests.ps1 does, so the -ModuleName mocks below wrap it, not
+        # the host's command (pwsh 7 may have none) or a stub another file left; AfterAll removes
+        # it. Test-ArcPrerequisites runs in the module, so only the -ModuleName mocks apply to it.
         InModuleScope $script:ModuleName {
             function script:Get-WmiObject {
                 [CmdletBinding()]

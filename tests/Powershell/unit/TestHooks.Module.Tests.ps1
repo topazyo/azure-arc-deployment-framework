@@ -131,17 +131,23 @@ Describe 'Get-PredictiveInsights ignores the removed ARC_AI_* test hooks (AR-67)
 
 Describe 'Production code names no ARC_* test hook (AR-67)' {
     It 'has no ARC_PREREQ_, ARC_DIAG_ or ARC_AI_ name in any file under src' {
-        # Every file type, like the card's `git grep ... -- src`.
-        $files = @(Get-ChildItem -LiteralPath $script:SrcRoot -Recurse -File)
+        # The text files under src, as the card's `git grep ... -- src` sees them; build output such
+        # as __pycache__ is left out.
+        $textTypes = '.ps1', '.psm1', '.psd1', '.py', '.json', '.md', '.yml', '.yaml', '.txt', '.ini', '.cfg'
+        $files = @(Get-ChildItem -LiteralPath $script:SrcRoot -Recurse -File |
+                Where-Object { $_.Extension -in $textTypes -and $_.FullName -notmatch '[\\/]__pycache__[\\/]' })
         # Premise: the scan reads the four files the hooks were removed from.
         $names = @($files | ForEach-Object { $_.Name })
         foreach ($expected in 'Test-ArcPrerequisites.ps1', 'Start-ArcDiagnostics.ps1', 'Get-PredictiveInsights.ps1', 'Start-AIRemediationWorkflow.ps1') {
             $names | Should -Contain $expected
         }
 
-        # Case-insensitive, like Windows environment-variable names.
-        $hits = @($files | Select-String -Pattern 'ARC_(PREREQ|DIAG|AI)_' |
-                ForEach-Object { "$($_.Filename):$($_.LineNumber)" })
+        # The hook names as written, in any file; and in PowerShell files any $env: read of one
+        # in any case, because Windows environment-variable names ignore case.
+        $named = @($files | Select-String -Pattern 'ARC_(PREREQ|DIAG|AI)_' -CaseSensitive)
+        $psFiles = @($files | Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1' })
+        $envReads = @($psFiles | Select-String -Pattern '\$env:ARC_(PREREQ|DIAG|AI)_')
+        $hits = @($named + $envReads | ForEach-Object { "$($_.Filename):$($_.LineNumber)" } | Sort-Object -Unique)
         ($hits -join ', ') | Should -BeExactly ''
     }
 }

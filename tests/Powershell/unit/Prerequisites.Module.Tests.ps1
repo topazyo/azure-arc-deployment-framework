@@ -343,6 +343,7 @@ Describe 'Test-ArcPrerequisites ignores the removed ARC_PREREQ_* test hooks (AR-
     }
 
     AfterEach {
+        # Back to this file's cleared state (BeforeAll); AfterAll restores the caller's values.
         foreach ($name in 'ARC_PREREQ_TESTDATA', 'ARC_PREREQ_FAILFAST', 'ARC_PREREQ_DEBUG') {
             [Environment]::SetEnvironmentVariable($name, $null)
         }
