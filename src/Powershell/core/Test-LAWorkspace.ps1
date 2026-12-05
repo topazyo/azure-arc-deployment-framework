@@ -7,8 +7,8 @@ Accepts only a workspace ID in GUID form (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx),
 tests TCP port 443 to <WorkspaceId>.ods.opinsights.azure.com from this computer. A
 malformed ID is refused before any network call and is not repeated in the result. A
 pass shows only that the endpoint answers on port 443 from here; it does not show that
-the workspace exists or belongs to the tenant. The function never throws: a failed test
-fails the check.
+the workspace exists or belongs to the tenant. Once its parameters bind, the function
+never throws: a failed test fails the check.
 
 .PARAMETER WorkspaceId
 Log Analytics workspace ID to check.

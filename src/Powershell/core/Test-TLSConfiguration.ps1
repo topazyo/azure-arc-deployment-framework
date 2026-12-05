@@ -13,7 +13,8 @@ SystemDefaultTlsVersions, then judges them on this computer. The check passes on
 An unset Schannel value means the operating system default, which enables the TLS 1.2
 client on Windows Server 2012 and later; older systems are refused by the operating
 system check in Test-ArcPrerequisites, not here.
-The function reads only. It never throws: a server that cannot be read fails the check.
+The function reads only. Once its parameters bind, it never throws: a server that cannot
+be read fails the check.
 
 .PARAMETER ServerName
 Target server to read the settings from.

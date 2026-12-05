@@ -20,7 +20,7 @@ BeforeAll {
     Mock Test-OSCompatibility { $true }
     # The TLS and workspace mocks stand in for the helpers, which read the target server; the
     # real helpers are tested in module mode in Prerequisites.Module.Tests.ps1.
-    Mock Test-TLSConfiguration { @{ Success = $true; Version = '1.2' } }
+    Mock Test-TLSConfiguration { @{ Success = $true; Version = 'TLS 1.2'; Details = 'Mock TLS OK' } }
     Mock Test-LAWorkspace { @{ Success = $true; Details = 'Workspace OK' } }
     Mock Test-NetConnection {
         [pscustomobject]@{ ComputerName = $ComputerName; TcpTestSucceeded = $true; PingSucceeded = $true }
@@ -137,7 +137,8 @@ Describe 'Test-ArcPrerequisites' {
             Mock Test-TLSConfiguration {
                 return @{
                     Success = $true
-                    Version = "1.2"
+                    Version = "TLS 1.2"
+                    Details = "Mock TLS OK"
                 }
             }
 
