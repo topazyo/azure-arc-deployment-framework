@@ -25,15 +25,15 @@ BeforeAll {
         [pscustomobject]@{ ComputerName = $ComputerName; TcpTestSucceeded = $true; PingSucceeded = $true }
     }
     Mock Invoke-Command { [version]'5.1' }
-    # The OS and disk reads on the target server; rows override these as needed. The host may
-    # have no Get-WmiObject (pwsh 7): define a throwing stub to mock, removed in AfterAll.
-    $script:AddedWmiStub = -not (Get-Command -Name Get-WmiObject -ErrorAction SilentlyContinue)
-    if ($script:AddedWmiStub) {
-        Set-Item -Path Function:global:Get-WmiObject -Value {
-            [CmdletBinding()]
-            param([Parameter(Position = 0)][string]$Class, [string]$ComputerName, [string]$Filter)
-            throw 'Get-WmiObject test stub: mock it.'
-        }
+    # The OS and disk reads on the target server; rows override these as needed. The mocks wrap
+    # this file's own throwing stub, not the host's command (pwsh 7 may have none) or a stub an
+    # earlier file left. A module-less global of that name is saved and restored in AfterAll.
+    $script:SavedWmiGlobal = Get-Command -Name Get-WmiObject -CommandType Function -ErrorAction SilentlyContinue |
+        Where-Object { $null -eq $_.Module } | Select-Object -First 1 -ExpandProperty ScriptBlock
+    Set-Item -Path Function:global:Get-WmiObject -Value {
+        [CmdletBinding()]
+        param([Parameter(Position = 0)][string]$Class, [string]$ComputerName, [string]$Filter)
+        throw 'Get-WmiObject test stub: mock it.'
     }
     Mock Get-WmiObject {
         switch ($Class) {
@@ -45,7 +45,10 @@ BeforeAll {
 }
 
 AfterAll {
-    if ($script:AddedWmiStub) {
+    if ($script:SavedWmiGlobal) {
+        Set-Item -Path Function:global:Get-WmiObject -Value $script:SavedWmiGlobal
+    }
+    else {
         $globalState = (Get-Variable -Name ExecutionContext -Scope Global -ValueOnly).SessionState
         $globalState.InvokeProvider.Item.Remove('Function:\Get-WmiObject', $false)
     }
