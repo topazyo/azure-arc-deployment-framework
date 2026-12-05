@@ -6,7 +6,6 @@ BeforeAll {
 
     $testServer = "TestServer"
     $testWorkspaceId = "TestWorkspaceId"
-    $env:ARC_PREREQ_TESTDATA = '1'
 
     # Ensure commands exist for mocking
     $cmds = @('Test-OSCompatibility','Test-TLSConfiguration','Test-LAWorkspace','Test-NetConnection','Write-Log')
@@ -26,6 +25,30 @@ BeforeAll {
         [pscustomobject]@{ ComputerName = $ComputerName; TcpTestSucceeded = $true; PingSucceeded = $true }
     }
     Mock Invoke-Command { [version]'5.1' }
+    # The OS and disk reads on the target server; rows override these as needed. The host may
+    # have no Get-WmiObject (pwsh 7): define a throwing stub to mock, removed in AfterAll.
+    $script:AddedWmiStub = -not (Get-Command -Name Get-WmiObject -ErrorAction SilentlyContinue)
+    if ($script:AddedWmiStub) {
+        Set-Item -Path Function:global:Get-WmiObject -Value {
+            [CmdletBinding()]
+            param([Parameter(Position = 0)][string]$Class, [string]$ComputerName, [string]$Filter)
+            throw 'Get-WmiObject test stub: mock it.'
+        }
+    }
+    Mock Get-WmiObject {
+        switch ($Class) {
+            'Win32_OperatingSystem' { [PSCustomObject]@{ Version = '10.0.17763'; Caption = 'Microsoft Windows Server 2019'; BuildNumber = '17763' } }
+            'Win32_LogicalDisk' { [PSCustomObject]@{ FreeSpace = 10GB } }
+            default { throw "unexpected Get-WmiObject class '$Class'" }
+        }
+    }
+}
+
+AfterAll {
+    if ($script:AddedWmiStub) {
+        $globalState = (Get-Variable -Name ExecutionContext -Scope Global -ValueOnly).SessionState
+        $globalState.InvokeProvider.Item.Remove('Function:\Get-WmiObject', $false)
+    }
 }
 
 Describe 'Test-ArcPrerequisites' {
@@ -149,34 +172,24 @@ Describe 'Test-ArcPrerequisites' {
     }
 
     Context 'Error Handling' {
+        # A failed WMI read fails the OS and disk checks; the other checks still run.
         It 'Should handle WMI query failures gracefully' {
-            $env:ARC_PREREQ_TESTDATA = '0'
-                $env:ARC_PREREQ_FAILFAST = "1"
             Mock Get-WmiObject { throw "WMI error" }
 
-            try {
-                $result = Test-ArcPrerequisites -ServerName $testServer
-            }
-            finally {
-                $env:ARC_PREREQ_TESTDATA = '1'
-            }
+            $result = Test-ArcPrerequisites -ServerName $testServer
             $result.Success | Should -Be $false
-            $result.Error | Should -Not -BeNullOrEmpty
+            $result.Error | Should -BeExactly 'Required prerequisite checks failed: OperatingSystem, DiskSpace'
+            Should -Invoke Get-WmiObject -Times 2 -Exactly
         }
 
+        # A check that throws ends the run; the outer catch logs it as an error.
         It 'Should log errors appropriately' {
-            $env:ARC_PREREQ_TESTDATA = '0'
-                $env:ARC_PREREQ_FAILFAST = "1"
             Mock Write-Log { }
-            Mock Get-WmiObject { throw "Test error" }
+            Mock Test-TLSConfiguration { throw "Test error" }
 
-            try {
-                $result = Test-ArcPrerequisites -ServerName $testServer
-            }
-            finally {
-                $env:ARC_PREREQ_TESTDATA = '1'
-            }
-            Should -Invoke Write-Log -ParameterFilter { 
+            $result = Test-ArcPrerequisites -ServerName $testServer
+            $result.Error | Should -BeExactly 'Test error'
+            Should -Invoke Write-Log -Times 1 -Exactly -ParameterFilter {
                 $Level -eq 'Error' -and $Message -match 'Test error'
             }
         }

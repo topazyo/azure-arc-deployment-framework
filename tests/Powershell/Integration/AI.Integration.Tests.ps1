@@ -31,7 +31,8 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
             if (-not (Test-Path $Global:TempModelDir)) {
                 New-Item -ItemType Directory -Path $Global:TempModelDir -Force | Out-Null
             }
-            $Global:PythonExePath = 'mock-python'
+            # 'python' is mocked in BeforeEach, so the version probe passes without a real one.
+            $Global:PythonExePath = 'python'
             $Global:ModelSetupSucceeded = $true
         }
 
@@ -154,7 +155,7 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
         # If real setup failed, fall back to mock mode to keep tests exercising the PS wrapper.
         if (-not $script:UseMockIntegration -and -not $Global:ModelSetupSucceeded) {
             $script:UseMockIntegration = $true
-            $Global:PythonExePath = 'mock-python'
+            $Global:PythonExePath = 'python'
             Write-Warning "ARC_AI_INTEGRATION_MOCK auto-enabled because model setup failed (likely missing Python deps such as pandas)."
         }
 
@@ -224,8 +225,6 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
 
         BeforeEach {
             if ($script:UseMockIntegration) {
-                $env:ARC_AI_FORCE_MOCKS = '1'
-
                 # Short-circuit python discovery/version checks
                 Mock python  { return }
                 Mock python3 { return }

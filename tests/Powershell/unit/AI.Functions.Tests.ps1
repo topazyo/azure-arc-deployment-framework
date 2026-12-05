@@ -6,18 +6,6 @@ if (-not (Get-Module -Name Pester)) {
 }
 
 Describe "Get-PredictiveInsights AI Function" {
-    # Helper script block for mocking python executable check
-    $MockPythonCheck = {
-        param($Command, $Arg)
-        # Simulate python --version or python3 --version
-        if (($Command -eq "python" -or $Command -eq "python3") -and $Arg -eq "--version") {
-            # Write-Host "MockPythonCheck: Python version check for $Command"
-            # To simulate python found, don't throw, $LASTEXITCODE will be 0 by default in Pester if no exception
-            return # Empty return implies success for the version check
-        }
-        throw "MockPythonCheck: Unexpected command $Command $Arg"
-    }
-
     # Store original Start-Process, Get-Content, Remove-Item if they exist, to restore them.
     # Pester typically handles this, but being explicit can help in complex scenarios.
     # For this example, we'll rely on Pester's scoping of Mocks.
@@ -30,13 +18,12 @@ Describe "Get-PredictiveInsights AI Function" {
     }
 
     BeforeEach {
-        $env:ARC_AI_FORCE_MOCKS = '1'
-        Remove-Item Env:ARC_AI_FORCE_PYTHON_FAIL -ErrorAction SilentlyContinue
         # Default Mocks for successful path
         Mock Test-Path { param($Path) return $true } # Assume script path is valid by default
-        # Mock the python version check to succeed by default
-        Mock python { Invoke-Command -ScriptBlock $MockPythonCheck -ArgumentList "python", "--version" }
-        Mock python3 { Invoke-Command -ScriptBlock $MockPythonCheck -ArgumentList "python3", "--version" }
+        # The version probe (`python --version`) succeeds by default: a mock that returns
+        # nothing leaves $? true.
+        Mock python { }
+        Mock python3 { }
 
         # Mock Start-Process to simulate successful Python script execution
         Mock Start-Process {
@@ -53,8 +40,6 @@ Describe "Get-PredictiveInsights AI Function" {
     }
 
     AfterEach {
-        Remove-Item Env:ARC_AI_FORCE_MOCKS -ErrorAction SilentlyContinue
-        Remove-Item Env:ARC_AI_FORCE_PYTHON_FAIL -ErrorAction SilentlyContinue
         # Clean up any temp files that might have been created if not mocked away by Remove-Item
         if (Test-Path "stdout.txt") { Remove-Item "stdout.txt" -Force }
         if (Test-Path "stderr.txt") { Remove-Item "stderr.txt" -Force }
@@ -67,7 +52,6 @@ Describe "Get-PredictiveInsights AI Function" {
     }
 
     It "should THROW if Python executable is not found" {
-        $env:ARC_AI_FORCE_PYTHON_FAIL = '1'
         # Mock python and python3 to throw, simulating they are not found or not working
         Mock python   { throw "python not found" }
         Mock python3  { throw "python3 not found" }
@@ -178,7 +162,12 @@ Describe "Get-PredictiveInsights AI Function" {
     }
 
     It "should use specified PythonExecutable and ScriptPath if provided" {
-        $customPython = "C:\custom\python.exe"
+        # The version probe runs the given path, so it must be a real interpreter: the first
+        # python.exe on PATH outside WindowsApps, as NativeArgs.Module.Tests.ps1 picks it.
+        $customPython = Get-Command -Name python, python3 -CommandType Application -ErrorAction SilentlyContinue |
+            Where-Object { $_.Source -notlike '*\WindowsApps\*' -and $_.Extension -eq '.exe' } |
+            Select-Object -First 1 -ExpandProperty Source
+        $customPython | Should -Not -BeNullOrEmpty -Because 'this row needs python.exe on PATH'
         $customScriptPath = "C:\custom\scripts\invoke_ai_engine.py"
 
         Mock Test-Path { param($Path) return $true } # Ensure Test-Path returns true for custom paths
@@ -193,8 +182,6 @@ Describe "Get-PredictiveInsights AI Function" {
            } -Verifiable
 
         Get-PredictiveInsights -ServerName "serverX" -PythonExecutable $customPython -ScriptPath $customScriptPath | Should -Not -BeNull
-        # Asserted here, not inside the mock: under ARC_AI_FORCE_MOCKS a failed Should in the
-        # mock body is caught by Get-PredictiveInsights and replaced with a stubbed result.
         Should -Invoke -CommandName Start-Process -Times 1 -Exactly -ParameterFilter {
             $FilePath -ceq $customPython -and $ArgumentList.Count -eq 1 -and $ArgumentList[0] -clike "`"$customScriptPath`" *"
         }

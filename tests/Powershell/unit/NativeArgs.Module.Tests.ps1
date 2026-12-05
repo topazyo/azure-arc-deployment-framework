@@ -46,10 +46,9 @@ BeforeAll {
         ConvertTo-Json -Compress -InputObject @(@($Argv) | ForEach-Object { [string]$_ })
     }
 
-    # Every row starts without the AI test hooks; AI.Integration.Tests.ps1 leaves
-    # ARC_AI_FORCE_MOCKS set. Save the caller's values and put them back in AfterAll.
+    # Rows change PATH; save the caller's value and put it back in AfterAll.
     $script:SavedEnv = @{}
-    foreach ($envName in 'ARC_AI_FORCE_MOCKS', 'ARC_AI_FORCE_PYTHON_FAIL', 'PATH') {
+    foreach ($envName in 'PATH') {
         $script:SavedEnv[$envName] = [Environment]::GetEnvironmentVariable($envName, 'Process')
     }
 }
@@ -134,9 +133,6 @@ Describe 'ConvertTo-NativeArgumentString' {
 
 Describe 'Get-PredictiveInsights: native argument passing' {
     BeforeEach {
-        foreach ($envName in 'ARC_AI_FORCE_MOCKS', 'ARC_AI_FORCE_PYTHON_FAIL') {
-            [Environment]::SetEnvironmentVariable($envName, $null, 'Process')
-        }
         $common = @{
             PythonExecutable = $script:Python
             ScriptPath       = $script:Echo
@@ -170,7 +166,6 @@ Describe 'Get-PredictiveInsights: native argument passing' {
         # A quote cannot reach Python here: the correlation ID is also part of the redirect file
         # names, and a quote is not allowed in a Windows file name (a residual). This row checks
         # the string handed to Start-Process instead.
-        $env:ARC_AI_FORCE_MOCKS = '1'
         Mock Start-Process -ModuleName $script:ModuleName { throw 'mocked' }
         try { Get-PredictiveInsights -ServerName 'SRV04' -CorrelationId 'c"d' @common | Out-Null } catch { $null = $_ }
         Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
@@ -181,15 +176,6 @@ Describe 'Get-PredictiveInsights: native argument passing' {
     It 'refuses a server name that contains a NUL character before starting Python' {
         Mock Start-Process -ModuleName $script:ModuleName { throw 'Start-Process must not run' }
         $thrown = { Get-PredictiveInsights -ServerName "se$([char]0)cret" -CorrelationId 'cid-g5' @common } |
-            Should -Throw -ExpectedMessage 'Native argument 2 contains a NUL character*' -PassThru
-        $thrown.Exception.Message | Should -Not -BeLike '*cret*'
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
-    }
-
-    It 'refuses a NUL server name under ARC_AI_FORCE_MOCKS too' {
-        $env:ARC_AI_FORCE_MOCKS = '1'
-        Mock Start-Process -ModuleName $script:ModuleName { throw 'Start-Process must not run' }
-        $thrown = { Get-PredictiveInsights -ServerName "se$([char]0)cret" -CorrelationId 'cid-g6' @common } |
             Should -Throw -ExpectedMessage 'Native argument 2 contains a NUL character*' -PassThru
         $thrown.Exception.Message | Should -Not -BeLike '*cret*'
         Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
@@ -212,9 +198,6 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
     }
 
     BeforeEach {
-        foreach ($envName in 'ARC_AI_FORCE_MOCKS', 'ARC_AI_FORCE_PYTHON_FAIL') {
-            [Environment]::SetEnvironmentVariable($envName, $null, 'Process')
-        }
         [Environment]::SetEnvironmentVariable('PATH', $script:SavedEnv['PATH'], 'Process')
         Remove-Item -LiteralPath $script:Marker -ErrorAction SilentlyContinue
         Mock Start-Process -ModuleName $script:ModuleName { throw 'Start-Process must not run' }
@@ -267,10 +250,9 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
         Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
-    It 'refuses a quoted Python executable path, even under ARC_AI_FORCE_MOCKS' {
-        # Under the forced-mock hook the version probe is skipped, so only this refusal stops a
-        # quoted batch path from reaching Start-Process (probed: the .bat then ran).
-        $env:ARC_AI_FORCE_MOCKS = '1'
+    It 'refuses a quoted Python executable path' {
+        # A quoted name hides its extension from the batch check and from Get-Command (PR-51),
+        # so only this refusal names the quote.
         $exe = '"' + (Join-Path $script:BinDir 'python.bat') + '"'
         { Get-PredictiveInsights -ServerName 'SRV11' -PythonExecutable $exe -ScriptPath $script:Echo } |
             Should -Throw -ExpectedMessage "Python executable '*' contains a double quote*"
@@ -286,8 +268,14 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
 
     It 'launches the full path that a bare python name resolves to' {
         $env:PATH = "$(Split-Path -Parent $script:Python);$env:PATH"
-        Mock Start-Process -ModuleName $script:ModuleName { throw 'mocked' }
-        $env:ARC_AI_FORCE_MOCKS = '1'
+        Mock Start-Process -ModuleName $script:ModuleName {
+            Set-Content -LiteralPath $RedirectStandardOutput -Value '{}'
+            Set-Content -LiteralPath $RedirectStandardError -Value ''
+            $process = [pscustomobject]@{ ExitCode = 0 }
+            $process | Add-Member -MemberType ScriptMethod -Name 'WaitForExit' -Value { param($ms) $true }
+            $process | Add-Member -MemberType ScriptMethod -Name 'Kill' -Value { }
+            $process
+        }
         $bare = [System.IO.Path]::GetFileNameWithoutExtension($script:Python)
         $r = Get-PredictiveInsights -ServerName 'SRV08' -PythonExecutable $bare -ScriptPath $script:Echo -CorrelationId 'cid-b5'
         $r.PSServerName | Should -BeExactly 'SRV08'

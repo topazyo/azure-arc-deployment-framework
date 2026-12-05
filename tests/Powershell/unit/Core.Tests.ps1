@@ -5,9 +5,6 @@ BeforeAll {
 
     $script:ModuleName = 'AzureArcFramework'
 
-    # Use synthetic prerequisite data to avoid external dependencies during tests
-    $env:ARC_PREREQ_TESTDATA = '1'
-
     # Mock configurations
     $mockConfig = @{
         ServerName = "TEST-SERVER"

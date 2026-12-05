@@ -1514,30 +1514,6 @@ Describe 'Start-ArcDiagnostics.ps1 Coverage' {
         Set-Item -Path Function:global:Write-Log -Value {
             param([string]$Message, [string]$Level = 'INFO', [string]$Path, [string]$Component)
         }
-        $env:ARC_DIAG_TESTDATA = $null
-    }
-
-    AfterEach {
-        $env:ARC_DIAG_TESTDATA = $null
-    }
-
-    It 'returns test data when ARC_DIAG_TESTDATA=1' {
-        $env:ARC_DIAG_TESTDATA = '1'
-        $result = Start-ArcDiagnostics -ServerName 'TEST-SRV' -OutputPath $TestDrive
-        $result | Should -Not -BeNullOrEmpty
-        $result.ArcStatus | Should -Not -BeNullOrEmpty
-    }
-
-    It 'returns test data with WorkspaceId when ARC_DIAG_TESTDATA=1' {
-        $env:ARC_DIAG_TESTDATA = '1'
-        $result = Start-ArcDiagnostics -ServerName 'TEST-SRV' -WorkspaceId 'ws-123' -OutputPath $TestDrive
-        $result.AMAStatus | Should -Not -BeNullOrEmpty
-    }
-
-    It 'returns test data with DetailedScan when ARC_DIAG_TESTDATA=1' {
-        $env:ARC_DIAG_TESTDATA = '1'
-        $result = Start-ArcDiagnostics -ServerName 'TEST-SRV' -DetailedScan -OutputPath $TestDrive
-        $result.DetailedAnalysis | Should -Not -BeNullOrEmpty
     }
 
     It 'runs normal path with all external functions mocked' {
@@ -1750,61 +1726,58 @@ Describe 'Test-ArcPrerequisites.ps1 Coverage' {
         Set-Item -Path Function:global:Write-Log -Value {
             param([string]$Message, [string]$Level = 'INFO', [string]$Path, [string]$Component)
         }
-        $env:ARC_PREREQ_TESTDATA = $null
+        # The PowerShell version probe on the target server.
+        Mock Invoke-Command { [version]'5.1' }
     }
 
-    AfterEach {
-        $env:ARC_PREREQ_TESTDATA = $null
-    }
-
-    It 'returns result using test data path with all checks mocked' {
-        $env:ARC_PREREQ_TESTDATA = '1'
+    It 'returns one check per prerequisite with all checks mocked' {
         Mock Test-OSCompatibility { $true }
         Mock Test-TLSConfiguration { @{ Success = $true; Version = 'TLS 1.2' } }
         Mock Test-NetConnection { [PSCustomObject]@{ TcpTestSucceeded = $true } }
-        Mock Get-WmiObject { [PSCustomObject]@{ FreeSpace = 50GB } }
+        Mock Get-WmiObject { [PSCustomObject]@{ Version = '10.0.20348'; Caption = 'Windows Server 2022'; FreeSpace = 50GB } }
         $result = Test-ArcPrerequisites -ServerName 'TEST-SRV'
-        $result | Should -Not -BeNullOrEmpty
-        $result.Checks | Should -Not -BeNullOrEmpty
+        @($result.Checks).Count | Should -Be 8
+        Should -Invoke Get-WmiObject -Times 2 -Exactly
+        Should -Invoke Invoke-Command -Times 1 -Exactly
     }
 
     It 'reports Success=true when all checks pass' {
-        $env:ARC_PREREQ_TESTDATA = '1'
         Mock Test-OSCompatibility { $true }
         Mock Test-TLSConfiguration { @{ Success = $true; Version = 'TLS 1.2' } }
         Mock Test-NetConnection { [PSCustomObject]@{ TcpTestSucceeded = $true } }
-        Mock Get-WmiObject { [PSCustomObject]@{ FreeSpace = 50GB } }
+        Mock Get-WmiObject { [PSCustomObject]@{ Version = '10.0.20348'; Caption = 'Windows Server 2022'; FreeSpace = 50GB } }
         $result = Test-ArcPrerequisites -ServerName 'TEST-SRV'
         $result.Success | Should -Be $true
     }
 
     It 'reports TLS failure in checks when TLS check fails' {
-        $env:ARC_PREREQ_TESTDATA = '1'
         Mock Test-OSCompatibility { $true }
         Mock Test-TLSConfiguration { @{ Success = $false; Version = '' } }
         Mock Test-NetConnection { [PSCustomObject]@{ TcpTestSucceeded = $true } }
-        Mock Get-WmiObject { [PSCustomObject]@{ FreeSpace = 50GB } }
+        Mock Get-WmiObject { [PSCustomObject]@{ Version = '10.0.20348'; Caption = 'Windows Server 2022'; FreeSpace = 50GB } }
         $result = Test-ArcPrerequisites -ServerName 'TEST-SRV'
         $result.Success | Should -Be $false
     }
 
     It 'handles WMI failure gracefully' {
-        $env:ARC_PREREQ_TESTDATA = '1'
         Mock Test-OSCompatibility { $true }
         Mock Test-TLSConfiguration { @{ Success = $true; Version = 'TLS 1.2' } }
         Mock Test-NetConnection { [PSCustomObject]@{ TcpTestSucceeded = $true } }
         Mock Get-WmiObject { throw 'WMI access denied' }
-        { Test-ArcPrerequisites -ServerName 'TEST-SRV' } | Should -Not -Throw
+        $result = Test-ArcPrerequisites -ServerName 'TEST-SRV'
+        $result.Error | Should -BeExactly 'Required prerequisite checks failed: OperatingSystem, DiskSpace'
+        Should -Invoke Get-WmiObject -Times 2 -Exactly
     }
 
     It 'sets disk check failed when disk space is insufficient' {
-        $env:ARC_PREREQ_TESTDATA = '1'
         Mock Test-OSCompatibility { $true }
         Mock Test-TLSConfiguration { @{ Success = $true; Version = 'TLS 1.2' } }
         Mock Test-NetConnection { [PSCustomObject]@{ TcpTestSucceeded = $true } }
-        Mock Get-WmiObject { [PSCustomObject]@{ FreeSpace = 100MB } }
+        Mock Get-WmiObject { [PSCustomObject]@{ Version = '10.0.20348'; Caption = 'Windows Server 2022'; FreeSpace = 100MB } }
         $result = Test-ArcPrerequisites -ServerName 'TEST-SRV'
-        $result | Should -Not -BeNullOrEmpty
+        $disk = @($result.Checks | Where-Object { $_.Component -eq 'DiskSpace' })
+        $disk.Count | Should -Be 1
+        $disk[0].Status | Should -BeFalse
     }
 }
 
