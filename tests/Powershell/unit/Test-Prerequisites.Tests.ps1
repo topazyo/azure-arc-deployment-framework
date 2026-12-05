@@ -18,8 +18,8 @@ BeforeAll {
 
     # Baseline mocks to avoid external calls; contexts override as needed
     Mock Test-OSCompatibility { $true }
-    # The TLS and workspace mocks stand in for the module's unimplemented helpers; the real call
-    # is pinned in Prerequisites.Module.Tests.ps1 (AR-32, KnownDefect until AR-06 is fixed by PR-33).
+    # The TLS and workspace mocks stand in for the helpers, which read the target server; the
+    # real helpers are tested in module mode in Prerequisites.Module.Tests.ps1.
     Mock Test-TLSConfiguration { @{ Success = $true; Version = '1.2' } }
     Mock Test-LAWorkspace { @{ Success = $true; Details = 'Workspace OK' } }
     Mock Test-NetConnection {

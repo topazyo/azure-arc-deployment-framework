@@ -7,18 +7,23 @@
 #     WinRM, ping and TCP checks fail locally instead of authenticating anywhere;
 #   - Test-Connectivity gets one endpoint, a closed loopback port, instead of its
 #     built-in Azure endpoints;
+#   - Test-ArcPrerequisites tests TCP 443 to fixed Azure endpoints from this
+#     computer, so the calls that reach it first define a global Test-NetConnection
+#     that answers 'not reachable' (a global function outranks the cmdlet when the
+#     module looks the command up);
 #   - Invoke-InFramework empties the Az context, so no cached login is used;
 #   - -WhatIf where the export supports it, and outputs go under the child's
 #     working directory (a sandbox).
 
 $script:ModuleModeServer = 'TEST-SRV.invalid'
+$script:ModuleModeNoAzureTcp = 'function global:Test-NetConnection { [CmdletBinding()] param([string]$ComputerName, [int]$Port) [pscustomobject]@{ ComputerName = $ComputerName; TcpTestSucceeded = $false; ModuleModeStub = $true } }; '
 
 $script:ModuleModeCalls = [ordered]@{
     'Initialize-ArcDeployment'        = "Initialize-ArcDeployment -SubscriptionId '00000000-0000-0000-0000-000000000000' -ResourceGroupName 'rg-smoke' -Location 'eastus' -WhatIf"
     'New-ArcDeployment'               = "New-ArcDeployment -ServerName 'TEST-SRV.invalid' -ResourceGroupName 'rg-smoke' -SubscriptionId '00000000-0000-0000-0000-000000000000' -Location 'eastus' -TenantId '00000000-0000-0000-0000-000000000000' -WhatIf"
     'Start-ArcTroubleshooter'         = "Start-ArcTroubleshooter -ServerName 'TEST-SRV.invalid' -WhatIf"
-    'Test-ArcPrerequisites'           = "Test-ArcPrerequisites -ServerName 'TEST-SRV.invalid'"
-    'Deploy-ArcAgent'                 = "Deploy-ArcAgent -ServerName 'TEST-SRV.invalid' -WhatIf"
+    'Test-ArcPrerequisites'           = $script:ModuleModeNoAzureTcp + "Test-ArcPrerequisites -ServerName 'TEST-SRV.invalid'"
+    'Deploy-ArcAgent'                 = $script:ModuleModeNoAzureTcp + "Deploy-ArcAgent -ServerName 'TEST-SRV.invalid' -WhatIf"
     'Start-ArcDiagnostics'            = "Start-ArcDiagnostics -ServerName 'TEST-SRV.invalid' -OutputPath (Join-Path (Get-Location).Path 'diag') -WhatIf"
     'Invoke-ArcAnalysis'              = "Invoke-ArcAnalysis -DiagnosticData @{ ServerName = 'TEST-SRV.invalid'; Timestamp = (Get-Date) }"
     'Start-ArcRemediation'            = "Start-ArcRemediation -ServerName 'TEST-SRV.invalid' -AnalysisResults @([pscustomobject]@{ Category = 'Smoke'; Severity = 'Low' }) -WhatIf"
