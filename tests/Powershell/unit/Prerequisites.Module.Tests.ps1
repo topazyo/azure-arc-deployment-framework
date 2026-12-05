@@ -51,12 +51,7 @@ BeforeAll {
 }
 
 AfterAll {
-    InModuleScope $script:ModuleName { Remove-Item -Path Function:\Get-WmiObject }
-    $left = InModuleScope $script:ModuleName {
-        Get-Command Get-WmiObject -CommandType Function -ErrorAction SilentlyContinue |
-            Where-Object { "$($_.ScriptBlock)" -match 'test stub: mock it' }
-    }
-
+    # Restore first, so a failure below cannot leak the cleared state into later files.
     foreach ($name in $script:SavedEnv.Keys) {
         [Environment]::SetEnvironmentVariable($name, $script:SavedEnv[$name])
     }
@@ -64,6 +59,11 @@ AfterAll {
         Set-Item -Path "Function:global:$name" -Value $script:SavedGlobals[$name]
     }
 
+    InModuleScope $script:ModuleName { Remove-Item -Path Function:\Get-WmiObject }
+    $left = InModuleScope $script:ModuleName {
+        Get-Command Get-WmiObject -CommandType Function -ErrorAction SilentlyContinue |
+            Where-Object { "$($_.ScriptBlock)" -match 'test stub: mock it' }
+    }
     if ($left) { throw 'The module-scoped Get-WmiObject stub was not removed.' }
 }
 
