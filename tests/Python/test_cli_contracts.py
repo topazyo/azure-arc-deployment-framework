@@ -35,6 +35,16 @@ INVOKE_AI_ENGINE = os.path.join(PYTHON_DIR, 'invoke_ai_engine.py')
 RUN_PREDICTOR = os.path.join(PYTHON_DIR, 'run_predictor.py')
 
 
+def assert_error_exit(result):
+    """The CLIs exit 0, 1 or 2 only, and 0 means success."""
+    assert result.returncode in (1, 2), f"exit code {result.returncode}"
+
+
+def assert_error_timestamp(result):
+    """Errors are JSON on stderr with an ISO 8601 timestamp."""
+    datetime.fromisoformat(json.loads(result.stderr)['timestamp'])
+
+
 class TestContractSchemaValidation:
     """Test that ai_config.json matches expected schema structure."""
 
@@ -344,17 +354,17 @@ class TestExitCodeContracts:
         )
         assert result.returncode == 0
 
-    def test_missing_required_arg_returns_nonzero(self):
-        """Contract: Missing required arguments MUST return non-zero exit code."""
+    def test_missing_required_arg_returns_error_code(self):
+        """Contract: Missing required arguments MUST return exit code 1 or 2."""
         result = subprocess.run(
             [sys.executable, INVOKE_AI_ENGINE],
             capture_output=True,
             text=True
         )
-        assert result.returncode != 0
+        assert_error_exit(result)
 
-    def test_invalid_json_returns_nonzero(self):
-        """Contract: Invalid JSON input MUST return non-zero exit code."""
+    def test_invalid_json_returns_error_code(self):
+        """Contract: Invalid JSON input MUST return exit code 1 or 2."""
         result = subprocess.run(
             [
                 sys.executable, INVOKE_AI_ENGINE,
@@ -364,7 +374,13 @@ class TestExitCodeContracts:
             capture_output=True,
             text=True
         )
-        assert result.returncode != 0
+        assert_error_exit(result)
+
+    @pytest.mark.parametrize('code', [0, 3, 99])
+    def test_exit_check_rejects(self, code):
+        """assert_error_exit fails for a success code and for codes outside the contract."""
+        with pytest.raises(AssertionError):
+            assert_error_exit(subprocess.CompletedProcess([], code))
 
 
 class TestServerDataJsonContract:
@@ -477,7 +493,7 @@ class TestTimestampContract:
 
     def test_output_timestamp_is_iso8601(self, tmp_path):
         """Contract: Output timestamps MUST be ISO 8601 format."""
-        # Create empty model dir to trigger a predictable error with structured output
+        # A missing config file gives a predictable error with structured output
         result = subprocess.run(
             [
                 sys.executable, INVOKE_AI_ENGINE,
@@ -487,17 +503,17 @@ class TestTimestampContract:
             capture_output=True,
             text=True
         )
+        assert_error_timestamp(result)
 
-        if result.stderr:
-            try:
-                error_obj = json.loads(result.stderr)
-                if 'timestamp' in error_obj:
-                    ts = error_obj['timestamp']
-                    # Should be parseable as ISO 8601
-                    from datetime import datetime
-                    datetime.fromisoformat(ts.replace('Z', '+00:00'))
-            except (json.JSONDecodeError, ValueError):
-                pass  # Not all errors have timestamps
+    @pytest.mark.parametrize('stderr', [
+        pytest.param('{"timestamp": "not-a-timestamp"}', id='not-iso'),
+        pytest.param('{}', id='no-timestamp'),
+        pytest.param('not json', id='not-json'),
+    ])
+    def test_timestamp_check_rejects(self, stderr):
+        """assert_error_timestamp fails for a bad or missing timestamp and for text that is not JSON."""
+        with pytest.raises((ValueError, KeyError)):
+            assert_error_timestamp(subprocess.CompletedProcess([], 1, stderr=stderr))
 
 
 class TestFormalSchemaValidation:
