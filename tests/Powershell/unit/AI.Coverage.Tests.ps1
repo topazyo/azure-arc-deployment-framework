@@ -875,6 +875,8 @@ Describe 'Get-PredictiveInsights.ps1 Coverage' {
         $script:FakePyScript = Join-Path $TestDrive 'invoke_ai_engine.py'
         New-Item -ItemType File -Path $script:FakePyScript -Force | Out-Null
         . (Join-Path $script:SrcRoot 'AI\Get-PredictiveInsights.ps1')
+        # The module loads utils/ itself; dot-sourced, the argument helper must be loaded here.
+        . (Join-Path $script:SrcRoot 'utils\ConvertTo-NativeArgumentString.ps1')
     }
 
     BeforeEach {
@@ -910,6 +912,18 @@ Describe 'Get-PredictiveInsights.ps1 Coverage' {
         Mock Start-Process { throw 'mocked' }
         $result = Get-PredictiveInsights -ServerName 'TEST-SRV' -ScriptPath $script:FakePyScript -CorrelationId 'test-cid-1234'
         $result.PSCorrelationId | Should -Be 'test-cid-1234'
+    }
+
+    It 'passes Start-Process one quoted argument string' {
+        # The other rows here stub the result when Start-Process fails, so only this row
+        # notices when the argument helper is missing or the string is built wrong.
+        $env:ARC_AI_FORCE_MOCKS = '1'
+        Mock Start-Process { throw 'mocked' }
+        Get-PredictiveInsights -ServerName 'TEST-SRV' -ScriptPath $script:FakePyScript -CorrelationId 'cid-c1' | Out-Null
+        $expected = "`"$script:FakePyScript`" `"--servername`" `"TEST-SRV`" `"--analysistype`" `"Full`" `"--correlation-id`" `"cid-c1`""
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
+            $ArgumentList.Count -eq 1 -and $ArgumentList[0] -ceq $expected
+        }
     }
 
     It 'throws when ScriptPath file does not exist' {

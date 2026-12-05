@@ -25,6 +25,8 @@ Describe "Get-PredictiveInsights AI Function" {
     BeforeAll {
         # Source the function. Assumes test file is in tests/Powershell/unit/
         . "$PSScriptRoot/../../../src/Powershell/AI/Get-PredictiveInsights.ps1"
+        # The module loads utils/ itself; dot-sourced, the argument helper must be loaded here.
+        . "$PSScriptRoot/../../../src/Powershell/utils/ConvertTo-NativeArgumentString.ps1"
     }
 
     BeforeEach {
@@ -86,8 +88,9 @@ Describe "Get-PredictiveInsights AI Function" {
         $result.PSServerName | Should -Be $server # Check added PS parameters
         $result.PSAnalysisType | Should -Be $analysis
 
-        Should -Invoke -CommandName Start-Process -Times 1 -ParameterFilter {
-            $ArgumentList[1] -eq "--servername" -and $ArgumentList[2] -eq "`"$server`"" -and $ArgumentList[3] -eq "--analysistype" -and $ArgumentList[4] -eq "`"$analysis`""
+        # Start-Process receives one string, every argument quoted (ConvertTo-NativeArgumentString).
+        Should -Invoke -CommandName Start-Process -Times 1 -Exactly -ParameterFilter {
+            $ArgumentList.Count -eq 1 -and $ArgumentList[0] -clike "* `"--servername`" `"$server`" `"--analysistype`" `"$analysis`" *"
         }
         Should -Invoke -CommandName Remove-Item -Times 2 # For stdout and stderr temp files
     }
@@ -158,7 +161,7 @@ Describe "Get-PredictiveInsights AI Function" {
             # Reset Start-Process mock for verification if it's not in BeforeEach for parameter filter
             Mock Start-Process {
                 param($FilePath, $ArgumentList, $Wait, $NoNewWindow, $PassThru, $RedirectStandardOutput, $RedirectStandardError)
-                Set-Content -Path $RedirectStandardOutput -Value ('{"overall_risk": {"score": 0.3, "level": "Low"}, "analysis_type_processed": "' + $ArgumentList[4].Trim('"') + '" }')
+                Set-Content -Path $RedirectStandardOutput -Value ('{"overall_risk": {"score": 0.3, "level": "Low"}, "analysis_type_processed": "' + ([regex]::Match($ArgumentList[0], '"--analysistype" "([^"]*)"').Groups[1].Value) + '" }')
                 Set-Content -Path $RedirectStandardError -Value ""
                 $mockProc = [pscustomobject]@{ ExitCode = 0 }
                 $mockProc | Add-Member -MemberType ScriptMethod -Name 'WaitForExit' -Value { param($ms) return $true }
@@ -168,8 +171,8 @@ Describe "Get-PredictiveInsights AI Function" {
 
             $result = Get-PredictiveInsights -ServerName $server -AnalysisType $aType
             $result.analysis_type_processed | Should -Be $aType
-            Should -Invoke -CommandName Start-Process -Times 1 -ParameterFilter {
-                $ArgumentList[1] -eq "--servername" -and $ArgumentList[2] -eq "`"$server`"" -and $ArgumentList[3] -eq "--analysistype" -and $ArgumentList[4] -eq "`"$aType`""
+            Should -Invoke -CommandName Start-Process -Times 1 -Exactly -ParameterFilter {
+                $ArgumentList.Count -eq 1 -and $ArgumentList[0] -clike "* `"--servername`" `"$server`" `"--analysistype`" `"$aType`" *"
             }
         }
     }
@@ -181,10 +184,6 @@ Describe "Get-PredictiveInsights AI Function" {
         Mock Test-Path { param($Path) return $true } # Ensure Test-Path returns true for custom paths
            Mock Start-Process {
                param($FilePath, $ArgumentList, $Wait, $NoNewWindow, $PassThru, $RedirectStandardOutput, $RedirectStandardError, $ErrorAction)
-             # Verify that the custom python and script path are used
-             $FilePath | Should -Be $customPython
-             $ArgumentList[0].Trim('"') | Should -Be $customScriptPath # ArgumentList[0] is the script path
-
              Set-Content -Path $RedirectStandardOutput -Value "{}"
              Set-Content -Path $RedirectStandardError -Value ""
              $mockProc = [pscustomobject]@{ ExitCode = 0 }
@@ -194,6 +193,10 @@ Describe "Get-PredictiveInsights AI Function" {
            } -Verifiable
 
         Get-PredictiveInsights -ServerName "serverX" -PythonExecutable $customPython -ScriptPath $customScriptPath | Should -Not -BeNull
-        Should -Invoke -CommandName Start-Process -Times 1
+        # Asserted here, not inside the mock: under ARC_AI_FORCE_MOCKS a failed Should in the
+        # mock body is caught by Get-PredictiveInsights and replaced with a stubbed result.
+        Should -Invoke -CommandName Start-Process -Times 1 -Exactly -ParameterFilter {
+            $FilePath -ceq $customPython -and $ArgumentList.Count -eq 1 -and $ArgumentList[0] -clike "`"$customScriptPath`" *"
+        }
     }
 }

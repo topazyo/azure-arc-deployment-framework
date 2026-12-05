@@ -110,6 +110,8 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
             Write-Error "Get-PredictiveInsights.ps1 not found at $($Global:GetPredictiveInsightsFunctionPath)"
         } else {
             . $Global:GetPredictiveInsightsFunctionPath # Source the function AFTER it has been modified to include new params
+            # The module loads utils/ itself; dot-sourced, the argument helper must be loaded here.
+            . (Join-Path (Split-Path -Parent $Global:GetPredictiveInsightsFunctionPath) '..\utils\ConvertTo-NativeArgumentString.ps1')
         }
 
         if (-not (Test-Path $Global:ConfigFilePath)) {
@@ -231,8 +233,9 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
                 # Simulate successful python execution for success paths
                 Mock Start-Process {
                     param($FilePath, $ArgumentList, $Wait, $PassThru, $NoNewWindow, $RedirectStandardOutput, $RedirectStandardError)
-                    $analysisType = $ArgumentList[4].Trim('"')
-                    $serverName = $ArgumentList[2].Trim('"')
+                    # One quoted string (ConvertTo-NativeArgumentString); the test values hold no quotes.
+                    $analysisType = [regex]::Match($ArgumentList[0], '"--analysistype" "([^"]*)"').Groups[1].Value
+                    $serverName = [regex]::Match($ArgumentList[0], '"--servername" "([^"]*)"').Groups[1].Value
                     $mockOut = @"
 {
     "overall_risk": { "score": 0.4, "level": "Low" },
@@ -279,6 +282,7 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
             }
             $insights.input_servername | Should -Be $serverName       # Was 'server_name' from python, now 'input_servername'
             $insights.input_analysistype | Should -Be "Full"   # Was 'analysis_type_processed'
+            if ($script:UseMockIntegration) { Should -Invoke Start-Process -Times 1 -Exactly }
 
             $insights.overall_risk | Should -Not -BeNull
             $insights.overall_risk.score | Should -BeOfType ([double])
@@ -303,6 +307,7 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
             $insights.input_analysistype | Should -Be "Health"
             $insights.input_servername | Should -Be $serverName
             $insights.overall_risk.score | Should -BeOfType ([double])
+            if ($script:UseMockIntegration) { Should -Invoke Start-Process -Times 1 -Exactly }
         }
 
         It "should THROW with a specific message if Python script path is invalid (integration)" {
