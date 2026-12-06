@@ -2,7 +2,7 @@
 # engine as one --serverdatajson argument. The engine's schema requires server_name_id and has
 # scalar fields only, so the function fills server_name_id from -ServerName, refuses one that
 # names another server, sends flat scalar values only, and refuses everything else before
-# Python starts. An argv echo stands in for invoke_ai_engine.py and parses the payload the way
+# the engine starts. An argv echo stands in for invoke_ai_engine.py and parses the payload the way
 # the engine does (json.loads); the last Describe runs the real engine and needs the packages
 # in requirements.txt, so it carries the PythonEngine tag.
 
