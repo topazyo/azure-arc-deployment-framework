@@ -139,10 +139,16 @@ Describe 'Get-PredictiveInsights -ServerData: the argument Python receives' {
     }
 
     It 'sends <CaseName> as its plain value, without its note properties' -ForEach @(
-        @{ CaseName = 'a string carrying a note property'; CaseValue = ('abc' | Add-Member -NotePropertyName PSPath -NotePropertyValue 'C:\leak-MRK' -PassThru); CaseJson = '{"server_name_id":"SRV01","v":"abc"}' }
-        @{ CaseName = 'an int carrying a note property'; CaseValue = (5 | Add-Member -NotePropertyName X -NotePropertyValue 'leak-MRK' -PassThru); CaseJson = '{"server_name_id":"SRV01","v":5}' }
+        @{ CaseName = 'an int carrying a note property'; CaseBase = 53001; CaseJson = '{"server_name_id":"SRV01","v":53001}' }
+        @{ CaseName = 'a double carrying a note property'; CaseBase = 0.53; CaseJson = '{"server_name_id":"SRV01","v":0.53}' }
     ) {
-        $r = Get-PredictiveInsights -ServerData @{ v = $CaseValue } -CorrelationId 'cid-s13' @common
+        # The wrapper is built here, not in the -ForEach data: `5 | Add-Member` attaches the note
+        # to PowerShell's shared boxed 5, so a value built in the data may or may not arrive wrapped.
+        $wrapped = [psobject]::AsPSObject($CaseBase)
+        Add-Member -InputObject $wrapped -NotePropertyName LeakNote -NotePropertyValue 'leak-MRK' -Force
+        # Premise: ConvertTo-Json would send the note, so this row sees a dropped unwrap.
+        ConvertTo-Json -Compress -InputObject @{ v = $wrapped } | Should -BeLike '*leak-MRK*'
+        $r = Get-PredictiveInsights -ServerData @{ v = $wrapped } -CorrelationId 'cid-s13' @common
         Format-Argv $r.argv | Should -BeExactly (Format-Argv (Get-ExpectedArgv $CaseJson 'cid-s13'))
     }
 
