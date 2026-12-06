@@ -121,9 +121,11 @@ function Test-Installation {
     $manifest = Join-Path $InstallPath 'AzureArcFramework.psd1'
     $hostExe = if ($PSVersionTable.PSEdition -eq 'Core') { Join-Path $PSHOME 'pwsh.exe' } else { Join-Path $PSHOME 'powershell.exe' }
     $quotedManifest = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($manifest)
-    $importOutput = & $hostExe -NoProfile -NonInteractive -Command "Import-Module -Name '$quotedManifest' -ErrorAction Stop"
+    # The child's own messages go to the console, not into the error text: they carry console
+    # colour escape sequences.
+    & $hostExe -NoProfile -NonInteractive -Command "Import-Module -Name '$quotedManifest' -ErrorAction Stop" | Out-Host
     if ($LASTEXITCODE -ne 0) {
-        throw "PowerShell module self-test failed: importing '$manifest' exited $LASTEXITCODE. $($importOutput -join ' ')"
+        throw "PowerShell module self-test failed: importing '$manifest' exited $LASTEXITCODE."
     }
     Write-Host "PowerShell module installed successfully" -ForegroundColor Green
 
@@ -133,9 +135,9 @@ function Test-Installation {
         throw "Python self-test failed: python was not found on PATH."
     }
     $engine = Join-Path $InstallPath 'Python\invoke_ai_engine.py'
-    $engineOutput = & python $engine --help
+    & python $engine --help | Out-Null
     if ($LASTEXITCODE -ne 0) {
-        throw "Python self-test failed: '$engine --help' exited $LASTEXITCODE. $($engineOutput -join ' ')"
+        throw "Python self-test failed: '$engine --help' exited $LASTEXITCODE."
     }
     Write-Host "Python package installed successfully" -ForegroundColor Green
 }
