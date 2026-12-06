@@ -90,7 +90,7 @@ Describe 'Test-KnownDefectResults.ps1 on result files' {
         $r.Output | Should -Match 'has no marker in known-defects\.json: KD\.pins'
     }
 
-    It 'fails a marker that names no tagged test' -ForEach @(
+    It 'fails a marker that names no tagged test when <label>' -ForEach @(
         @{ label = 'another test ran'; cases = @(@{ name = 'KD.other'; result = 'Failure'; message = 'but got actual' }) }
         @{ label = 'no test ran'; cases = @() }
     ) {
@@ -142,6 +142,12 @@ Describe 'Test-KnownDefectResults.ps1 on result files' {
         @{ label = 'without markers'; json = '{}'; expect = "must hold a 'markers' array" }
         @{ label = 'markers as an object'; json = '{ "markers": {} }'; expect = "must hold a 'markers' array" }
         @{ label = 'markers as a string'; json = '{ "markers": "x" }'; expect = "must hold a 'markers' array" }
+        @{ label = 'null'; json = 'null'; expect = "must hold a 'markers' array" }
+        @{ label = 'an empty array'; json = '[]'; expect = "must hold a 'markers' array" }
+        @{ label = 'empty'; json = ''; expect = "must hold a 'markers' array" }
+        @{ label = 'blank'; json = '   '; expect = "must hold a 'markers' array" }
+        @{ label = 'keyed Markers'; json = '{ "Markers": [] }'; expect = 'has unknown top-level key(s): Markers' }
+        @{ label = 'with another top-level key'; json = '{ "markers": [], "marker": [] }'; expect = 'has unknown top-level key(s): marker' }
     ) {
         $manifest = Microsoft.PowerShell.Management\Join-Path $TestDrive "manifest-$($label -replace ' ', '-').json"
         if ($null -ne $json) { $manifest = New-KdManifest "manifest-$($label -replace ' ', '-')" $json }
@@ -231,6 +237,13 @@ Describe 'Test-KnownDefectResults.ps1 on result files' {
         $line | Should -Match ' :: a b c 33m y{190}\.\.\.$'
     }
 
+    It 'prints a test name with a line break on one line, so it cannot start a workflow command' {
+        $r = Invoke-KdCheck (New-KdResults 'cmd') (New-KdManifest 'cmd' '{ "markers": [ { "test": "KD.a\n::warning::x", "message": "y" } ] }')
+        $r.ExitCode | Should -Be 1
+        $r.Output | Should -Match 'Marker names no tagged test: KD\.a ::warning::x'
+        @($r.Output -split "`r?`n" | Where-Object { $_.StartsWith('::') }).Count | Should -Be 0
+    }
+
     It 'finds a test name with dots and regex characters by exact name' {
         $case = @{ name = 'KD.a [b] (c)'; result = 'Failure'; message = 'boom' }
         $r = Invoke-KdCheck (New-KdResults 'exact' @($case)) (New-KdManifest 'exact' '{ "markers": [ { "test": "KD.a [b] (c)", "message": "^boom$" } ] }')
@@ -270,14 +283,22 @@ foreach ($name in 'pin', 'throw', 'none', 'beforeall', 'fixed') {
 '@
         $runnerPath = Microsoft.PowerShell.Management\Join-Path $script:Real 'run.ps1'
         [System.IO.File]::WriteAllText($runnerPath, $runner)
-        $null = & $script:HostExe -NoProfile -NonInteractive -File $runnerPath -Root $script:Real 2>&1
+        # The child starts in TestDrive, so a relative write cannot reach the
+        # checkout. Its output goes to the console only, never into a failure message.
+        Microsoft.PowerShell.Management\Push-Location -LiteralPath $script:Real
+        try {
+            $childOutput = & $script:HostExe -NoProfile -NonInteractive -File $runnerPath -Root $script:Real 2>&1 | Microsoft.PowerShell.Utility\Out-String
+        }
+        finally {
+            Microsoft.PowerShell.Management\Pop-Location
+        }
+        if ($childOutput.Trim()) { Microsoft.PowerShell.Utility\Write-Host "Fixture runner output:`n$childOutput" }
         $script:RealManifest = New-KdManifest 'real' '{ "markers": [ { "test": "KD fixture.pins the defect", "message": "But was:\\s+''actual''" } ] }'
 
         function Get-RealResults {
             param([string]$Name, [int]$Cases)
             $path = Microsoft.PowerShell.Management\Join-Path $script:Real "$Name.xml"
-            # Premise: the child wrote its result under TestDrive, never into the checkout.
-            $path.StartsWith([string]$TestDrive, [System.StringComparison]::OrdinalIgnoreCase) | Should -BeTrue
+            # Premise: the child wrote this result file, with the expected test-cases.
             [xml]$xml = [System.IO.File]::ReadAllText($path)
             @($xml.SelectNodes('//test-case')).Count | Should -Be $Cases
             return $path
@@ -320,11 +341,15 @@ Describe 'CI KnownDefect step' {
     It 'runs the message check on the KnownDefect results and fails on its exit code' {
         $ci = [System.IO.File]::ReadAllText((Microsoft.PowerShell.Management\Join-Path $PSScriptRoot '..\..\..\.github\workflows\ci.yml'))
         $step = [regex]::Match($ci, '(?s)- name: Verify KnownDefect tests still fail.*?(?=\r?\n      - name: )').Value
-        $step | Should -Match 'Test-KnownDefectResults\.ps1 -ResultPath test-results-ps-known-defect\.xml'
-        $step | Should -Match 'if \(\$LASTEXITCODE -ne 0\) \{[^}]*exit 1'
+        # In order, uncommented: exit code preset, the check, its exit-code test, and
+        # the step's last statement 'exit 0'; no 'exit 0' before the check.
+        $wiring = [regex]::Match($step, '(?ms)^\s+\$global:LASTEXITCODE = 1\s*\r?\n\s+pwsh -NoProfile -NonInteractive -File \./tests/Powershell/_support/Test-KnownDefectResults\.ps1 -ResultPath test-results-ps-known-defect\.xml\s*\r?\n\s+if \(\$LASTEXITCODE -ne 0\) \{[^}]*exit 1\s*\}.*\r?\n\s+exit 0\s*\z')
+        $wiring.Success | Should -BeTrue
+        $step.Substring(0, $wiring.Index) | Should -Not -Match '(?m)^\s+exit 0\b'
+        @([regex]::Matches($step, '(?m)^\s+if:')).Count | Should -Be 1
+        $step | Should -Match '(?m)^\s+if: \$\{\{ !cancelled\(\) \}\}\s*$'
         $step | Should -Not -Match 'notFailing'
         $step | Should -Match '\$result\.FailedBlocksCount -gt 0 -or \$result\.FailedContainersCount -gt 0'
         $step | Should -Not -Match 'continue-on-error'
-        $step | Should -Match '(?m)^\s+exit 0\s*$'
     }
 }

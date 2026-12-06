@@ -7,7 +7,8 @@
 #
 # Each tagged test must fail with its own defect's message, declared in
 # known-defects.json as { "test": "<test-case name>", "message": "<regex>",
-# "defect": "<AR-id and fixing PR>" } ("defect" is optional):
+# "defect": "<AR-id and fixing PR>" } ("defect" is optional), in the file's one
+# key, a "markers" array. Keys are compared case-sensitively.
 #   test     the test-case name exactly as the XML writes it: the Describe,
 #            Context and It names (data expanded) joined with '.'; compared
 #            case-sensitively.
@@ -20,8 +21,9 @@
 #
 # Fails (exit 1) when a tagged test did not fail, has no marker, or failed with
 # a message its marker does not match; when a marker names no tagged test; or
-# when either file is missing or not valid. Lists every problem. A failed
-# block or container is not visible here; the CI step checks those itself.
+# when either file is missing or not valid. Lists every problem. A failing
+# AfterAll leaves no failed test-case in the file, and a file that fails
+# discovery leaves no element; the CI step checks failed blocks and containers.
 
 [CmdletBinding()]
 param(
@@ -36,11 +38,18 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $ManifestPath) { $ManifestPath = Join-Path $PSScriptRoot 'known-defects.json' }
 
+function ConvertTo-OneLine {
+    param([string]$Text)
+    # Every printed line goes through here: test names, keys and messages come
+    # from the files, and a line break could start a '::' workflow command. It
+    # removes the control characters XML and JSON can carry (tab, CR, LF, DEL,
+    # U+0080-U+009F such as the one-byte CSI U+009B).
+    return ($Text -replace '[\x00-\x1F\x7F-\x9F]', ' ')
+}
+
 function Get-Excerpt {
     param([string]$Text)
-    # One line, without the control characters XML allows (tab, CR, LF, DEL,
-    # U+0080-U+009F such as the one-byte CSI U+009B).
-    $clean = ($Text -replace '[\x00-\x1F\x7F-\x9F]', ' ').Trim()
+    $clean = $Text.Trim()
     if ($clean.Length -gt 200) { $clean = $clean.Substring(0, 200) + '...' }
     return $clean
 }
@@ -60,14 +69,22 @@ catch {
 }
 
 $markers = [System.Collections.Generic.Dictionary[string, regex]]::new([System.StringComparer]::Ordinal)
+$manifest = $null
+$manifestRead = $false
 try {
     $manifest = [System.IO.File]::ReadAllText($ManifestPath) | ConvertFrom-Json
+    $manifestRead = $true
 }
 catch {
-    $manifest = $null
     $problems.Add("Cannot read manifest: $ManifestPath ($($_.Exception.GetType().Name))")
 }
-if ($null -ne $manifest) {
+# 'null', '[]' and an empty or blank file parse to $null without an error.
+if ($manifestRead -and $manifest -isnot [System.Management.Automation.PSCustomObject]) {
+    $problems.Add("Manifest $ManifestPath must hold a 'markers' array.")
+}
+elseif ($manifestRead) {
+    $topExtra = @($manifest.PSObject.Properties.Name | Where-Object { $_ -cne 'markers' })
+    if ($topExtra.Count -gt 0) { $problems.Add("Manifest $ManifestPath has unknown top-level key(s): $($topExtra -join ', ').") }
     $list = $manifest.PSObject.Properties['markers']
     if ($null -eq $list -or $list.Value -isnot [System.Array]) {
         $problems.Add("Manifest $ManifestPath must hold a 'markers' array.")
@@ -118,7 +135,7 @@ if ($null -ne $cases) {
     }
 }
 
-foreach ($problem in $problems) { Write-Host $problem }
+foreach ($problem in $problems) { Write-Host (ConvertTo-OneLine $problem) }
 if ($problems.Count -gt 0) {
     Write-Host "KnownDefect check: $($problems.Count) problem(s)."
     exit 1

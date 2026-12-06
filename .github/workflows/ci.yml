@@ -142,7 +142,9 @@ jobs:
           # The result file lists only the tagged tests. The check fails when one
           # did not fail, has no marker or failed with another message, or when a
           # marker names no tagged test. A new process: this session ran discovery
-          # of every test file, which can leave global functions behind.
+          # of every test file, which can leave global functions behind. The exit
+          # code starts at 1, so a check that never launches cannot pass.
+          $global:LASTEXITCODE = 1
           pwsh -NoProfile -NonInteractive -File ./tests/Powershell/_support/Test-KnownDefectResults.ps1 -ResultPath test-results-ps-known-defect.xml
           if ($LASTEXITCODE -ne 0) {
             Write-Error 'The KnownDefect message check failed; see the lines above.'
