@@ -14,7 +14,6 @@ BeforeAll {
     $script:ModuleName = 'AzureArcFramework'
     $script:RepoRoot = [System.IO.Path]::GetFullPath((Microsoft.PowerShell.Management\Join-Path $PSScriptRoot '..\..\..'))
     $script:SrcRoot = Join-Path $script:RepoRoot 'src\Powershell'
-    Import-Module (Join-Path $script:SrcRoot 'AzureArcFramework.psd1') -Force
 
     $script:HostExe = if ($PSVersionTable.PSEdition -eq 'Core') { Join-Path $PSHOME 'pwsh.exe' } else { Join-Path $PSHOME 'powershell.exe' }
 
@@ -56,7 +55,8 @@ Import-Module -Name $(ConvertTo-QuotedLiteral $Manifest) -ErrorAction Stop
         [pscustomobject]@{
             ExitCode = $result.ExitCode
             Layout   = if ($line) { $line.Substring(7) | ConvertFrom-Json } else { $null }
-            Detail   = "exit $($result.ExitCode); stderr: $($result.StdErr)"
+            # Console colour escapes and other control characters would break the NUnit XML.
+            Detail   = "exit $($result.ExitCode); stderr: $($result.StdErr -replace '[\x00-\x08\x0B\x0C\x0E-\x1F]', '?')"
         }
     }
 
@@ -149,8 +149,9 @@ function Invoke-Expression { throw 'Invoke-Expression is blocked.' }
 'DOT-RETURNED'
 "@
 
-            $result.StdOut | Should -Match 'DOT-RETURNED'
-            $result.StdOut | Should -Not -Match 'Installing required PowerShell modules'
+            $stdOut = $result.StdOut -replace '[\x00-\x08\x0B\x0C\x0E-\x1F]', '?'
+            $stdOut | Should -Match 'DOT-RETURNED'
+            $stdOut | Should -Not -Match 'Installing required PowerShell modules'
         }
     }
 
@@ -258,6 +259,9 @@ function Invoke-Expression { throw 'Invoke-Expression is blocked.' }
 
 Describe 'module defaults that follow the resolved layout (AR-23)' {
     BeforeAll {
+        # Imported here, not file-wide, so a module that fails to import fails these rows by name.
+        Import-Module (Join-Path $script:SrcRoot 'AzureArcFramework.psd1') -Force
+
         $script:EngineRoot = Join-Path $TestDrive 'engine-root'
         [System.IO.Directory]::CreateDirectory($script:EngineRoot) | Out-Null
         [System.IO.File]::WriteAllText((Join-Path $script:EngineRoot 'invoke_ai_engine.py'), '')
@@ -329,19 +333,23 @@ param($ValidationSteps, $RemediationActionResult, [string]$LogPath)
         InModuleScope $script:ModuleName -Parameters @{ Root = $script:EngineRoot } { param($Root) $script:PythonRoot = $Root }
         $expectedEngine = '"' + (Join-Path $script:EngineRoot 'invoke_ai_engine.py') + '"'
 
-        $result = Start-AIRemediationWorkflow `
-            -InputData                  @([PSCustomObject]@{ ServerName = 'LAYOUT-SRV'; cpu_usage = 0.7 }) `
-            -RemediationMode            'Automatic' `
-            -ConvertToAIFeaturesPath    (Join-Path $script:Fixtures 'ConvertTo-AIFeatures-ok.ps1') `
-            -GetAIRecommendationsPath   (Join-Path $script:Fixtures 'Get-AIRecommendations-empty.ps1') `
-            -FindIssuePatternsPath      (Join-Path $script:Fixtures 'Find-IssuePatterns-one.ps1') `
-            -GetRemediationActionPath   (Join-Path $script:Fixtures 'Get-RemediationAction-missing.ps1') `
-            -StartRemediationActionPath (Join-Path $script:Fixtures 'Start-RemediationAction-ok.ps1') `
-            -GetValidationStepPath      (Join-Path $script:Fixtures 'Get-ValidationStep-one.ps1') `
-            -TestRemediationResultPath  (Join-Path $script:Fixtures 'Test-RemediationResult-ok.ps1') `
-            -EnableRemediationTelemetry `
-            -PythonExecutable           'python' `
-            -LogPath                    (Join-Path $TestDrive 'wf_layout.log')
+        # Start-AIRemediationWorkflow is not exported; call it inside the module.
+        $result = InModuleScope $script:ModuleName -Parameters @{ Fixtures = $script:Fixtures; Log = (Join-Path $TestDrive 'wf_layout.log') } {
+            param($Fixtures, $Log)
+            Start-AIRemediationWorkflow `
+                -InputData                  @([PSCustomObject]@{ ServerName = 'LAYOUT-SRV'; cpu_usage = 0.7 }) `
+                -RemediationMode            'Automatic' `
+                -ConvertToAIFeaturesPath    (Join-Path $Fixtures 'ConvertTo-AIFeatures-ok.ps1') `
+                -GetAIRecommendationsPath   (Join-Path $Fixtures 'Get-AIRecommendations-empty.ps1') `
+                -FindIssuePatternsPath      (Join-Path $Fixtures 'Find-IssuePatterns-one.ps1') `
+                -GetRemediationActionPath   (Join-Path $Fixtures 'Get-RemediationAction-missing.ps1') `
+                -StartRemediationActionPath (Join-Path $Fixtures 'Start-RemediationAction-ok.ps1') `
+                -GetValidationStepPath      (Join-Path $Fixtures 'Get-ValidationStep-one.ps1') `
+                -TestRemediationResultPath  (Join-Path $Fixtures 'Test-RemediationResult-ok.ps1') `
+                -EnableRemediationTelemetry `
+                -PythonExecutable           'python' `
+                -LogPath                    $Log
+        }
 
         $result.ActionsExecutedCount | Should -Be 1
         Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $ArgumentList[0] -eq $expectedEngine }
