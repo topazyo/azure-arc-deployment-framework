@@ -262,44 +262,8 @@ Describe 'module defaults that follow the resolved layout (AR-23)' {
         # Imported here, not file-wide, so a module that fails to import fails these rows by name.
         Import-Module (Join-Path $script:SrcRoot 'AzureArcFramework.psd1') -Force
 
-        $script:EngineRoot = Join-Path $TestDrive 'engine-root'
-        [System.IO.Directory]::CreateDirectory($script:EngineRoot) | Out-Null
-        [System.IO.File]::WriteAllText((Join-Path $script:EngineRoot 'invoke_ai_engine.py'), '')
         $script:EmptyRoot = Join-Path $TestDrive 'empty-root'
         [System.IO.Directory]::CreateDirectory($script:EmptyRoot) | Out-Null
-
-        # Workflow stand-ins (as in AI.Coverage.Tests.ps1), so one action runs and its outcome is sent.
-        $script:Fixtures = Join-Path $TestDrive 'workflow'
-        [System.IO.Directory]::CreateDirectory($script:Fixtures) | Out-Null
-        [System.IO.File]::WriteAllText((Join-Path $script:Fixtures 'ConvertTo-AIFeatures-ok.ps1'), @'
-param($InputData, [string]$LogPath, $FeatureDefinition)
-@([PSCustomObject]@{ cpu = 0.4; memory = 0.2; error_count = 0 })
-'@)
-        [System.IO.File]::WriteAllText((Join-Path $script:Fixtures 'Get-AIRecommendations-empty.ps1'), @'
-param($InputFeatures, [string]$LogPath, $RecommendationRulesPath)
-@()
-'@)
-        [System.IO.File]::WriteAllText((Join-Path $script:Fixtures 'Find-IssuePatterns-one.ps1'), @'
-param($InputData, [string]$LogPath, $IssuePatternDefinitionsPath)
-@([PSCustomObject]@{
-    MatchedIssueId          = 'ServiceRestartLoop'
-    PatternSeverity         = 'High'
-    SuggestedRemediationId  = 'REM_RestartService_Generic'
-    MatchedIssueDescription = 'Service restart loop detected'
-})
-'@)
-        [System.IO.File]::WriteAllText((Join-Path $script:Fixtures 'Start-RemediationAction-ok.ps1'), @'
-param($ApprovedAction, [string]$LogPath)
-[PSCustomObject]@{ RemediationActionId = $ApprovedAction.RemediationActionId; Status = 'Succeeded'; Output = 'ok'; Errors = @() }
-'@)
-        [System.IO.File]::WriteAllText((Join-Path $script:Fixtures 'Get-ValidationStep-one.ps1'), @'
-param($RemediationAction, $ValidationRulesPath, [string]$LogPath)
-@([PSCustomObject]@{ StepId = 'VS-001'; ValidationScript = 'Test-ServiceRunning'; Parameters = @{} })
-'@)
-        [System.IO.File]::WriteAllText((Join-Path $script:Fixtures 'Test-RemediationResult-ok.ps1'), @'
-param($ValidationSteps, $RemediationActionResult, [string]$LogPath)
-[PSCustomObject]@{ OverallValidationStatus = 'Succeeded'; Success = $true; Details = @() }
-'@)
     }
 
     BeforeEach {
@@ -321,43 +285,6 @@ param($ValidationSteps, $RemediationActionResult, [string]$LogPath)
 
         { Get-PredictiveInsights -ServerName 'LAYOUT-SRV' -PythonExecutable 'arc-no-such-python' } | Should -Throw 'AI Engine script not found.'
         Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Message.Contains($expected) }
-    }
-
-    It 'Start-AIRemediationWorkflow sends telemetry to the engine under the module''s PythonRoot' {
-        Mock Write-Log -ModuleName $script:ModuleName { }
-        Mock Start-Process -ModuleName $script:ModuleName {
-            Set-Content -LiteralPath $RedirectStandardOutput -Value '{"sentinel":"layout"}'
-            Set-Content -LiteralPath $RedirectStandardError -Value ''
-            [pscustomobject]@{ ExitCode = 0 }
-        }
-        InModuleScope $script:ModuleName -Parameters @{ Root = $script:EngineRoot } { param($Root) $script:PythonRoot = $Root }
-        $expectedEngine = '"' + (Join-Path $script:EngineRoot 'invoke_ai_engine.py') + '"'
-
-        # Start-AIRemediationWorkflow is not exported; call it inside the module. In module mode it
-        # reads an unset $script:StartAIRemediationWorkflowRoot under StrictMode unless
-        # -ScriptRootOverride is given (pre-existing; its revival is PR-50, D-9).
-        $result = InModuleScope $script:ModuleName -Parameters @{
-            Fixtures = $script:Fixtures; Log = (Join-Path $TestDrive 'wf_layout.log'); AIRoot = (Join-Path $script:SrcRoot 'AI')
-        } {
-            param($Fixtures, $Log, $AIRoot)
-            Start-AIRemediationWorkflow `
-                -ScriptRootOverride         $AIRoot `
-                -InputData                  @([PSCustomObject]@{ ServerName = 'LAYOUT-SRV'; cpu_usage = 0.7 }) `
-                -RemediationMode            'Automatic' `
-                -ConvertToAIFeaturesPath    (Join-Path $Fixtures 'ConvertTo-AIFeatures-ok.ps1') `
-                -GetAIRecommendationsPath   (Join-Path $Fixtures 'Get-AIRecommendations-empty.ps1') `
-                -FindIssuePatternsPath      (Join-Path $Fixtures 'Find-IssuePatterns-one.ps1') `
-                -GetRemediationActionPath   (Join-Path $Fixtures 'Get-RemediationAction-missing.ps1') `
-                -StartRemediationActionPath (Join-Path $Fixtures 'Start-RemediationAction-ok.ps1') `
-                -GetValidationStepPath      (Join-Path $Fixtures 'Get-ValidationStep-one.ps1') `
-                -TestRemediationResultPath  (Join-Path $Fixtures 'Test-RemediationResult-ok.ps1') `
-                -EnableRemediationTelemetry `
-                -PythonExecutable           'python' `
-                -LogPath                    $Log
-        }
-
-        $result.ActionsExecutedCount | Should -Be 1
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $ArgumentList[0] -eq $expectedEngine }
     }
 
     It 'Invoke-TroubleshootingAnalysis reads its default patterns file from the module''s ConfigPath' {

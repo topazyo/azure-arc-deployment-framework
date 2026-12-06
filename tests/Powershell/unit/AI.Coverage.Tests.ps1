@@ -882,6 +882,42 @@ param($ApprovedAction, [string]$LogPath)
         Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $ArgumentList[0] -ieq $expected }
     }
 
+    # AR-23 (PR-47): the default telemetry engine comes from the script-scope PythonRoot, which the
+    # module sets. Start-AIRemediationWorkflow cannot run inside the module today (it is not exported,
+    # and StrictMode faults on its unset variables; PR-50), so the read is pinned here, dot-sourced.
+    It 'sends remediation telemetry to the engine under a script-scope PythonRoot' {
+        Mock Test-Path {
+            if ($Path -like '*Get-RemediationAction-missing.ps1') { return $false }
+            return $true
+        }
+        Mock Start-Process {
+            Set-Content -LiteralPath $RedirectStandardOutput -Value '{"sentinel":"sairw-python-root"}'
+            Set-Content -LiteralPath $RedirectStandardError -Value ''
+            [pscustomobject]@{ ExitCode = 0 }
+        }
+        $engineRoot = Join-Path $TestDrive 'script-python-root'
+        $expected = '"' + [System.IO.Path]::GetFullPath((Join-Path $engineRoot 'invoke_ai_engine.py')) + '"'
+        $script:PythonRoot = $engineRoot
+        try {
+            $result = Start-AIRemediationWorkflow `
+                -InputData                  @([PSCustomObject]@{ ServerName = 'TELEMETRY-SRV'; cpu_usage = 0.7 }) `
+                -RemediationMode            'Automatic' `
+                -ConvertToAIFeaturesPath    "$TestDrive\ConvertTo-AIFeatures-ok.ps1" `
+                -GetAIRecommendationsPath   "$TestDrive\Get-AIRecommendations-empty.ps1" `
+                -FindIssuePatternsPath      "$TestDrive\Find-IssuePatterns-one.ps1" `
+                -GetRemediationActionPath   "$TestDrive\Get-RemediationAction-missing.ps1" `
+                -StartRemediationActionPath "$TestDrive\Start-RemediationAction-ok.ps1" `
+                -EnableRemediationTelemetry `
+                -LogPath                    "$TestDrive\wf_telemetry_python_root.log"
+        }
+        finally {
+            Remove-Variable -Name PythonRoot -Scope Script -ErrorAction SilentlyContinue
+        }
+
+        $result.ActionsExecutedCount | Should -Be 1
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $ArgumentList[0] -ieq $expected }
+    }
+
     It 'returns CompletedWithValidationFailures when validation reports fail' {
         $inputData = @([PSCustomObject]@{ ServerName = 'VALFAIL-SRV'; cpu_usage = 0.9 })
 
