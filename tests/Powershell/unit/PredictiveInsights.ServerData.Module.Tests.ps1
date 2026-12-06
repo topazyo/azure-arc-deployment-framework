@@ -71,6 +71,21 @@ Describe 'Get-PredictiveInsights -ServerData: the argument Python receives' {
                 '--serverdatajson', '{"server_name_id":"SRV01","cpu_usage":0.75}', '--correlation-id', 'cid-s1b'))
     }
 
+    It 'keeps the positions of the parameters declared before ServerData' {
+        $r = Get-PredictiveInsights 'SRV01' 'Health' $script:Python $script:Echo '' '' 60 0 'cid-pos'
+        Format-Argv $r.argv | Should -BeExactly (Format-Argv @('--servername', 'SRV01', '--analysistype', 'Health', '--correlation-id', 'cid-pos'))
+    }
+
+    It 'sends a key that differs from server_name_id by a zero-width space as its own key' {
+        # Ordinal comparison: PowerShell's culture-aware -ieq treats the zero-width space as absent.
+        $lookalike = 'server_name_id' + [char]0x200B
+        $r = Get-PredictiveInsights -ServerData @{ $lookalike = 'x53' } -CorrelationId 'cid-zw' @common
+        @($r.serverdata.PSObject.Properties).Count | Should -Be 2
+        $r.serverdata.server_name_id | Should -BeExactly 'SRV01'
+        @($r.serverdata.PSObject.Properties | Where-Object { $_.Name -ceq $lookalike } | ForEach-Object { $_.Value }) -join ',' |
+            Should -BeExactly 'x53'
+    }
+
     It 'sends a key named Keys like any other key' {
         # A key named Keys hides the Hashtable's Keys property, so the payload is read through
         # the enumerator.
@@ -119,6 +134,7 @@ Describe 'Get-PredictiveInsights -ServerData: the argument Python receives' {
         @{ CaseName = 'a decimal'; CaseValue = [decimal]0.75; CaseJson = '{"server_name_id":"SRV01","v":0.75}' }
         @{ CaseName = 'a byte'; CaseValue = [byte]200; CaseJson = '{"server_name_id":"SRV01","v":200}' }
         @{ CaseName = 'false'; CaseValue = $false; CaseJson = '{"server_name_id":"SRV01","v":false}' }
+        @{ CaseName = 'true'; CaseValue = $true; CaseJson = '{"server_name_id":"SRV01","v":true}' }
         @{ CaseName = 'a null value'; CaseValue = $null; CaseJson = '{"server_name_id":"SRV01","v":null}' }
         @{ CaseName = 'the string NaN'; CaseValue = 'NaN'; CaseJson = '{"server_name_id":"SRV01","v":"NaN"}' }
         @{ CaseName = 'a string with quotes, an injected option and a trailing backslash'; CaseValue = 'x" --modeldir "C:\evil\'; CaseJson = '{"server_name_id":"SRV01","v":"x\" --modeldir \"C:\\evil\\"}' }
@@ -154,6 +170,7 @@ Describe 'Get-PredictiveInsights -ServerData: the argument Python receives' {
 
     It 'sends <CaseName> as an ISO 8601 string' -ForEach @(
         @{ CaseName = 'a UTC [datetime]'; CaseValue = [datetime]::new(2024, 1, 15, 10, 30, 0, [System.DateTimeKind]::Utc); CaseText = '2024-01-15T10:30:00.0000000Z' }
+        @{ CaseName = 'an Unspecified-kind [datetime], without an offset'; CaseValue = [datetime]::new(2024, 1, 15, 10, 30, 0, [System.DateTimeKind]::Unspecified); CaseText = '2024-01-15T10:30:00.0000000' }
         @{ CaseName = 'a [datetimeoffset]'; CaseValue = [datetimeoffset]::new(2024, 1, 15, 10, 30, 0, [timespan]::FromHours(2)); CaseText = '2024-01-15T10:30:00.0000000+02:00' }
     ) {
         $r = Get-PredictiveInsights -ServerData @{ timestamp = $CaseValue } -CorrelationId 'cid-s8' @common
@@ -210,7 +227,7 @@ Describe 'Get-PredictiveInsights -ServerData: the argument Python receives' {
     }
 }
 
-Describe 'Get-PredictiveInsights -ServerData: refused before Python starts' {
+Describe 'Get-PredictiveInsights -ServerData: refused before the engine starts' {
     BeforeEach {
         $common = @{
             ServerName       = 'SRV01'
@@ -231,6 +248,13 @@ Describe 'Get-PredictiveInsights -ServerData: refused before Python starts' {
         $thrown = { Get-PredictiveInsights -ServerData @{ server_name_id = $CaseValue } @common } |
             Should -Throw -ExpectedMessage "ServerData key 'server_name_id' does not match -ServerName*" -PassThru
         $thrown.Exception.Message | Should -Not -BeLike '*OTHER-MRK*'
+        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+
+    It 'refuses a server_name_id that differs from -ServerName by a zero-width space' {
+        $thrown = { Get-PredictiveInsights -ServerData @{ server_name_id = 'SRV01' + [char]0x200B } @common } |
+            Should -Throw -ExpectedMessage "ServerData key 'server_name_id' does not match -ServerName*" -PassThru
+        $thrown.Exception.Message.Contains([string][char]0x200B) | Should -BeFalse
         Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
