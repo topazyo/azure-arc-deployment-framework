@@ -151,6 +151,7 @@ Describe 'Test-KnownDefectResults.ps1 on result files' {
     }
 
     It 'fails a marker with <label>' -ForEach @(
+        @{ label = 'a string entry'; entry = '"KD.pins"'; expect = 'is not an object' }
         @{ label = 'an empty test'; entry = '{ "test": "", "message": "x" }'; expect = "needs non-empty string 'test' and 'message'" }
         @{ label = 'an empty message'; entry = '{ "test": "KD.pins", "message": "" }'; expect = "needs non-empty string 'test' and 'message'" }
         @{ label = 'a number as message'; entry = '{ "test": "KD.pins", "message": 5 }'; expect = "needs non-empty string 'test' and 'message'" }
