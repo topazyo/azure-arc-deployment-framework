@@ -82,8 +82,10 @@ Describe 'Get-PredictiveInsights -ServerData: the argument Python receives' {
         $r = Get-PredictiveInsights -ServerData @{ $lookalike = 'x53' } -CorrelationId 'cid-zw' @common
         @($r.serverdata.PSObject.Properties).Count | Should -Be 2
         $r.serverdata.server_name_id | Should -BeExactly 'SRV01'
-        @($r.serverdata.PSObject.Properties | Where-Object { $_.Name -ceq $lookalike } | ForEach-Object { $_.Value }) -join ',' |
-            Should -BeExactly 'x53'
+        # -ceq also compares by culture and would match server_name_id too, so compare ordinally.
+        @($r.serverdata.PSObject.Properties |
+                Where-Object { [string]::Equals($_.Name, $lookalike, [System.StringComparison]::Ordinal) } |
+                ForEach-Object { $_.Value }) -join ',' | Should -BeExactly 'x53'
     }
 
     It 'sends a key named Keys like any other key' {
