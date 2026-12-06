@@ -5,7 +5,18 @@
 Set-StrictMode -Version Latest
 
 $script:ModuleRoot = $PSScriptRoot
-$script:ConfigPath = Join-Path $PSScriptRoot '..\config'
+# install.ps1 copies config\ and Python\ into the module folder; a repository checkout keeps them
+# beside src\Powershell (AR-23). One decision covers both roots: the installed layout whenever the
+# module folder holds config\ai_config.json, so a partial install that still has that file fails on
+# its missing part instead of reading files from a sibling folder outside the module.
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'config\ai_config.json') -PathType Leaf) {
+    $script:ConfigPath = Join-Path $PSScriptRoot 'config'
+    $script:PythonRoot = Join-Path $PSScriptRoot 'Python'
+}
+else {
+    $script:ConfigPath = Join-Path $PSScriptRoot '..\config'
+    $script:PythonRoot = Join-Path $PSScriptRoot '..\Python'
+}
 
 # Load configuration files (best-effort; only ai_config.json is treated as critical by existing tooling).
 $script:Config = @{}

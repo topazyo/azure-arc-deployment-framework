@@ -855,6 +855,22 @@ Describe 'Invoke-TroubleshootingAnalysis.ps1 additional branch coverage' {
         $result | Should -Not -BeNullOrEmpty
     }
 
+    # AR-23 (PR-47): dot-sourced without the module, the default patterns file is the repository's
+    # src\config\analysis-patterns.json. The module's ConfigPath must not be in scope.
+    It 'reads the repository patterns file by default when dot-sourced' {
+        Mock Find-SystemStateIssues { @() }
+        Remove-Variable -Name ConfigPath -Scope Script -ErrorAction SilentlyContinue
+        Get-Variable -Name ConfigPath -Scope Script -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        $expected = [System.IO.Path]::GetFullPath((Join-Path $script:SrcRoot '..\config\analysis-patterns.json'))
+
+        $result = Invoke-TroubleshootingAnalysis -Data @([PSCustomObject]@{ Phase = 'SystemState'; Data = @{} })
+
+        $result.PSObject.Properties.Name | Should -Not -Contain 'Error'
+        Should -Invoke Get-Content -Times 1 -Exactly -ParameterFilter {
+            [System.IO.Path]::GetFullPath($LiteralPath) -ieq $expected
+        }
+    }
+
     It 'handles arc diagnostics data and returns issue findings' {
         Mock Find-SystemStateIssues { @() }
         Mock Find-ArcAgentIssues    { @(@{ Type='ArcAgent'; Severity='Warning'; Component='Arc'; Description='Agent disconnected'; ImpactScore=$null }) }

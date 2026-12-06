@@ -215,3 +215,26 @@ jobs:
           path: |
             test-results-ps.xml
             test-results-ps-known-defect.xml
+
+  install-smoke:
+    name: Installer Smoke Test
+    runs-on: windows-latest
+    # Install-Module and pip reach PSGallery and PyPI; a hung download should not hold the runner
+    # for the 360-minute default. The whole smoke step (two installs) took 45-56 s on the runner.
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # Runs install.ps1 for real on this disposable runner (Install-Module, pip install and a
+      # Machine PSModulePath write), then imports the installed module and checks that a failing
+      # engine fails the installer (AR-23). The script refuses to run outside GitHub Actions.
+      # It runs in a child pwsh so the step's ErrorActionPreference=Stop does not apply to it.
+      - name: Run the installer smoke test
+        shell: pwsh
+        run: pwsh -NoProfile -File tests/Install/Invoke-InstallSmoke.ps1 -WorkRoot "$env:RUNNER_TEMP\install-smoke"

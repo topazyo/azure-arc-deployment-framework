@@ -80,8 +80,19 @@ function Install-PowerShellModule {
     # Copy module files
     Copy-Item -Path "$PSScriptRoot\src\PowerShell\*" -Destination $InstallPath -Recurse
     
-    # Copy configuration files
+    # Copy configuration files and the Python engine; the module finds both under its own folder
+    # once installed (AR-23).
     Copy-Item -Path "$PSScriptRoot\src\Config" -Destination $InstallPath -Recurse
+    Copy-Item -Path "$PSScriptRoot\src\Python" -Destination $InstallPath -Recurse
+
+    Add-InstallPathToMachineModulePath -InstallPath $InstallPath
+}
+
+function Add-InstallPathToMachineModulePath {
+    param (
+        [Parameter(Mandatory)]
+        [string]$InstallPath
+    )
 
     # Update PSModulePath if needed
     $modulePath = [Environment]::GetEnvironmentVariable("PSModulePath", "Machine")
@@ -96,42 +107,60 @@ function Install-PowerShellModule {
 }
 
 function Test-Installation {
-    Write-Host "Testing installation..."
-    
-    # Test PowerShell module
-    if (Get-Module -ListAvailable -Name AzureArcFramework) {
-        Write-Host "PowerShell module installed successfully" -ForegroundColor Green
-    }
-    else {
-        Write-Error "PowerShell module installation failed"
-    }
+    param (
+        [Parameter(Mandatory)]
+        [string]$InstallPath
+    )
 
-    # Test Python package
+    Write-Host "Testing installation..."
+
+    # Import the installed manifest in a new process of this edition. The import is what fails when
+    # the module cannot find its config (AR-23); Get-Module -ListAvailable read this process's
+    # PSModulePath, which the Machine update does not change. CodeGeneration escapes every character
+    # PowerShell reads as a single quote, including the typographic ones.
+    $manifest = Join-Path $InstallPath 'AzureArcFramework.psd1'
+    $hostExe = if ($PSVersionTable.PSEdition -eq 'Core') { Join-Path $PSHOME 'pwsh.exe' } else { Join-Path $PSHOME 'powershell.exe' }
+    $quotedManifest = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($manifest)
+    # The child's own messages go to the console, not into the error text: they carry console
+    # colour escape sequences.
+    & $hostExe -NoProfile -NonInteractive -Command "Import-Module -Name '$quotedManifest' -ErrorAction Stop" | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        throw "PowerShell module self-test failed: importing '$manifest' exited $LASTEXITCODE."
+    }
+    Write-Host "PowerShell module installed successfully" -ForegroundColor Green
+
+    # The engine puts its parent folder on sys.path and imports the Python package from there;
+    # --help loads every import and exits 0.
+    if (-not (Get-Command -Name python -CommandType Application -ErrorAction SilentlyContinue)) {
+        throw "Python self-test failed: python was not found on PATH."
+    }
+    $engine = Join-Path $InstallPath 'Python\invoke_ai_engine.py'
+    & python $engine --help | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Python self-test failed: '$engine --help' exited $LASTEXITCODE."
+    }
+    Write-Host "Python package installed successfully" -ForegroundColor Green
+}
+
+# Dot-sourcing this script loads the functions above and installs nothing (the tests rely on it).
+if ($MyInvocation.InvocationName -ne '.') {
     try {
-        python -c "import azure_arc_framework"
-        Write-Host "Python package installed successfully" -ForegroundColor Green
+        # Install dependencies
+        Install-Dependencies -Dev:$Dev
+
+        # Install Python components
+        Install-PythonComponents -Dev:$Dev
+
+        # Install PowerShell module
+        Install-PowerShellModule -InstallPath $InstallPath -Force:$Force
+
+        # Test installation; a failed self-test throws and the install exits 1.
+        Test-Installation -InstallPath $InstallPath
+
+        Write-Host "Installation completed successfully" -ForegroundColor Green
     }
     catch {
-        Write-Error "Python package installation failed"
+        Write-Error "Installation failed: $_"
+        exit 1
     }
-}
-
-try {
-    # Install dependencies
-    Install-Dependencies -Dev:$Dev
-
-    # Install Python components
-    Install-PythonComponents -Dev:$Dev
-
-    # Install PowerShell module
-    Install-PowerShellModule -InstallPath $InstallPath -Force:$Force
-
-    # Test installation
-    Test-Installation
-
-    Write-Host "Installation completed successfully" -ForegroundColor Green
-}
-catch {
-    Write-Error "Installation failed: $_"
-    exit 1
 }
