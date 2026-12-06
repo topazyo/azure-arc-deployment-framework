@@ -78,9 +78,9 @@ try {
 catch {
     $problems.Add("Cannot read manifest: $ManifestPath ($($_.Exception.GetType().Name))")
 }
-# 'null', '[]' and an empty or blank file parse to $null without an error.
+# 'null', '[]' and an empty or blank file parse without an error to no object.
 if ($manifestRead -and $manifest -isnot [System.Management.Automation.PSCustomObject]) {
-    $problems.Add("Manifest $ManifestPath must hold a 'markers' array.")
+    $problems.Add("Manifest $ManifestPath is not a JSON object.")
 }
 elseif ($manifestRead) {
     $topExtra = @($manifest.PSObject.Properties.Name | Where-Object { $_ -cne 'markers' })

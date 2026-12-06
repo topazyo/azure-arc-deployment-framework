@@ -142,10 +142,10 @@ Describe 'Test-KnownDefectResults.ps1 on result files' {
         @{ label = 'without markers'; json = '{}'; expect = "must hold a 'markers' array" }
         @{ label = 'markers as an object'; json = '{ "markers": {} }'; expect = "must hold a 'markers' array" }
         @{ label = 'markers as a string'; json = '{ "markers": "x" }'; expect = "must hold a 'markers' array" }
-        @{ label = 'null'; json = 'null'; expect = "must hold a 'markers' array" }
-        @{ label = 'an empty array'; json = '[]'; expect = "must hold a 'markers' array" }
-        @{ label = 'empty'; json = ''; expect = "must hold a 'markers' array" }
-        @{ label = 'blank'; json = '   '; expect = "must hold a 'markers' array" }
+        @{ label = 'null'; json = 'null'; expect = 'is not a JSON object' }
+        @{ label = 'an empty array'; json = '[]'; expect = 'is not a JSON object' }
+        @{ label = 'empty'; json = ''; expect = 'is not a JSON object' }
+        @{ label = 'blank'; json = '   '; expect = 'is not a JSON object' }
         @{ label = 'keyed Markers'; json = '{ "Markers": [] }'; expect = 'has unknown top-level key(s): Markers' }
         @{ label = 'with another top-level key'; json = '{ "markers": [], "marker": [] }'; expect = 'has unknown top-level key(s): marker' }
     ) {
@@ -283,8 +283,8 @@ foreach ($name in 'pin', 'throw', 'none', 'beforeall', 'fixed') {
 '@
         $runnerPath = Microsoft.PowerShell.Management\Join-Path $script:Real 'run.ps1'
         [System.IO.File]::WriteAllText($runnerPath, $runner)
-        # The child starts in TestDrive, so a relative write cannot reach the
-        # checkout. Its output goes to the console only, never into a failure message.
+        # The child starts in TestDrive, so its relative writes resolve under
+        # TestDrive. Its output goes to the console only, never into a failure message.
         Microsoft.PowerShell.Management\Push-Location -LiteralPath $script:Real
         try {
             $childOutput = & $script:HostExe -NoProfile -NonInteractive -File $runnerPath -Root $script:Real 2>&1 | Microsoft.PowerShell.Utility\Out-String
