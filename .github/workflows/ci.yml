@@ -113,11 +113,13 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          # Every test tagged KnownDefect must fail. A tagged test that passes
-          # means its defect was fixed without removing the tag, so the fix is
-          # not yet gating; remove the tag in the fixing PR. No tagged tests
-          # selected is a pass. Tag individual Its: a tag on a Describe or
-          # Context covers every test in it, and all of them must fail.
+          # Every test tagged KnownDefect must fail with its own defect's message,
+          # declared as a regex in tests/Powershell/_support/known-defects.json.
+          # A tagged test that passes means its defect was fixed without removing
+          # the tag, so the fix is not yet gating; remove the tag and its marker
+          # in the fixing PR. No tagged tests selected is a pass. Tag individual
+          # Its: a tag on a Describe or Context covers every test in it, and all
+          # of them must fail.
           $ErrorActionPreference = 'Continue'
           . ./tests/Powershell/_support/Enable-HostMutationGuard.ps1
           $null = Enable-HostMutationGuard -SandboxRoot (Join-Path $env:RUNNER_TEMP 'pester-sandbox')
@@ -137,14 +139,15 @@ jobs:
             Write-Error 'The KnownDefect run did not complete: a block or container failed.'
             exit 1
           }
-          # Tests outside the tag filter end as NotRun and are ignored here.
-          $notFailing = @($result.Tests | Where-Object { $_.Result -in 'Passed', 'Skipped', 'Inconclusive' })
-          if ($notFailing.Count -gt 0) {
-            $notFailing | ForEach-Object { Write-Host "KnownDefect test did not fail: $($_.ExpandedPath) [$($_.Result)]" }
-            Write-Error "$($notFailing.Count) KnownDefect test(s) did not fail; remove the tag from fixed tests."
+          # The result file lists only the tagged tests. The check fails when one
+          # did not fail, has no marker or failed with another message, or when a
+          # marker names no tagged test. A new process: this session ran discovery
+          # of every test file, which can leave global functions behind.
+          pwsh -NoProfile -NonInteractive -File ./tests/Powershell/_support/Test-KnownDefectResults.ps1 -ResultPath test-results-ps-known-defect.xml
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error 'The KnownDefect message check failed; see the lines above.'
             exit 1
           }
-          Write-Host "KnownDefect tests selected: $($result.FailedCount); all failed as required."
           # Pester leaves $LASTEXITCODE non-zero for the expected failures; the checks above are the verdict.
           exit 0
 
