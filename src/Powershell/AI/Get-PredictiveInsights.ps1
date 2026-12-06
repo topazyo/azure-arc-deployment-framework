@@ -29,6 +29,16 @@ Optional model directory forwarded to the Python engine.
 .PARAMETER AIConfigPath
 Optional configuration path forwarded to the Python engine.
 
+.PARAMETER ServerData
+Optional telemetry for the server, sent to the engine as one --serverdatajson argument (the
+fields are described under --serverdatajson in docs/CLI-Reference.md). Values must be flat:
+strings, numbers, booleans or $null; a [datetime] or [datetimeoffset] is sent as an ISO 8601
+string. A nested hashtable, an array, any other object, NaN and infinity are refused before
+the engine starts, and so is JSON longer than 8192 characters; a refused payload reaches no
+process. server_name_id is filled from -ServerName; a server_name_id key that names another
+server is refused. The hashtable you pass is not changed. When omitted, the engine uses the
+server name and the current time.
+
 .PARAMETER TimeoutSeconds
 Maximum runtime allowed for the Python process.
 
@@ -43,6 +53,9 @@ PSCustomObject
 
 .EXAMPLE
 Get-PredictiveInsights -ServerName 'SERVER01' -AnalysisType Full -AIConfigPath '.\src\config\ai_config.json'
+
+.EXAMPLE
+Get-PredictiveInsights -ServerName 'SERVER01' -ServerData @{ cpu_usage = 0.75; memory_usage = 0.6; error_count = 2 }
 
 .NOTES
 Stdout from the Python CLI must remain JSON-only because callers parse it directly.
@@ -78,7 +91,11 @@ function Get-PredictiveInsights {
         [int]$MaxRetries = 2,        # RESIL-002: retries on transient exit code 5
 
         [Parameter()]
-        [string]$CorrelationId       # DEBT-SEC-025: cross-process tracing ID (auto-generated if not supplied)
+        [string]$CorrelationId,      # DEBT-SEC-025: cross-process tracing ID (auto-generated if not supplied)
+
+        # Declared last so that the positions of the parameters above do not move.
+        [Parameter()]
+        [hashtable]$ServerData       # To pass to invoke_ai_engine.py --serverdatajson (AR-18)
     )
 
     begin {
@@ -131,6 +148,61 @@ function Get-PredictiveInsights {
             }
             if ($application) { return $application.Source }
             return $Name
+        }
+
+        # -ServerData becomes the --serverdatajson payload (AR-18). The engine's schema requires
+        # server_name_id and has scalar fields only, so the payload is a new dictionary: the
+        # caller's hashtable is never changed, server_name_id is always -ServerName, and only
+        # flat scalar values are copied. Entries are read through the enumerator because a key
+        # named Keys hides the Hashtable's Keys property. A value's PowerShell wrapper is
+        # dropped, because ConvertTo-Json would send its note properties as a nested object.
+        # Messages name the key and the type, never the value.
+        function ConvertTo-ServerDataJson {
+            param(
+                [Parameter(Mandatory)][hashtable]$Data,
+                [Parameter(Mandatory)][string]$Name
+            )
+
+            $payload = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([System.StringComparer]::Ordinal)
+            $payload['server_name_id'] = $Name
+            foreach ($entry in $Data.GetEnumerator()) {
+                $key = $entry.Key
+                $value = $entry.Value
+                if ($null -ne $value) { $value = $value.psobject.BaseObject }
+                if ($key -isnot [string]) {
+                    throw "ServerData has a key of type '$($key.GetType().FullName)'; every key must be a string."
+                }
+                # Ordinal, ignoring case only: PowerShell's -ieq and -ne compare by culture, which
+                # treats a zero-width space as absent.
+                if ([string]::Equals($key, 'server_name_id', [System.StringComparison]::OrdinalIgnoreCase)) {
+                    # Server names compare case-insensitively; the exact key already holds -ServerName.
+                    if (-not [string]::Equals([string]$value, $Name, [System.StringComparison]::OrdinalIgnoreCase)) {
+                        throw "ServerData key '$key' does not match -ServerName; omit it or pass the same server name."
+                    }
+                    continue
+                }
+                if ($value -is [datetime] -or $value -is [datetimeoffset]) {
+                    $value = $value.ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+                }
+                elseif (($value -is [double] -or $value -is [single]) -and ([double]::IsNaN($value) -or [double]::IsInfinity($value))) {
+                    throw "ServerData key '$key' is NaN or infinite; send a finite number."
+                }
+                elseif ($null -ne $value -and -not ($value -is [string] -or $value -is [bool] -or
+                        $value -is [byte] -or $value -is [sbyte] -or $value -is [int16] -or $value -is [uint16] -or
+                        $value -is [int] -or $value -is [uint32] -or $value -is [long] -or $value -is [uint64] -or
+                        $value -is [single] -or $value -is [double] -or $value -is [decimal])) {
+                    throw "ServerData key '$key' holds a $($value.GetType().FullName); only strings, numbers, booleans, dates and `$null are sent."
+                }
+                $payload[$key] = $value
+            }
+
+            $json = ConvertTo-Json -InputObject $payload -Compress -Depth 8
+            # Well below the ~32K Windows command-line limit: the argument quoting at most doubles
+            # the JSON, which leaves room for the script, model and config paths.
+            if ($json.Length -gt 8192) {
+                throw "ServerData serializes to $($json.Length) characters; the limit is 8192."
+            }
+            return $json
         }
 
         Write-Verbose "Starting Get-PredictiveInsights for server '$ServerName' with analysis type '$AnalysisType'."
@@ -205,7 +277,15 @@ function Get-PredictiveInsights {
         if ($AIConfigPath) {
             $argv += @('--configpath', $AIConfigPath)
         }
+        # The Verbose line below shows the payload's length, not the telemetry itself.
+        $displayArgv = $argv
+        if ($null -ne $ServerData) {
+            $serverDataJson = ConvertTo-ServerDataJson -Data $ServerData -Name $ServerName
+            $argv += @('--serverdatajson', $serverDataJson)
+            $displayArgv += @('--serverdatajson', "<$($serverDataJson.Length) characters>")
+        }
         $argv += @('--correlation-id', $CorrelationId)  # DEBT-SEC-025
+        $displayArgv += @('--correlation-id', $CorrelationId)
 
         # One string quoted for the C runtime's argv rules (AR-17): a quote or a trailing
         # backslash in a value can no longer split it or swallow the next argument. Built once,
@@ -213,7 +293,7 @@ function Get-PredictiveInsights {
         # before any process starts.
         $arguments = ConvertTo-NativeArgumentString -Argument $argv
 
-        Write-Verbose "Executing: $PythonExecutable $arguments (Timeout: ${TimeoutSeconds}s, MaxRetries: $MaxRetries)"
+        Write-Verbose "Executing: $PythonExecutable $(ConvertTo-NativeArgumentString -Argument $displayArgv) (Timeout: ${TimeoutSeconds}s, MaxRetries: $MaxRetries)"
 
         # RESIL-001 + RESIL-002: timeout-aware invocation with retry on transient exit code
         $maxAttempts  = $MaxRetries + 1
