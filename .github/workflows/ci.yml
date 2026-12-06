@@ -219,6 +219,9 @@ jobs:
   install-smoke:
     name: Installer Smoke Test
     runs-on: windows-latest
+    # Install-Module and pip reach PSGallery and PyPI; a hung download should not hold the runner
+    # for the 360-minute default. The whole smoke step (two installs) took 45-56 s on the runner.
+    timeout-minutes: 30
     steps:
       - name: Checkout code
         uses: actions/checkout@v6

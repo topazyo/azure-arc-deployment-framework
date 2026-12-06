@@ -5,7 +5,8 @@
 # else. Two phases:
 #   1. install.ps1 from this checkout into <WorkRoot>\good\AzureArcFramework must exit 0. A
 #      separate child import must then load the module with ConfigPath and PythonRoot inside the
-#      install folder, and the installed engine must load (--help exits 0).
+#      install folder, the Machine PSModulePath must contain the install folder's parent, and the
+#      installed engine must load (--help exits 0).
 #   2. install.ps1 from a staged copy of this checkout whose engine exits 3 must fail the
 #      installer's own self-test: exit 1 and "Python self-test failed" in its output.
 # Exit 0 when both phases pass, 1 otherwise, with every failed check listed.
@@ -64,6 +65,14 @@ else {
     $wantPython = [System.IO.Path]::GetFullPath((Join-Path $installed 'Python'))
     if ($layout.ConfigPath -ne $wantConfig) { $failures.Add("Installed ConfigPath is '$($layout.ConfigPath)', expected '$wantConfig'.") }
     if ($layout.PythonRoot -ne $wantPython) { $failures.Add("Installed PythonRoot is '$($layout.PythonRoot)', expected '$wantPython'.") }
+}
+
+# The installer registers the install folder's parent in the Machine PSModulePath, so the module
+# can be imported by name in a new session.
+$installParent = Split-Path -Path $installed -Parent
+$machineModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine') -split ';'
+if ($machineModulePath -notcontains $installParent) {
+    $failures.Add("The Machine PSModulePath does not contain '$installParent'.")
 }
 
 $engine = Join-Path $installed 'Python\invoke_ai_engine.py'
