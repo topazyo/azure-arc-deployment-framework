@@ -34,9 +34,10 @@ Optional telemetry for the server, sent to the engine as one --serverdatajson ar
 fields are described under --serverdatajson in docs/CLI-Reference.md). Values must be flat:
 strings, numbers, booleans or $null; a [datetime] or [datetimeoffset] is sent as an ISO 8601
 string. A nested hashtable, an array, any other object, NaN and infinity are refused before
-Python starts, and so is JSON longer than 8192 characters. server_name_id is filled from
--ServerName; a server_name_id key that names another server is refused. The hashtable you
-pass is not changed. When omitted, the engine uses the server name alone.
+the engine starts, and so is JSON longer than 8192 characters; a refused payload reaches no
+process. server_name_id is filled from -ServerName; a server_name_id key that names another
+server is refused. The hashtable you pass is not changed. When omitted, the engine uses the
+server name and the current time.
 
 .PARAMETER TimeoutSeconds
 Maximum runtime allowed for the Python process.
@@ -82,9 +83,6 @@ function Get-PredictiveInsights {
         [string]$AIConfigPath,     # To pass to invoke_ai_engine.py --configpath
 
         [Parameter()]
-        [hashtable]$ServerData,    # To pass to invoke_ai_engine.py --serverdatajson (AR-18)
-
-        [Parameter()]
         [ValidateRange(10, 600)]
         [int]$TimeoutSeconds = 120,  # RESIL-001: max seconds before Python process is killed
 
@@ -93,7 +91,11 @@ function Get-PredictiveInsights {
         [int]$MaxRetries = 2,        # RESIL-002: retries on transient exit code 5
 
         [Parameter()]
-        [string]$CorrelationId       # DEBT-SEC-025: cross-process tracing ID (auto-generated if not supplied)
+        [string]$CorrelationId,      # DEBT-SEC-025: cross-process tracing ID (auto-generated if not supplied)
+
+        # Declared last so that the positions of the parameters above do not move.
+        [Parameter()]
+        [hashtable]$ServerData       # To pass to invoke_ai_engine.py --serverdatajson (AR-18)
     )
 
     begin {
@@ -170,9 +172,11 @@ function Get-PredictiveInsights {
                 if ($key -isnot [string]) {
                     throw "ServerData has a key of type '$($key.GetType().FullName)'; every key must be a string."
                 }
-                if ($key -ieq 'server_name_id') {
+                # Ordinal, ignoring case only: PowerShell's -ieq and -ne compare by culture, which
+                # treats a zero-width space as absent.
+                if ([string]::Equals($key, 'server_name_id', [System.StringComparison]::OrdinalIgnoreCase)) {
                     # Server names compare case-insensitively; the exact key already holds -ServerName.
-                    if ([string]$value -ne $Name) {
+                    if (-not [string]::Equals([string]$value, $Name, [System.StringComparison]::OrdinalIgnoreCase)) {
                         throw "ServerData key '$key' does not match -ServerName; omit it or pass the same server name."
                     }
                     continue
