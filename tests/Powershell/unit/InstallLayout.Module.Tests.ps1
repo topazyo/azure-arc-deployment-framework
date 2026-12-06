@@ -333,10 +333,15 @@ param($ValidationSteps, $RemediationActionResult, [string]$LogPath)
         InModuleScope $script:ModuleName -Parameters @{ Root = $script:EngineRoot } { param($Root) $script:PythonRoot = $Root }
         $expectedEngine = '"' + (Join-Path $script:EngineRoot 'invoke_ai_engine.py') + '"'
 
-        # Start-AIRemediationWorkflow is not exported; call it inside the module.
-        $result = InModuleScope $script:ModuleName -Parameters @{ Fixtures = $script:Fixtures; Log = (Join-Path $TestDrive 'wf_layout.log') } {
-            param($Fixtures, $Log)
+        # Start-AIRemediationWorkflow is not exported; call it inside the module. In module mode it
+        # reads an unset $script:StartAIRemediationWorkflowRoot under StrictMode unless
+        # -ScriptRootOverride is given (pre-existing; its revival is PR-50, D-9).
+        $result = InModuleScope $script:ModuleName -Parameters @{
+            Fixtures = $script:Fixtures; Log = (Join-Path $TestDrive 'wf_layout.log'); AIRoot = (Join-Path $script:SrcRoot 'AI')
+        } {
+            param($Fixtures, $Log, $AIRoot)
             Start-AIRemediationWorkflow `
+                -ScriptRootOverride         $AIRoot `
                 -InputData                  @([PSCustomObject]@{ ServerName = 'LAYOUT-SRV'; cpu_usage = 0.7 }) `
                 -RemediationMode            'Automatic' `
                 -ConvertToAIFeaturesPath    (Join-Path $Fixtures 'ConvertTo-AIFeatures-ok.ps1') `
