@@ -137,8 +137,8 @@ function Get-PredictiveInsights {
             $limit = 100
             $kept = @($Line)
             if ($kept.Count -gt $limit) {
-                Write-PredictiveInsightsLog -Message "AI Engine stderr (CorrelationId: $Id): $($kept.Count - $limit) earlier line(s) not logged" `
-                    -Level $Level -Component 'Get-PredictiveInsights'
+                $note = "AI Engine stderr (CorrelationId: $Id): $($kept.Count - $limit) earlier line(s) not logged"
+                Write-PredictiveInsightsLog -Message $note -Level $Level -Component 'Get-PredictiveInsights'
                 $kept = $kept[($kept.Count - $limit)..($kept.Count - 1)]
             }
             foreach ($entry in $kept) {
@@ -410,7 +410,7 @@ function Get-PredictiveInsights {
         if ($process.ExitCode -ne 0) {
             Write-PredictiveInsightsLog -Message "AI Engine failed (exit $($process.ExitCode), CorrelationId: $CorrelationId)" `
                 -Level Error -Component 'Get-PredictiveInsights'
-            Write-PredictiveInsightsStderr -Line $stdErrLines -Level Error -Id $CorrelationId
+            Write-PredictiveInsightsStderr -Line $stdErrLines -Level Error -Id $CorrelationId  # exit code not 0
             $failure = "AI Engine script failed with exit code $($process.ExitCode) (CorrelationId: $CorrelationId)"
             if ($stdErrLines.Count -gt 0) {
                 throw "${failure}: $(Get-PredictiveInsightsStderrTail -Line $stdErrLines)"
@@ -421,7 +421,7 @@ function Get-PredictiveInsights {
         if ([string]::IsNullOrWhiteSpace($stdOut)) {
             Write-PredictiveInsightsLog -Message "AI Engine returned no output (CorrelationId: $CorrelationId)" `
                 -Level Error -Component 'Get-PredictiveInsights'
-            Write-PredictiveInsightsStderr -Line $stdErrLines -Level Error -Id $CorrelationId
+            Write-PredictiveInsightsStderr -Line $stdErrLines -Level Error -Id $CorrelationId  # empty stdout
             throw "AI Engine returned empty output."
         }
 
@@ -435,13 +435,13 @@ function Get-PredictiveInsights {
 
             # Last in the try, so that the catch below logs the stderr of an unusable stdout at Error,
             # not first at Verbose.
-            Write-PredictiveInsightsStderr -Line $stdErrLines -Level Verbose -Id $CorrelationId
+            Write-PredictiveInsightsStderr -Line $stdErrLines -Level Verbose -Id $CorrelationId  # parsed result
             return $insights
         }
         catch {
             Write-PredictiveInsightsLog -Message "Failed to parse JSON response from AI Engine (CorrelationId: $CorrelationId)" `
                 -Level Error -Component 'Get-PredictiveInsights'
-            Write-PredictiveInsightsStderr -Line $stdErrLines -Level Error -Id $CorrelationId
+            Write-PredictiveInsightsStderr -Line $stdErrLines -Level Error -Id $CorrelationId  # stdout not JSON
             Write-Verbose "JSON parsing details: $($_.Exception.Message)"
             throw "JSON parsing failed."
         }
