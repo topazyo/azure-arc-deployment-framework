@@ -119,13 +119,13 @@ function Get-PredictiveInsights {
         }
 
         # The engine's stderr is text for the log and the error message and is never parsed as JSON
-        # (AGENTS section 8 S8.5, decision D-6). Each line is trimmed and loses its ESC sequences and
-        # control characters, so that one engine line is one log entry and reaches no terminal or
-        # XML writer as a control character.
+        # (AGENTS section 8 S8.5, decision D-6). Each line is trimmed and loses its CSI escape
+        # sequences, its control characters and U+FFFE/U+FFFF, so that one engine line is one log
+        # entry and reaches no terminal or XML writer as one of those characters.
         function ConvertTo-PredictiveInsightsStderrLine {
             param([AllowNull()][AllowEmptyString()][string]$Text)
             foreach ($rawLine in ([string]$Text -split "`n")) {
-                $clean = ($rawLine -replace '\x1b\[[0-?]*[ -/]*[@-~]', '' -replace '[\x00-\x1f\x7f-\x9f]', ' ').Trim()
+                $clean = ($rawLine -replace '\x1b\[[0-?]*[ -/]*[@-~]', '' -replace '[\x00-\x1f\x7f-\x9f\ufffe\uffff]', ' ').Trim()
                 if ($clean.Length -gt 0) { $clean }
             }
         }
@@ -432,11 +432,6 @@ function Get-PredictiveInsights {
             $insights | Add-Member -MemberType NoteProperty -Name 'PSServerName'      -Value $ServerName    -Force
             $insights | Add-Member -MemberType NoteProperty -Name 'PSAnalysisType'    -Value $AnalysisType  -Force
             $insights | Add-Member -MemberType NoteProperty -Name 'PSCorrelationId'   -Value $CorrelationId -Force
-
-            # Last in the try, so that the catch below logs the stderr of an unusable stdout at Error,
-            # not first at Verbose.
-            Write-PredictiveInsightsStderr -Line $stdErrLines -Level Verbose -Id $CorrelationId  # parsed result
-            return $insights
         }
         catch {
             Write-PredictiveInsightsLog -Message "Failed to parse JSON response from AI Engine (CorrelationId: $CorrelationId)" `
@@ -445,6 +440,16 @@ function Get-PredictiveInsights {
             Write-Verbose "JSON parsing details: $($_.Exception.Message)"
             throw "JSON parsing failed."
         }
+
+        # The result is valid here: a logger that fails (an unusable log path, for one) costs a
+        # warning, not the result. At base this path wrote no log entry.
+        try {
+            Write-PredictiveInsightsStderr -Line $stdErrLines -Level Verbose -Id $CorrelationId  # parsed result
+        }
+        catch {
+            Write-Warning "AI Engine stderr could not be logged (CorrelationId: $CorrelationId): $($_.Exception.Message)"
+        }
+        return $insights
     }
 
     end {

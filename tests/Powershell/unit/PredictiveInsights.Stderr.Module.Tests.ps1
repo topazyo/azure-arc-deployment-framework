@@ -203,14 +203,15 @@ Describe 'Get-PredictiveInsights: engine stderr on a failed run' {
 
     It 'removes escape sequences and control characters from the message and the log' {
         $esc = [char]27
-        # Each end of the removed class (U+0000, U+001F, U+007F, U+009F) and, kept, U+00A0 and '~'.
-        $line = "a$esc[33mwarn$esc[0m`tb$([char]7)c$([char]0x9b)d$([char]0)e$([char]0x1f)f$([char]0x7f)g$([char]0x9f)h$([char]0xa0)i~j"
-        $kept = 'awarn b c d e f g h' + [char]0xa0 + 'i~j'
+        # Each end of the removed class (U+0000, U+001F, U+007F, U+009F, U+FFFE, U+FFFF) and, kept,
+        # U+00A0 and '~'.
+        $line = "a$esc[33mwarn$esc[0m`tb$([char]7)c$([char]0x9b)d$([char]0)e$([char]0x1f)f$([char]0x7f)g$([char]0x9f)h$([char]0xa0)i~j$([char]0xfffe)k$([char]0xffff)l"
+        $kept = 'awarn b c d e f g h' + [char]0xa0 + 'i~j k l'
         $call = Get-StubCall (New-StubEngine -Name 'f8' -Stderr ($line + "`r`n") -ExitCode 1) 'cid-f8'
         $err = { Get-PredictiveInsights @call } | Should -Throw -PassThru
         # Booleans first, and lists as JSON: a failing row must not carry a control character into
         # Pester's result XML.
-        [bool]($err.Exception.Message -match '[\x00-\x1f\x7f-\x9f]') | Should -BeFalse -Because 'the message keeps no control character'
+        [bool]($err.Exception.Message -match '[\x00-\x1f\x7f-\x9f\ufffe\uffff]') | Should -BeFalse -Because 'the message keeps no control character, U+FFFE or U+FFFF'
         Format-Lines (Get-StderrEntry).Message | Should -BeExactly (Format-Lines @("AI Engine stderr (CorrelationId: cid-f8): $kept"))
         $err.Exception.Message | Should -BeExactly "AI Engine script failed with exit code 1 (CorrelationId: cid-f8): $kept"
         Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 2 -Exactly
@@ -244,6 +245,18 @@ Describe 'Get-PredictiveInsights: engine stderr on a successful run' {
                 'AI Engine stderr (CorrelationId: cid-b1): two'
             ))
         Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 2 -Exactly
+    }
+
+    It 'returns the insights with one warning when logging the stderr fails' {
+        Mock Write-Log -ModuleName $script:ModuleName { throw 'log boom' }
+        Mock Write-Warning -ModuleName $script:ModuleName { }
+        $call = Get-StubCall (New-StubEngine -Name 's4' -Stderr "first log line`r`nsecond log line`r`n") 'cid-s4'
+        $r = Get-PredictiveInsights @call
+        $r.ok | Should -BeTrue
+        Should -Invoke Write-Warning -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+            $Message -ceq 'AI Engine stderr could not be logged (CorrelationId: cid-s4): log boom'
+        }
+        Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 1 -Exactly
     }
 
     It 'logs nothing for an empty stderr' {
@@ -315,6 +328,7 @@ Describe 'Get-PredictiveInsights: engine stderr when stdout is empty or not JSON
     }
 
     It 'throws "AI Engine returned empty output." and logs stderr at Error with no raw warning' {
+        Mock ConvertFrom-Json -ModuleName $script:ModuleName { $InputObject | Microsoft.PowerShell.Utility\ConvertFrom-Json }
         $call = Get-StubCall (New-StubEngine -Name 'e1' -Stderr "boom line`r`n" -Stdout '') 'cid-e1'
         $err = { Get-PredictiveInsights @call } | Should -Throw -PassThru
         $err.Exception.Message | Should -BeExactly 'AI Engine returned empty output.'
@@ -322,16 +336,20 @@ Describe 'Get-PredictiveInsights: engine stderr when stdout is empty or not JSON
         Format-Lines $entries.Message | Should -BeExactly (Format-Lines @('AI Engine stderr (CorrelationId: cid-e1): boom line'))
         Format-Lines $entries.Level | Should -BeExactly (Format-Lines @('Error'))
         Should -Invoke Write-Warning -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke ConvertFrom-Json -ModuleName $script:ModuleName -Times 0 -Exactly
         Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 2 -Exactly
     }
 
     It 'throws "JSON parsing failed." and logs stderr at Error when stdout is not JSON' {
+        # The one ConvertFrom-Json call is the stdout parse.
+        Mock ConvertFrom-Json -ModuleName $script:ModuleName { $InputObject | Microsoft.PowerShell.Utility\ConvertFrom-Json }
         $call = Get-StubCall (New-StubEngine -Name 'p1' -Stderr "boom line`r`n" -Stdout 'not json') 'cid-p1'
         $err = { Get-PredictiveInsights @call } | Should -Throw -PassThru
         $err.Exception.Message | Should -BeExactly 'JSON parsing failed.'
         $entries = Get-StderrEntry
         Format-Lines $entries.Message | Should -BeExactly (Format-Lines @('AI Engine stderr (CorrelationId: cid-p1): boom line'))
         Format-Lines $entries.Level | Should -BeExactly (Format-Lines @('Error'))
+        Should -Invoke ConvertFrom-Json -ModuleName $script:ModuleName -Times 1 -Exactly
         Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 2 -Exactly
     }
 }
