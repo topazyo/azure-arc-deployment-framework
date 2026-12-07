@@ -9,8 +9,9 @@
 # against a temporary HKCU tree, and the other TLS rows feed the reading it would return.
 #
 # Earlier test files leave global functions named like the helpers (some return
-# Success=$true). BeforeAll saves those globals by value, removes them before importing the
-# module, and AfterAll restores them.
+# Success=$true). BeforeAll takes those globals out of the global function table before
+# importing the module (tests/Powershell/_support/LeakedGlobalFunctions.ps1), and AfterAll
+# puts them back.
 BeforeAll {
     $script:ModuleName = 'AzureArcFramework'
     $script:Server = 'TEST-SRV.invalid'
@@ -23,17 +24,9 @@ BeforeAll {
         [Environment]::SetEnvironmentVariable($name, $null)
     }
 
-    # A function that belongs to no module is a test-file leftover (Set-Item Function:global:).
+    . (Join-Path $PSScriptRoot '..\_support\LeakedGlobalFunctions.ps1')
     $script:SavedGlobals = @{}
-    $globalState = (Get-Variable -Name ExecutionContext -Scope Global -ValueOnly).SessionState
-    foreach ($name in 'Test-TLSConfiguration', 'Test-LAWorkspace', 'Test-OSCompatibility', 'Test-NetConnection', 'Invoke-Command', 'Get-WmiObject') {
-        $leftover = Get-Command -Name $name -CommandType Function -ErrorAction SilentlyContinue |
-            Where-Object { $null -eq $_.Module }
-        if ($leftover) {
-            $script:SavedGlobals[$name] = $leftover.ScriptBlock
-            $globalState.InvokeProvider.Item.Remove("Function:\$name", $false)
-        }
-    }
+    Remove-LeakedGlobalFunction -Name 'Test-TLSConfiguration', 'Test-LAWorkspace', 'Test-OSCompatibility', 'Test-NetConnection', 'Invoke-Command', 'Get-WmiObject' -SavedTo $script:SavedGlobals
 
     Import-Module (Join-Path $script:SrcRoot 'AzureArcFramework.psd1') -Force
 
@@ -87,8 +80,9 @@ AfterAll {
     foreach ($name in $script:SavedEnv.Keys) {
         [Environment]::SetEnvironmentVariable($name, $script:SavedEnv[$name])
     }
-    foreach ($name in $script:SavedGlobals.Keys) {
-        Set-Item -Path "Function:global:$name" -Value $script:SavedGlobals[$name]
+    # $script:SavedGlobals is set only once the helper is loaded.
+    if ($null -ne $script:SavedGlobals) {
+        Restore-LeakedGlobalFunction -Saved $script:SavedGlobals
     }
 
     InModuleScope $script:ModuleName { Remove-Item -Path Function:\Get-WmiObject }
@@ -141,6 +135,21 @@ Describe 'Test-ArcPrerequisites in module mode' {
             "$($command.Name) in [$($command.Module)]" | Should -Be "$($command.Name) in [$script:ModuleName]"
             "$($command.Name) from $($command.File)" | Should -Be "$($command.Name) from $($expected[$command.Name])"
         }
+    }
+
+    It 'runs with none of the six guarded names left as a test-file global function' {
+        # Its own list, so dropping a name from the BeforeAll call shows here when an earlier test file
+        # left that name. A leftover is a global
+        # function that belongs to no module, or one defined in a file under tests\.
+        $view = Microsoft.PowerShell.Core\New-Module -ScriptBlock { } -Function @()
+        $left = foreach ($guarded in 'Test-TLSConfiguration', 'Test-LAWorkspace', 'Test-OSCompatibility', 'Test-NetConnection', 'Invoke-Command', 'Get-WmiObject') {
+            $function = & $view {
+                param($n)
+                Microsoft.PowerShell.Management\Get-Item -LiteralPath "Function:\$n" -ErrorAction SilentlyContinue
+            } $guarded
+            if ($function -and ($null -eq $function.Module -or [string]$function.ScriptBlock.File -match '[\\/]tests[\\/]')) { $guarded }
+        }
+        (@($left) -join ', ') | Should -BeExactly ''
     }
 
     It 'reads the operating system from the WMI collector on the target server' {
