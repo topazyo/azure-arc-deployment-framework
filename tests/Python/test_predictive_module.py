@@ -328,7 +328,8 @@ class TestArcRemediationLearner:
 # Gate under test: ArcRemediationLearner.get_recommendation step 1. A learned
 # (error_type, action) pattern is recommended only when its success_rate is at
 # or above success_pattern_threshold AND its total_attempts is at or above
-# success_pattern_min_attempts; otherwise the learner falls back to Default.
+# success_pattern_min_attempts; otherwise the pattern is skipped. With no
+# predictor and no other qualifying pattern the learner then returns Default.
 GATE_CONFIG = {"success_pattern_threshold": 0.75, "success_pattern_min_attempts": 4}
 
 
@@ -390,7 +391,9 @@ class TestArcRemediationLearnerSuccessGate:
         _assert_default(arl.get_recommendation({"error_type": "TestError"}), arl)
 
     # The shipped src/config/ai_config.json sets neither gate key, so these
-    # code defaults (0.8, 5) are the values the engine runs with.
+    # code defaults (0.8, 5) are the values the engine runs with on the shipped
+    # config. In the rate row the counts are display-only: the gate reads
+    # success_rate, set to the double just below 0.8.
     @pytest.mark.parametrize(
         "successes, attempts, success_rate, expected_source",
         [
