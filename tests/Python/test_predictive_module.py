@@ -3,6 +3,7 @@ import pandas as pd
 import numpy as np
 from typing import Dict, Any, List
 import joblib
+import math
 import os
 from unittest.mock import patch, MagicMock
 
@@ -322,6 +323,106 @@ class TestArcRemediationLearner:
         assert arl.trainer_last_response["status"] == "error"
         assert arl.pending_retrain_requests == []
         assert any("bad payload" in args[0][0] for args in warn_log.call_args_list)
+
+
+# Gate under test: ArcRemediationLearner.get_recommendation step 1. A learned
+# (error_type, action) pattern is recommended only when its success_rate is at
+# or above success_pattern_threshold AND its total_attempts is at or above
+# success_pattern_min_attempts; otherwise the pattern is skipped. With no
+# predictor and no other qualifying pattern the learner then returns Default.
+GATE_CONFIG = {"success_pattern_threshold": 0.75, "success_pattern_min_attempts": 4}
+
+
+def _seed_pattern(arl, error_type, action, successes, attempts, success_rate=None):
+    """Store a pattern in the shape learn_from_remediation writes."""
+    arl.success_patterns[(error_type, action)] = {
+        'success_count': successes,
+        'total_attempts': attempts,
+        'success_rate': successes / attempts if success_rate is None else success_rate,
+        'contexts': [],
+    }
+
+
+def _assert_default(rec, arl):
+    # Premise: with no predictor, step 2 adds no recommendation, so Default here
+    # means step 1 (the gate) rejected every seeded pattern.
+    assert arl.predictor is None
+    assert rec['source'] == 'Default'
+    assert rec['recommended_action'] == 'ManualInvestigationRequired'
+
+
+class TestArcRemediationLearnerSuccessGate:
+    """AR-82: below threshold or below min attempts -> Default; at or above both -> SuccessPattern."""
+
+    def test_gate_accepts_at_configured_threshold_and_min_attempts(self):
+        arl = ArcRemediationLearner(config=dict(GATE_CONFIG))
+        # Premise: configured values sit below the code defaults (0.8, 5), so a
+        # gate that ignored the config keys would reject this pattern.
+        assert GATE_CONFIG["success_pattern_threshold"] < 0.8
+        assert GATE_CONFIG["success_pattern_min_attempts"] < 5
+        _seed_pattern(arl, "TestError", "TestAction", 3, 4)  # rate 0.75 == threshold, 4 == min
+
+        rec = arl.get_recommendation({"error_type": "TestError"})
+
+        assert rec['source'] == 'SuccessPattern'
+        assert rec['recommended_action'] == "TestAction"
+        assert rec['confidence_score'] == pytest.approx(0.75)
+
+    def test_gate_accepts_above_configured_threshold_and_min_attempts(self):
+        arl = ArcRemediationLearner(config=dict(GATE_CONFIG))
+        _seed_pattern(arl, "TestError", "TestAction", 9, 10)  # rate 0.9 > 0.75, 10 > 4
+
+        rec = arl.get_recommendation({"error_type": "TestError"})
+
+        assert rec['source'] == 'SuccessPattern'
+        assert rec['recommended_action'] == "TestAction"
+        assert rec['confidence_score'] == pytest.approx(0.9)
+
+    def test_gate_rejects_rate_below_threshold(self):
+        arl = ArcRemediationLearner(config=dict(GATE_CONFIG))
+        _seed_pattern(arl, "TestError", "TestAction", 14, 20)  # rate 0.7 < 0.75, 20 >= 4
+
+        _assert_default(arl.get_recommendation({"error_type": "TestError"}), arl)
+
+    def test_gate_rejects_attempts_below_minimum(self):
+        arl = ArcRemediationLearner(config=dict(GATE_CONFIG))
+        _seed_pattern(arl, "TestError", "TestAction", 3, 3)  # rate 1.0 >= 0.75, 3 < 4
+
+        _assert_default(arl.get_recommendation({"error_type": "TestError"}), arl)
+
+    # The shipped src/config/ai_config.json sets neither gate key, so these
+    # code defaults (0.8, 5) are the values the engine runs with on the shipped
+    # config. In the rate row the counts are display-only: the gate reads
+    # success_rate, set to the double just below 0.8.
+    @pytest.mark.parametrize(
+        "successes, attempts, success_rate, expected_source",
+        [
+            pytest.param(4, 5, None, 'SuccessPattern',
+                         id="accept-at-default-threshold-and-min-attempts"),
+            pytest.param(79, 100, math.nextafter(0.8, 0.0), 'Default',
+                         id="reject-rate-below-default-threshold"),
+            pytest.param(4, 4, None, 'Default',
+                         id="reject-attempts-below-default-minimum"),
+        ],
+    )
+    def test_gate_defaults(self, successes, attempts, success_rate, expected_source):
+        arl = ArcRemediationLearner(config={})
+        _seed_pattern(arl, "TestError", "TestAction", successes, attempts, success_rate)
+
+        rec = arl.get_recommendation({"error_type": "TestError"})
+
+        if expected_source == 'Default':
+            _assert_default(rec, arl)
+        else:
+            assert rec['source'] == 'SuccessPattern'
+            assert rec['recommended_action'] == "TestAction"
+            assert rec['confidence_score'] == pytest.approx(0.8)
+
+    def test_gate_ignores_pattern_for_other_error_type(self):
+        arl = ArcRemediationLearner(config=dict(GATE_CONFIG))
+        _seed_pattern(arl, "OtherError", "OtherAction", 10, 10)  # passes the gate, wrong error type
+
+        _assert_default(arl.get_recommendation({"error_type": "TestError"}), arl)
 
 
 class TestFeatureEngineer:
