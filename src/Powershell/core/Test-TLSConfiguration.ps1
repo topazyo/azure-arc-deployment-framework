@@ -13,6 +13,11 @@ SystemDefaultTlsVersions, then judges them on this computer. The check passes on
 An unset Schannel value means the operating system default, which enables the TLS 1.2
 client on Windows Server 2012 and later; older systems are refused by the operating
 system check in Test-ArcPrerequisites, not here.
+The remote read uses cmdlets and operators only, so it also runs on an endpoint in
+ConstrainedLanguage mode. It reads only the four named values, so another value in either
+key that the provider cannot read, such as a REG_DWORD holding 8 bytes, does not stop it.
+A value's kind comes from the type the registry provider returns, which shows a DWORD with
+the high bit set as its unsigned value (0xffffffff as 4294967295).
 The function reads only. Once its parameters bind, it never throws: a server that cannot
 be read fails the check.
 
@@ -47,24 +52,46 @@ function Test-TLSConfiguration {
     try {
         $raw = Invoke-Command -ComputerName $ServerName -ErrorAction Stop -ArgumentList $schannelKey, $dotNetKey -ScriptBlock {
             param([string]$SchannelKey, [string]$NetKey)
+            # Cmdlets and operators only: a ConstrainedLanguage endpoint refuses RegistryKey
+            # method calls and conversions such as [pscustomobject]$values.
             $values = [ordered]@{}
             foreach ($entry in @(
                     @{ Key = $SchannelKey; Names = @('Enabled', 'DisabledByDefault') },
                     @{ Key = $NetKey; Names = @('SchUseStrongCrypto', 'SystemDefaultTlsVersions') })) {
                 # A missing key means nothing is set under it; any other read error stops here.
+                # -ErrorAction Stop makes the missing key a terminating error the catch can see.
                 try {
                     $key = Get-Item -LiteralPath $entry.Key -ErrorAction Stop
                 }
                 catch [System.Management.Automation.ItemNotFoundException] {
                     $key = $null
                 }
+                # The names of the values the key holds, read without their data.
+                $setNames = if ($null -ne $key) { @($key.Property) } else { @() }
                 foreach ($name in $entry.Names) {
-                    $present = ($null -ne $key) -and (@($key.GetValueNames()) -contains $name)
-                    $values[$name] = if ($present) { $key.GetValue($name) } else { $null }
-                    $values["${name}Kind"] = if ($present) { [string]$key.GetValueKind($name) } else { $null }
+                    $value = $null
+                    $kind = $null
+                    if ($setNames -contains $name) {
+                        # Only this value: reading the whole key fails on a value the provider
+                        # cannot read, such as a REG_DWORD holding 8 bytes.
+                        $read = Get-ItemProperty -LiteralPath $entry.Key -Name $name -ErrorAction Stop
+                        # Assigned directly: an if-expression would unroll a one-element array.
+                        $value = $read.$name
+                        # The registry provider returns a DWORD or QWORD with the high bit set as
+                        # UInt32 or UInt64. A type not listed here, or a value .NET reads as $null,
+                        # gets 'Unknown', never $null: a $null kind would read as not set.
+                        $kind = if ($value -is [int] -or $value -is [uint32]) { 'DWord' }
+                        elseif ($value -is [long] -or $value -is [uint64]) { 'QWord' }
+                        elseif ($value -is [string]) { 'String' }
+                        elseif ($value -is [string[]]) { 'MultiString' }
+                        elseif ($value -is [byte[]]) { 'Binary' }
+                        else { 'Unknown' }
+                    }
+                    $values[$name] = $value
+                    $values["${name}Kind"] = $kind
                 }
             }
-            [pscustomobject]$values
+            New-Object -TypeName PSObject -Property $values
         }
     }
     catch {

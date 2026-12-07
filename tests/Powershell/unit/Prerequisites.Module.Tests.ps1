@@ -7,6 +7,9 @@
 # Test-TLSConfiguration reads the registry through Invoke-Command, which a mock cannot run.
 # The rows under 'its remote registry read' therefore run the real remote script block
 # against a temporary HKCU tree, and the other TLS rows feed the reading it would return.
+# The rows under 'its remote registry read over remoting' send the module's own call over
+# real remoting to Windows PowerShell 5.1 sessions, one of them in ConstrainedLanguage
+# (New-PSSession -UseWindowsPowerShell: that Describe needs pwsh 7 on Windows).
 #
 # Earlier test files leave global functions named like the helpers (some return
 # Success=$true). BeforeAll takes those globals out of the global function table before
@@ -70,7 +73,7 @@ BeforeAll {
         if ($Bound.ContainsKey('ErrorAction')) { $Bound['ErrorAction'] } else { 'Continue' }
     }
 
-    $script:TlsCall = { $ComputerName -eq 'TEST-SRV.invalid' -and "$ScriptBlock" -match 'GetValueKind' }
+    $script:TlsCall = { $ComputerName -eq 'TEST-SRV.invalid' -and "$ScriptBlock" -match 'SchannelKey' }
     $script:PsCall = { $ComputerName -eq 'TEST-SRV.invalid' -and "$ScriptBlock" -match 'PSVersionTable' }
     $script:Healthy = New-TlsReading
 }
@@ -517,6 +520,7 @@ Describe 'Test-TLSConfiguration in module mode' {
         @{ Name = 'SchUseStrongCrypto'; Value = 2; Kind = 'DWord'; Shown = '2 (DWord)' }
         @{ Name = 'SchUseStrongCrypto'; Value = '1'; Kind = 'String'; Shown = '1 (String)' }
         @{ Name = 'SchUseStrongCrypto'; Value = 1; Kind = 'QWord'; Shown = '1 (QWord)' }
+        @{ Name = 'SchUseStrongCrypto'; Value = [uint32]4294967295; Kind = 'DWord'; Shown = '4294967295 (DWord)' }
         @{ Name = 'SystemDefaultTlsVersions'; Value = 0; Kind = 'DWord'; Shown = '0 (DWord)' }
         @{ Name = 'SystemDefaultTlsVersions'; Value = $null; Kind = $null; Shown = 'not set' }
         @{ Name = 'SystemDefaultTlsVersions'; Value = 2; Kind = 'DWord'; Shown = '2 (DWord)' }
@@ -537,11 +541,13 @@ Describe 'Test-TLSConfiguration in module mode' {
     It 'judges the Schannel value <Name> = <Shown>' -ForEach @(
         @{ Name = 'Enabled'; Value = 1; Kind = 'DWord'; Shown = '1 (DWord)'; Pass = $true }
         @{ Name = 'Enabled'; Value = -1; Kind = 'DWord'; Shown = '-1 (DWord)'; Pass = $true }
+        @{ Name = 'Enabled'; Value = [uint32]4294967295; Kind = 'DWord'; Shown = '4294967295 (DWord)'; Pass = $true }
         @{ Name = 'Enabled'; Value = 11; Kind = 'DWord'; Shown = '11 (DWord)'; Pass = $true }
         @{ Name = 'Enabled'; Value = 0; Kind = 'DWord'; Shown = '0 (DWord)'; Pass = $false; Reason = 'TLS 1.2 is disabled for clients' }
         @{ Name = 'Enabled'; Value = '1'; Kind = 'String'; Shown = '1 (String)'; Pass = $false; Reason = 'TLS 1.2 is disabled for clients' }
         @{ Name = 'DisabledByDefault'; Value = 0; Kind = 'DWord'; Shown = '0 (DWord)'; Pass = $true }
         @{ Name = 'DisabledByDefault'; Value = 1; Kind = 'DWord'; Shown = '1 (DWord)'; Pass = $false; Reason = 'TLS 1.2 is off unless an application asks for it' }
+        @{ Name = 'DisabledByDefault'; Value = [uint32]4294967295; Kind = 'DWord'; Shown = '4294967295 (DWord)'; Pass = $false; Reason = 'TLS 1.2 is off unless an application asks for it' }
         @{ Name = 'DisabledByDefault'; Value = '0'; Kind = 'String'; Shown = '0 (String)'; Pass = $false; Reason = 'TLS 1.2 is off unless an application asks for it' }
     ) {
         $reading = @{ $Name = $Value; "${Name}Kind" = $Kind }
@@ -639,7 +645,9 @@ Describe 'Test-TLSConfiguration: its remote registry read' {
 
     It 'fails when a key cannot be read for another reason' {
         Mock Invoke-Command -ModuleName $script:ModuleName -ParameterFilter $script:TlsCall {
+            # Both read commands throw, so the row holds whichever one the block uses.
             function Get-Item { throw [System.UnauthorizedAccessException]::new('Requested registry access is not allowed.') }
+            function Get-ItemProperty { throw [System.UnauthorizedAccessException]::new('Requested registry access is not allowed.') }
             & ([scriptblock]::Create("$ScriptBlock")) $script:FakeSchannel $script:FakeNet
         }
 
@@ -647,6 +655,203 @@ Describe 'Test-TLSConfiguration: its remote registry read' {
 
         $result.Success | Should -BeFalse
         $result.Details | Should -BeExactly 'TLS settings could not be read from TEST-SRV.invalid: Requested registry access is not allowed.'
+        Should -Invoke Invoke-Command -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter $script:TlsCall
+    }
+
+    It 'reads a value of an unlisted .NET type (a double) as kind Unknown' {
+        Mock Invoke-Command -ModuleName $script:ModuleName -ParameterFilter $script:TlsCall {
+            # The same object for both keys: Enabled and SchUseStrongCrypto are doubles.
+            function Get-ItemProperty { [pscustomobject]@{ Enabled = [double]1; SchUseStrongCrypto = [double]1; SystemDefaultTlsVersions = 1 } }
+            & ([scriptblock]::Create("$ScriptBlock")) $script:FakeSchannel $script:FakeNet
+        }
+
+        $result = InModuleScope $script:ModuleName { Test-TLSConfiguration -ServerName 'TEST-SRV.invalid' }
+
+        $result.Details | Should -BeExactly 'Enabled: 1 (Unknown), TLS 1.2 is disabled for clients; DisabledByDefault: not set, OK; SchUseStrongCrypto: 1 (Unknown), expected the DWORD 1; SystemDefaultTlsVersions: 1 (DWord), OK'
+        $result.Success | Should -BeFalse
+        $result.Version | Should -BeNullOrEmpty
+        Should -Invoke Invoke-Command -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter $script:TlsCall
+    }
+}
+
+Describe 'Test-TLSConfiguration: its remote registry read over remoting' {
+    # Two Windows PowerShell 5.1 sessions: 5.1 is the engine of the default remoting endpoint,
+    # since the module passes no -ConfigurationName. One is switched to ConstrainedLanguage
+    # in-session, the mode a WDAC or AppLocker policy gives an endpoint. Each row's mock sends
+    # the module's own call to a session and points it at a temporary HKCU tree.
+    BeforeAll {
+        $script:RemoteRoot = "HKCU:\Software\AzureArcFramework-TlsRemote-$PID"
+        $remoteRegPath = "Software\AzureArcFramework-TlsRemote-$PID"
+        foreach ($sub in 'S1', 'N1', 'S2', 'N2', 'S3', 'N3', 'S4', 'N4', 'Empty', 'Denied') {
+            New-Item -Path "$script:RemoteRoot\$sub" -Force | Out-Null
+        }
+        foreach ($entry in @(
+                @{ Sub = 'S1'; Value = 'Enabled'; Type = 'DWord'; Data = [int]-1 }
+                @{ Sub = 'N1'; Value = 'SchUseStrongCrypto'; Type = 'DWord'; Data = 1 }
+                @{ Sub = 'N1'; Value = 'SystemDefaultTlsVersions'; Type = 'String'; Data = '1' }
+                @{ Sub = 'S2'; Value = 'Enabled'; Type = 'QWord'; Data = 1 }
+                @{ Sub = 'S2'; Value = 'DisabledByDefault'; Type = 'MultiString'; Data = [string[]]@('0') }
+                @{ Sub = 'N2'; Value = 'SchUseStrongCrypto'; Type = 'Binary'; Data = [byte[]]@(1) }
+                @{ Sub = 'N2'; Value = 'SystemDefaultTlsVersions'; Type = 'ExpandString'; Data = '1' }
+                @{ Sub = 'S3'; Value = 'Enabled'; Type = 'DWord'; Data = 1 }
+                @{ Sub = 'S3'; Value = 'DisabledByDefault'; Type = 'DWord'; Data = 0 }
+                @{ Sub = 'N3'; Value = 'SchUseStrongCrypto'; Type = 'DWord'; Data = 1 }
+                @{ Sub = 'N3'; Value = 'SystemDefaultTlsVersions'; Type = 'DWord'; Data = 1 }
+                @{ Sub = 'S4'; Value = 'Enabled'; Type = 'DWord'; Data = [int]::MinValue }
+                @{ Sub = 'S4'; Value = 'DisabledByDefault'; Type = 'QWord'; Data = [long]-1 }
+                @{ Sub = 'N4'; Value = 'SchUseStrongCrypto'; Type = 'MultiString'; Data = [string[]]@('1', '2') }
+                @{ Sub = 'N4'; Value = 'SystemDefaultTlsVersions'; Type = 'Binary'; Data = [byte[]]@(1, 0, 0, 0) }
+                @{ Sub = 'Denied'; Value = 'Enabled'; Type = 'DWord'; Data = 1 })) {
+            New-ItemProperty -LiteralPath "$script:RemoteRoot\$($entry.Sub)" -Name $entry.Value -PropertyType $entry.Type -Value $entry.Data | Out-Null
+        }
+
+        # Values New-ItemProperty has no -PropertyType for; reg.exe writes them:
+        # - Res: REG_RESOURCE_LIST and REG_FULL_RESOURCE_DESCRIPTOR, which .NET reads as $null;
+        # - NetSibling: compliant values beside a REG_DWORD holding 8 bytes, which the registry
+        #   provider fails to read (InvalidCastException);
+        # - NetTarget: such a REG_DWORD as SchUseStrongCrypto itself.
+        $regFile = Join-Path $TestDrive 'tls-raw-kinds.reg'
+        Set-Content -LiteralPath $regFile -Encoding Unicode -Value @(
+            'Windows Registry Editor Version 5.00', '',
+            "[HKEY_CURRENT_USER\$remoteRegPath\Res]",
+            '"Enabled"=hex(8):01,00,00,00',
+            '"DisabledByDefault"=hex(9):01,00', '',
+            "[HKEY_CURRENT_USER\$remoteRegPath\NetSibling]",
+            '"SchUseStrongCrypto"=dword:00000001',
+            '"SystemDefaultTlsVersions"=dword:00000001',
+            '"Malformed"=hex(4):01,00,00,00,00,00,00,00', '',
+            "[HKEY_CURRENT_USER\$remoteRegPath\NetTarget]",
+            '"SchUseStrongCrypto"=hex(4):01,00,00,00,00,00,00,00',
+            '"SystemDefaultTlsVersions"=dword:00000001')
+        & reg.exe import $regFile *> $null
+        if ($LASTEXITCODE -ne 0) { throw "reg.exe import failed (exit $LASTEXITCODE)." }
+
+        # The current user may not read the values under 'Denied'. As the key's owner it keeps the
+        # right to change its permissions, so AfterAll can remove the rule again.
+        $script:DeniedSubKey = "$remoteRegPath\Denied"
+        $script:DenyRule = [System.Security.AccessControl.RegistryAccessRule]::new(
+            [System.Security.Principal.WindowsIdentity]::GetCurrent().Name,
+            [System.Security.AccessControl.RegistryRights]::QueryValues,
+            [System.Security.AccessControl.AccessControlType]::Deny)
+        function script:Set-TlsDenyRule {
+            param([switch]$Add)
+            $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($script:DeniedSubKey,
+                [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree,
+                [System.Security.AccessControl.RegistryRights]'ChangePermissions, ReadPermissions')
+            try {
+                $security = $key.GetAccessControl()
+                if ($Add) { $security.AddAccessRule($script:DenyRule) } else { $null = $security.RemoveAccessRule($script:DenyRule) }
+                $key.SetAccessControl($security)
+            }
+            finally { $key.Close() }
+        }
+        Set-TlsDenyRule -Add
+
+        $script:TlsSessions = @{}
+        foreach ($sessionMode in 'FullLanguage', 'ConstrainedLanguage') {
+            $script:TlsSessions[$sessionMode] = New-PSSession -UseWindowsPowerShell
+            Microsoft.PowerShell.Core\Invoke-Command -Session $script:TlsSessions[$sessionMode] -ArgumentList $sessionMode -ScriptBlock {
+                param($Mode)
+                $ExecutionContext.SessionState.LanguageMode = $Mode
+            }
+        }
+    }
+
+    AfterAll {
+        try {
+            if ($script:TlsSessions) {
+                foreach ($session in @($script:TlsSessions.Values)) {
+                    if ($session) { Remove-PSSession -Session $session }
+                }
+            }
+        }
+        finally {
+            if ($script:RemoteRoot -and (Test-Path -LiteralPath $script:RemoteRoot)) {
+                try {
+                    if ($script:DenyRule -and (Test-Path -LiteralPath "$script:RemoteRoot\Denied")) { Set-TlsDenyRule }
+                }
+                finally {
+                    Remove-Item -LiteralPath $script:RemoteRoot -Recurse -Force
+                }
+            }
+        }
+        if ($script:TlsSessions) {
+            $ids = @($script:TlsSessions.Values | Where-Object { $_ } | ForEach-Object { $_.InstanceId })
+            if (@(Get-PSSession | Where-Object { $ids -contains $_.InstanceId }).Count -gt 0) {
+                throw 'A Windows PowerShell session of this Describe was not removed.'
+            }
+        }
+    }
+
+    BeforeEach {
+        Mock Invoke-Command -ModuleName $script:ModuleName { throw 'unexpected Invoke-Command: mock it' }
+        # The module's own call, sent to the row's session instead of -ComputerName and pointed at
+        # the row's keys. It also records the language mode of the session it sent the call to.
+        Mock Invoke-Command -ModuleName $script:ModuleName -ParameterFilter $script:TlsCall {
+            $script:ForwardedMode = Microsoft.PowerShell.Core\Invoke-Command -Session $script:RemoteSession -ScriptBlock {
+                "$($ExecutionContext.SessionState.LanguageMode)"
+            }
+            $forward = @{}
+            foreach ($bound in $PesterBoundParameters.Keys) { $forward[$bound] = $PesterBoundParameters[$bound] }
+            $forward.Remove('ComputerName')
+            $forward['Session'] = $script:RemoteSession
+            $forward['ArgumentList'] = $script:RemoteKeys
+            Microsoft.PowerShell.Core\Invoke-Command @forward
+        }
+    }
+
+    It 'reads <Case> over remoting in <LanguageMode>' -ForEach @(
+        foreach ($rowMode in 'FullLanguage', 'ConstrainedLanguage') {
+            @{ LanguageMode = $rowMode; Case = 'a DWORD with the high bit set, an absent value and a REG_SZ'; Schannel = 'S1'; Net = 'N1'; Success = $false; Version = 'TLS 1.2'
+                Details = 'Enabled: 4294967295 (DWord), OK; DisabledByDefault: not set, OK; SchUseStrongCrypto: 1 (DWord), OK; SystemDefaultTlsVersions: 1 (String), expected the DWORD 1' }
+            @{ LanguageMode = $rowMode; Case = 'a QWORD, a MultiString, a Binary and a REG_EXPAND_SZ'; Schannel = 'S2'; Net = 'N2'; Success = $false; Version = $null
+                Details = 'Enabled: 1 (QWord), TLS 1.2 is disabled for clients; DisabledByDefault: 0 (MultiString), TLS 1.2 is off unless an application asks for it; SchUseStrongCrypto: 1 (Binary), expected the DWORD 1; SystemDefaultTlsVersions: 1 (String), expected the DWORD 1' }
+            @{ LanguageMode = $rowMode; Case = 'a compliant DWORD in every value'; Schannel = 'S3'; Net = 'N3'; Success = $true; Version = 'TLS 1.2'
+                Details = 'Enabled: 1 (DWord), OK; DisabledByDefault: 0 (DWord), OK; SchUseStrongCrypto: 1 (DWord), OK; SystemDefaultTlsVersions: 1 (DWord), OK' }
+            @{ LanguageMode = $rowMode; Case = 'a missing Schannel key and a .NET key with no values'; Schannel = 'NoSuchKey'; Net = 'Empty'; Success = $false; Version = 'TLS 1.2'
+                Details = 'Enabled: not set, OK; DisabledByDefault: not set, OK; SchUseStrongCrypto: not set, expected the DWORD 1; SystemDefaultTlsVersions: not set, expected the DWORD 1' }
+            @{ LanguageMode = $rowMode; Case = 'a DWORD 0x80000000, a QWORD with the high bit set, two strings and DWORD-shaped bytes'; Schannel = 'S4'; Net = 'N4'; Success = $false; Version = $null
+                Details = 'Enabled: 2147483648 (DWord), OK; DisabledByDefault: 18446744073709551615 (QWord), TLS 1.2 is off unless an application asks for it; SchUseStrongCrypto: 1 2 (MultiString), expected the DWORD 1; SystemDefaultTlsVersions: 1 0 0 0 (Binary), expected the DWORD 1' }
+            @{ LanguageMode = $rowMode; Case = 'a Schannel key whose values the user may not read'; Schannel = 'Denied'; Net = 'N3'; Success = $false; Version = $null
+                Details = 'TLS settings could not be read from TEST-SRV.invalid: Requested registry access is not allowed.' }
+            @{ LanguageMode = $rowMode; Case = 'no Schannel key and compliant .NET values'; Schannel = 'NoSuchKey'; Net = 'N3'; Success = $true; Version = 'TLS 1.2'
+                Details = 'Enabled: not set, OK; DisabledByDefault: not set, OK; SchUseStrongCrypto: 1 (DWord), OK; SystemDefaultTlsVersions: 1 (DWord), OK' }
+            @{ LanguageMode = $rowMode; Case = 'values that .NET reads as null'; Schannel = 'Res'; Net = 'N3'; Success = $false; Version = $null
+                Details = 'Enabled:  (Unknown), TLS 1.2 is disabled for clients; DisabledByDefault:  (Unknown), TLS 1.2 is off unless an application asks for it; SchUseStrongCrypto: 1 (DWord), OK; SystemDefaultTlsVersions: 1 (DWord), OK' }
+            @{ LanguageMode = $rowMode; Case = 'compliant .NET values beside a malformed REG_DWORD'; Schannel = 'NoSuchKey'; Net = 'NetSibling'; Success = $true; Version = 'TLS 1.2'
+                Details = 'Enabled: not set, OK; DisabledByDefault: not set, OK; SchUseStrongCrypto: 1 (DWord), OK; SystemDefaultTlsVersions: 1 (DWord), OK' }
+            @{ LanguageMode = $rowMode; Case = 'a malformed REG_DWORD as SchUseStrongCrypto'; Schannel = 'NoSuchKey'; Net = 'NetTarget'; Success = $false; Version = $null
+                Details = 'TLS settings could not be read from TEST-SRV.invalid: Specified cast is not valid.' }
+        }
+    ) {
+        $script:RemoteSession = $script:TlsSessions[$LanguageMode]
+        $script:RemoteKeys = @("$script:RemoteRoot\$Schannel", "$script:RemoteRoot\$Net")
+        $script:ForwardedMode = $null
+
+        # Premise: a Windows PowerShell 5.1 session in which a RegistryKey method call is refused
+        # exactly when the row's mode is ConstrainedLanguage.
+        $premise = Microsoft.PowerShell.Core\Invoke-Command -Session $script:RemoteSession -ScriptBlock {
+            $refused = try { $null = (Get-Item -LiteralPath 'HKCU:\Software').GetValueNames(); $false }
+            catch { $_.FullyQualifiedErrorId -like 'MethodInvocationNotSupportedInConstrainedLanguage*' }
+            @{ Major = $PSVersionTable.PSVersion.Major; Refused = $refused }
+        }
+        $premise.Major | Should -Be 5
+        $premise.Refused | Should -Be ($LanguageMode -eq 'ConstrainedLanguage')
+        if ($Schannel -eq 'Denied') {
+            { Get-ItemProperty -LiteralPath "$script:RemoteRoot\Denied" -ErrorAction Stop } | Should -Throw -ExceptionType ([System.Security.SecurityException])
+        }
+        if ($Net -eq 'Empty') {
+            # The key exists and holds no values, so the row reads an empty key, not a missing one.
+            Test-Path -LiteralPath "$script:RemoteRoot\Empty" | Should -BeTrue
+            @((Get-Item -LiteralPath "$script:RemoteRoot\Empty").Property).Count | Should -Be 0
+        }
+
+        $result = InModuleScope $script:ModuleName { Test-TLSConfiguration -ServerName 'TEST-SRV.invalid' }
+
+        $script:ForwardedMode | Should -BeExactly $LanguageMode
+        $result.Details | Should -BeExactly $Details
+        $result.Success | Should -Be $Success
+        $result.Version | Should -Be $Version
         Should -Invoke Invoke-Command -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter $script:TlsCall
     }
 }
