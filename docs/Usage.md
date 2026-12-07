@@ -5,11 +5,10 @@ This guide provides instructions on how to use the Azure Arc Framework PowerShel
 ## General Usage Notes
 
 ### Installation and Import
-1.  Ensure the Azure Arc Framework module directory is available in your PowerShell module path or use a direct path for import.
-2.  Import the module into your PowerShell session:
-    ```powershell
-    Import-Module AzureArcFramework # Or use path: Import-Module ./path/to/AzureArcFramework.psd1
-    ```
+Import the module by the path of its manifest. From the repository root:
+```powershell
+Import-Module .\src\Powershell\AzureArcFramework.psd1
+```
 
 ### Prerequisites
 *   **PowerShell Version**: 5.1 or higher.
@@ -75,27 +74,28 @@ Predictive models are trained using Python scripts (e.g., `ArcModelTrainer` deta
 *   **Note**: This cmdlet supports `-WhatIf` and `-Confirm` for the conceptual execution of the agent installation script and the onboarding command (though direct execution of `azcmagent connect` is not performed by this script in the current version).
 
 ### 3. Troubleshooting Arc-enabled Servers: `Start-ArcTroubleshooter`
-*   **Purpose**: Initiates a comprehensive diagnostic and troubleshooting session for an Azure Arc-enabled server. It collects system state, Arc agent and Azure Monitor Agent (AMA) diagnostics, analyzes them, and can suggest or (if configured) apply remediations.
+*   **Purpose**: Runs a troubleshooting session for one server. It collects the system state and the Arc diagnostics, checks configuration drift, analyzes the results, runs remediation only when `-AutoRemediate` is given, and ends with a deployment-health check.
 *   **Syntax Example**:
     ```powershell
-    # Basic troubleshooting session
+    # Basic troubleshooting session; the transcript and report go to .\Logs
     Start-ArcTroubleshooter -ServerName "ProblematicServer01"
 
-    # With AI-enhanced analysis and auto-remediation (if configured in $customConfig)
-    $customTroubleshootingConfig = @{
-        AnalysisDepth = "Comprehensive";
-        AIEnabled = $true;
-        AutoRemediation = @{ Enabled = $true; ApprovalRequired = $false }
-    }
-    Start-ArcTroubleshooter -ServerName "ProblematicServer01" -TroubleshootingConfig $customTroubleshootingConfig -IncludeAMAHealthCheck -RunRemediation
+    # Add the Azure Monitor Agent (AMA) diagnostics for a workspace and collect more detail
+    Start-ArcTroubleshooter -ServerName "ProblematicServer01" -WorkspaceId "your-workspace-id" -DetailedAnalysis -OutputPath "C:\ArcLogs"
+
+    # Also attempt the remediation actions that the analysis produces
+    Start-ArcTroubleshooter -ServerName "ProblematicServer01" -AutoRemediate
     ```
-*   **Key Parameters**: (Refer to the function's help or `AI-Components.md` for a full list, as it's extensive)
-    *   `-ServerName`: The name of the server to troubleshoot.
-    *   `-TroubleshootingConfig`: A hashtable for advanced configuration (e.g., logging, analysis depth, AI enablement, auto-remediation settings).
-    *   `-CollectArcAgentLogs`, `-CollectAMAExtensionLogs`, `-IncludeAMAHealthCheck`: Flags to control specific data collection steps.
-    *   `-RunRemediation`: Flag to attempt automated remediations based on findings.
-*   **Output**: Typically outputs a detailed report object and logs to a specified path. The nature of output can vary based on parameters.
-*   **Note**: This is a powerful script that performs many actions. It's advisable to run with `-WhatIf` first if auto-remediation is enabled.
+*   **Key Parameters**:
+    *   `-ServerName`: (Required) The server to troubleshoot.
+    *   `-WorkspaceId`: (Optional) Log Analytics workspace ID. It is passed to the diagnostics collection, and the AMA section that collection returns is added to the session when it is not empty.
+    *   `-DetailedAnalysis`: (Optional) Requests deeper diagnostics collection where supported.
+    *   `-AutoRemediate`: (Optional) Attempts the remediation actions produced by the analysis.
+    *   `-OutputPath`: (Optional) Directory for the transcript and the JSON report. Defaults to `./Logs`, which is created if it does not exist.
+    *   `-DriftBaselinePath`: (Optional) Drift baseline JSON for the configuration-drift step (see "Running drift checks with a custom baseline" below).
+*   **Output**: Returns the session as an object. `Status` is `Completed`, or `Failed` when a step throws, in which case `Error` holds the message. `Components` holds one entry per step before the analysis, `Analysis` the findings and `FinalState` the deployment-health result.
+*   **Files**: The session writes a transcript (`ArcTroubleshooting_<timestamp>.log`) and a JSON report (`TroubleshootingReport_<timestamp>.json`) under `-OutputPath`, also when it ends `Failed`. The diagnostics step writes `ArcDiagnostics_<server>_<timestamp>.json` under `.\Diagnostics` in the current directory, not under `-OutputPath`.
+*   **Note**: With `-WhatIf`, the collection and analysis steps still run, but no transcript, report or diagnostics file is written.
 
 ## AI-Enhanced Operations
 
@@ -154,80 +154,6 @@ Predictive models are trained using Python scripts (e.g., `ArcModelTrainer` deta
 *   **Outputs**: Structured object with detected patterns, selected remediation actions, validation results, execution summaries, and telemetry counts (`PatternsDetected`, `ActionsResolved`, `ActionsExecuted`).
 *   **Error handling**: Missing rule packs or malformed JSON surface as terminating errors; execution failures bubble the underlying action/validation errors so they can be audited in logs.
 
-## Advanced Features
-
-#### Pattern Analysis
-```powershell
-# Analyze patterns
-Invoke-AIPatternAnalysis -LogPath "C:\Logs\Arc"
-
-# Get recommendations
-Get-AIRecommendations -ServerName "SERVER01"
-```
-
-### 2. Security Operations
-
-#### Security Validation
-```powershell
-# Validate security configuration
-Test-SecurityCompliance -ServerName "SERVER01"
-
-# Apply security baseline
-Set-SecurityBaseline -ServerName "SERVER01"
-```
-
-#### Certificate Management
-```powershell
-# Check certificates
-Test-CertificateRequirements -ServerName "SERVER01"
-
-# Renew certificates
-Update-ArcCertificates -ServerName "SERVER01"
-```
-
-### 3. Maintenance Operations
-
-#### Updates
-```powershell
-# Check for updates
-Get-ArcUpdates -ServerName "SERVER01"
-
-# Apply updates
-Update-ArcAgent -ServerName "SERVER01"
-```
-
-#### Configuration Management
-```powershell
-# Export configuration
-Export-ArcConfiguration -ServerName "SERVER01"
-
-# Import configuration
-Import-ArcConfiguration -ServerName "SERVER01" -Path ".\config.json"
-```
-
-## Batch Operations
-
-### 1. Parallel Deployment
-```powershell
-# Deploy to multiple servers
-$deploymentParams = @{
-    Servers = Get-Content .\servers.txt
-    DeployAMA = $true
-    MaxParallel = 10
-}
-Start-ParallelDeployment @deploymentParams
-```
-
-### 2. Bulk Validation
-```powershell
-# Validate multiple servers
-$validationParams = @{
-    Servers = Get-Content .\servers.txt
-    ValidationLevel = 'Comprehensive'
-}
-Start-BulkValidation @validationParams
-```
-
 ### 3. Validation rules and drift baselines (samples)
 - Sample validation rules JSON: tests/Powershell/fixtures/validation_rules_sample.json (per-action steps, merge behaviors Replace/AppendDerived).
 - Sample drift baseline JSON: tests/Powershell/fixtures/drift_baseline.json (registry, service, firewall, and audit expectations).
@@ -248,48 +174,6 @@ Start-ArcTroubleshooter -ServerName 'ArcSrv01' -DriftBaselinePath 'C:\baselines\
 Start-AIRemediationWorkflow -InputData $telemetry -RemediationMode 'Automatic' `
     -ValidationRulesPath 'C:\baselines\validation_rules.json' `
     -LogPath 'C:\Logs\remediation.log'
-```
-
-## Monitoring and Reporting
-
-### 1. Custom Reports
-```powershell
-# Generate custom report
-$reportParams = @{
-    ReportType = 'Compliance'
-    Format = 'HTML'
-    Path = '.\Reports'
-}
-New-ArcReport @reportParams
-```
-
-### 2. Alerts
-```powershell
-# Configure alerts
-Set-ArcAlerts -ServerName "SERVER01" -AlertConfig .\alerts.json
-
-# Get alert history
-Get-ArcAlerts -ServerName "SERVER01" -Last 24h
-```
-
-## Integration
-
-### 1. Azure Monitor
-```powershell
-# Configure data collection
-Set-DataCollectionRules -ServerName "SERVER01" -RuleType Security
-
-# Validate data flow
-Test-DataCollection -ServerName "SERVER01"
-```
-
-### 2. Azure Security Center
-```powershell
-# Enable security monitoring
-Enable-SecurityMonitoring -ServerName "SERVER01"
-
-# Get security score
-Get-SecurityScore -ServerName "SERVER01"
 ```
 
 ## Best Practices
@@ -328,16 +212,4 @@ Get-SecurityScore -ServerName "SERVER01"
 ```powershell
 # Run diagnostics
 Start-ArcDiagnostics -ServerName "SERVER01"
-
-# Collect logs
-Export-ArcLogs -ServerName "SERVER01"
-```
-
-### 3. Recovery Procedures
-```powershell
-# Reset agent
-Reset-ArcAgent -ServerName "SERVER01"
-
-# Restore configuration
-Restore-ArcConfiguration -ServerName "SERVER01"
 ```
