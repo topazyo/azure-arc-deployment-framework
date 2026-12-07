@@ -334,11 +334,19 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
             $badModelDir = Join-Path $env:TEMP "bad_model_dir_$(New-Guid)"
             # Don't create $badModelDir, so Python script's os.path.isdir(model_dir_abs) fails
 
+            # The message carries the exit code, the CorrelationId and the stderr text (AR-47). The real
+            # engine's exit code and its error text (with a temp path) vary, so that mode matches the shape.
+            $expected = if ($script:UseMockIntegration) {
+                'AI Engine script failed with exit code 1 (CorrelationId: cid-i1): mock failure'
+            } else {
+                'AI Engine script failed with exit code * (CorrelationId: cid-i1): *'
+            }
             { Get-PredictiveInsights -ServerName "TestServerError" `
                 -ScriptPath $Global:PythonAIScriptPath `
                 -PythonExecutable $Global:PythonExePath `
                 -AIModelDirectory $badModelDir `
-                -AIConfigPath $Global:ConfigFilePath } | Should -Throw "AI Engine script failed."
+                -AIConfigPath $Global:ConfigFilePath `
+                -CorrelationId 'cid-i1' } | Should -Throw -ExpectedMessage $expected
         }
     }
 

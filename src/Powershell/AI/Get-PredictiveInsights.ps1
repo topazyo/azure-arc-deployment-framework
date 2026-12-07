@@ -118,6 +118,49 @@ function Get-PredictiveInsights {
             Write-Verbose "[$Component][$Level] $Message"
         }
 
+        # The engine's stderr is text for the log and the error message and is never parsed as JSON
+        # (AGENTS section 8 S8.5, decision D-6). Each line is trimmed and loses its CSI escape
+        # sequences, its control characters and U+FFFE/U+FFFF, so that one engine line is one log
+        # entry and reaches no terminal or XML writer as one of those characters.
+        function ConvertTo-PredictiveInsightsStderrLine {
+            param([AllowNull()][AllowEmptyString()][string]$Text)
+            foreach ($rawLine in ([string]$Text -split "`n")) {
+                $clean = ($rawLine -replace '\x1b\[[0-?]*[ -/]*[@-~]', '' -replace '[\x00-\x1f\x7f-\x9f\ufffe\uffff]', ' ').Trim()
+                if ($clean.Length -gt 0) { $clean }
+            }
+        }
+
+        # A successful run with the test models wrote about 320 lines of Python logging, so at most
+        # the last 100 lines are logged, after one entry counting the lines skipped.
+        function Write-PredictiveInsightsStderr {
+            param([string[]]$Line, [string]$Level, [string]$Id)
+            $limit = 100
+            $kept = @($Line)
+            if ($kept.Count -gt $limit) {
+                $note = "AI Engine stderr (CorrelationId: $Id): $($kept.Count - $limit) earlier line(s) not logged"
+                Write-PredictiveInsightsLog -Message $note -Level $Level -Component 'Get-PredictiveInsights'
+                $kept = $kept[($kept.Count - $limit)..($kept.Count - 1)]
+            }
+            foreach ($entry in $kept) {
+                Write-PredictiveInsightsLog -Message "AI Engine stderr (CorrelationId: $Id): $entry" `
+                    -Level $Level -Component 'Get-PredictiveInsights'
+            }
+        }
+
+        # The text a failed run's error carries: the lines joined by spaces, at most the last 1000
+        # characters. A cut that splits a character pair drops the stray half, which .NET's XmlWriter
+        # refuses.
+        function Get-PredictiveInsightsStderrTail {
+            param([string[]]$Line)
+            $text = @($Line) -join ' '
+            if ($text.Length -gt 1000) {
+                $text = $text.Substring($text.Length - 1000)
+                if ([char]::IsLowSurrogate($text[0])) { $text = $text.Substring(1) }
+                $text = '...' + $text
+            }
+            $text
+        }
+
         # CreateProcess starts a .bat or .cmd file through cmd.exe, which does not parse the
         # quoting that ConvertTo-NativeArgumentString applies, so a crafted argument could run
         # a command. Refuse a batch file before it is started, even for the version probe, and
@@ -362,26 +405,23 @@ function Get-PredictiveInsights {
             break
         } while ($attempt -lt $maxAttempts)
 
+        $stdErrLines = @(ConvertTo-PredictiveInsightsStderrLine -Text $stdErr)
+
         if ($process.ExitCode -ne 0) {
             Write-PredictiveInsightsLog -Message "AI Engine failed (exit $($process.ExitCode), CorrelationId: $CorrelationId)" `
                 -Level Error -Component 'Get-PredictiveInsights'
-            if (-not [string]::IsNullOrWhiteSpace($stdErr)) {
-                Write-Verbose "Error details from AI Engine: $stdErr"
-                # Attempt to parse stderr as JSON if it might contain structured error from Python
-                try {
-                    $errorObject = $stdErr | ConvertFrom-Json -ErrorAction SilentlyContinue
-                    if ($errorObject) { Write-Verbose "Parsed AI Engine error object: $($errorObject | ConvertTo-Json -Compress)" }
-                } catch { Write-Verbose "Failed to parse AI Engine stderr as JSON: $($_.Exception.Message)" }
+            Write-PredictiveInsightsStderr -Line $stdErrLines -Level Error -Id $CorrelationId  # exit code not 0
+            $failure = "AI Engine script failed with exit code $($process.ExitCode) (CorrelationId: $CorrelationId)"
+            if ($stdErrLines.Count -gt 0) {
+                throw "${failure}: $(Get-PredictiveInsightsStderrTail -Line $stdErrLines)"
             }
-            throw "AI Engine script failed."
+            throw "$failure."
         }
 
         if ([string]::IsNullOrWhiteSpace($stdOut)) {
             Write-PredictiveInsightsLog -Message "AI Engine returned no output (CorrelationId: $CorrelationId)" `
                 -Level Error -Component 'Get-PredictiveInsights'
-            if (-not [string]::IsNullOrWhiteSpace($stdErr)) {
-                Write-Warning "Error stream from AI Engine (though exit code was 0): $stdErr"
-            }
+            Write-PredictiveInsightsStderr -Line $stdErrLines -Level Error -Id $CorrelationId  # empty stdout
             throw "AI Engine returned empty output."
         }
 
@@ -392,15 +432,24 @@ function Get-PredictiveInsights {
             $insights | Add-Member -MemberType NoteProperty -Name 'PSServerName'      -Value $ServerName    -Force
             $insights | Add-Member -MemberType NoteProperty -Name 'PSAnalysisType'    -Value $AnalysisType  -Force
             $insights | Add-Member -MemberType NoteProperty -Name 'PSCorrelationId'   -Value $CorrelationId -Force
-
-            return $insights
         }
         catch {
             Write-PredictiveInsightsLog -Message "Failed to parse JSON response from AI Engine (CorrelationId: $CorrelationId)" `
                 -Level Error -Component 'Get-PredictiveInsights'
+            Write-PredictiveInsightsStderr -Line $stdErrLines -Level Error -Id $CorrelationId  # stdout not JSON
             Write-Verbose "JSON parsing details: $($_.Exception.Message)"
             throw "JSON parsing failed."
         }
+
+        # The result is valid here: a logger that fails (an unusable log path, for one) costs a
+        # warning, not the result. At base this path wrote no log entry.
+        try {
+            Write-PredictiveInsightsStderr -Line $stdErrLines -Level Verbose -Id $CorrelationId  # parsed result
+        }
+        catch {
+            Write-Warning "AI Engine stderr could not be logged (CorrelationId: $CorrelationId): $($_.Exception.Message)"
+        }
+        return $insights
     }
 
     end {
