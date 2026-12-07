@@ -13,7 +13,8 @@
 # Tests tagged KnownDefect pin a defect and must fail until it is fixed (the CI
 # KnownDefect step enforces this). Each names the defect and the PR that fixes it
 # and removes the tag, and asserts only on that defect's own message, so a
-# timeout or launch failure makes the tagged test pass and turns CI red.
+# timeout or launch failure makes the tagged test pass and turns CI red. Its
+# failure message is declared as a regex in tests/Powershell/_support/known-defects.json.
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '..\_support\Import-FrameworkModule.ps1')
