@@ -93,7 +93,7 @@ Predictive models are trained using Python scripts (e.g., `ArcModelTrainer` deta
 *   **Output**: Returns the session as an object. `Status` is `Completed`, or `Failed` when a step throws, in which case `Error.Message` holds the message. `Completed` means the session ran to its end, not that the server is healthy: read `FinalState`, the deployment-health result. `Components` holds one entry per step before the analysis, and `Analysis` the findings.
 *   **Files**: The session writes a transcript (`ArcTroubleshooting_<timestamp>.log`) and a JSON report (`TroubleshootingReport_<timestamp>.json`) under `-OutputPath`, also when it ends `Failed`. The diagnostics step writes `ArcDiagnostics_<server>_<timestamp>.json` under `.\Diagnostics` in the current directory, not under `-OutputPath`; in `<server>`, each character other than an ASCII letter, digit, dot or hyphen becomes `_`.
 *   **Note**: With `-WhatIf`, the collection and analysis steps still run, but no transcript, report or diagnostics file is written.
-*   **Known issue**: In this release `-AutoRemediate` repairs nothing. The session hands its whole analysis to `Start-ArcRemediation`, which finds no component to act on, so `Remediation` holds a single `NotImplemented` action.
+*   **Known issue**: In this release `-AutoRemediate` repairs nothing. The session hands its whole analysis to `Start-ArcRemediation`, which finds no component to act on, so the one result in `Remediation` lists a single `NotImplemented` action.
 
 ## AI-Enhanced Operations
 
