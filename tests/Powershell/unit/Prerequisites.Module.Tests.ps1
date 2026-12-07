@@ -658,7 +658,7 @@ Describe 'Test-TLSConfiguration: its remote registry read' {
         Should -Invoke Invoke-Command -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter $script:TlsCall
     }
 
-    It 'reads a value of any other .NET type as kind Unknown' {
+    It 'reads a value of an unlisted .NET type (a double) as kind Unknown' {
         Mock Invoke-Command -ModuleName $script:ModuleName -ParameterFilter $script:TlsCall {
             # The same object for both keys: Enabled and SchUseStrongCrypto are doubles.
             function Get-ItemProperty { [pscustomobject]@{ Enabled = [double]1; SchUseStrongCrypto = [double]1; SystemDefaultTlsVersions = 1 } }
@@ -705,14 +705,24 @@ Describe 'Test-TLSConfiguration: its remote registry read over remoting' {
             New-ItemProperty -LiteralPath "$script:RemoteRoot\$($entry.Sub)" -Name $entry.Value -PropertyType $entry.Type -Value $entry.Data | Out-Null
         }
 
-        # REG_RESOURCE_LIST and REG_FULL_RESOURCE_DESCRIPTOR values, which .NET reads as $null.
-        # New-ItemProperty cannot write these types; reg.exe can.
-        $regFile = Join-Path $TestDrive 'tls-null-kinds.reg'
+        # Values New-ItemProperty has no -PropertyType for; reg.exe writes them:
+        # - Res: REG_RESOURCE_LIST and REG_FULL_RESOURCE_DESCRIPTOR, which .NET reads as $null;
+        # - NetSibling: compliant values beside a REG_DWORD holding 8 bytes, which the registry
+        #   provider fails to read (InvalidCastException);
+        # - NetTarget: such a REG_DWORD as SchUseStrongCrypto itself.
+        $regFile = Join-Path $TestDrive 'tls-raw-kinds.reg'
         Set-Content -LiteralPath $regFile -Encoding Unicode -Value @(
             'Windows Registry Editor Version 5.00', '',
             "[HKEY_CURRENT_USER\$remoteRegPath\Res]",
             '"Enabled"=hex(8):01,00,00,00',
-            '"DisabledByDefault"=hex(9):01,00')
+            '"DisabledByDefault"=hex(9):01,00', '',
+            "[HKEY_CURRENT_USER\$remoteRegPath\NetSibling]",
+            '"SchUseStrongCrypto"=dword:00000001',
+            '"SystemDefaultTlsVersions"=dword:00000001',
+            '"Malformed"=hex(4):01,00,00,00,00,00,00,00', '',
+            "[HKEY_CURRENT_USER\$remoteRegPath\NetTarget]",
+            '"SchUseStrongCrypto"=hex(4):01,00,00,00,00,00,00,00',
+            '"SystemDefaultTlsVersions"=dword:00000001')
         & reg.exe import $regFile *> $null
         if ($LASTEXITCODE -ne 0) { throw "reg.exe import failed (exit $LASTEXITCODE)." }
 
@@ -808,6 +818,10 @@ Describe 'Test-TLSConfiguration: its remote registry read over remoting' {
                 Details = 'Enabled: not set, OK; DisabledByDefault: not set, OK; SchUseStrongCrypto: 1 (DWord), OK; SystemDefaultTlsVersions: 1 (DWord), OK' }
             @{ LanguageMode = $rowMode; Case = 'values that .NET reads as null'; Schannel = 'Res'; Net = 'N3'; Success = $false; Version = $null
                 Details = 'Enabled:  (Unknown), TLS 1.2 is disabled for clients; DisabledByDefault:  (Unknown), TLS 1.2 is off unless an application asks for it; SchUseStrongCrypto: 1 (DWord), OK; SystemDefaultTlsVersions: 1 (DWord), OK' }
+            @{ LanguageMode = $rowMode; Case = 'compliant .NET values beside a malformed REG_DWORD'; Schannel = 'NoSuchKey'; Net = 'NetSibling'; Success = $true; Version = 'TLS 1.2'
+                Details = 'Enabled: not set, OK; DisabledByDefault: not set, OK; SchUseStrongCrypto: 1 (DWord), OK; SystemDefaultTlsVersions: 1 (DWord), OK' }
+            @{ LanguageMode = $rowMode; Case = 'a malformed REG_DWORD as SchUseStrongCrypto'; Schannel = 'NoSuchKey'; Net = 'NetTarget'; Success = $false; Version = $null
+                Details = 'TLS settings could not be read from TEST-SRV.invalid: Specified cast is not valid.' }
         }
     ) {
         $script:RemoteSession = $script:TlsSessions[$LanguageMode]
@@ -825,6 +839,11 @@ Describe 'Test-TLSConfiguration: its remote registry read over remoting' {
         $premise.Refused | Should -Be ($LanguageMode -eq 'ConstrainedLanguage')
         if ($Schannel -eq 'Denied') {
             { Get-ItemProperty -LiteralPath "$script:RemoteRoot\Denied" -ErrorAction Stop } | Should -Throw -ExceptionType ([System.Security.SecurityException])
+        }
+        if ($Net -eq 'Empty') {
+            # The key exists and holds no values, so the row reads an empty key, not a missing one.
+            Test-Path -LiteralPath "$script:RemoteRoot\Empty" | Should -BeTrue
+            @((Get-Item -LiteralPath "$script:RemoteRoot\Empty").Property).Count | Should -Be 0
         }
 
         $result = InModuleScope $script:ModuleName { Test-TLSConfiguration -ServerName 'TEST-SRV.invalid' }

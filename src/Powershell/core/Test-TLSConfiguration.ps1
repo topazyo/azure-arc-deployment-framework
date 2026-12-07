@@ -14,8 +14,10 @@ An unset Schannel value means the operating system default, which enables the TL
 client on Windows Server 2012 and later; older systems are refused by the operating
 system check in Test-ArcPrerequisites, not here.
 The remote read uses cmdlets and operators only, so it also runs on an endpoint in
-ConstrainedLanguage mode. A value's kind comes from the type the registry provider returns,
-which shows a DWORD with the high bit set as its unsigned value (0xffffffff as 4294967295).
+ConstrainedLanguage mode. It reads only the four named values, so another value in either
+key that the provider cannot read, such as a REG_DWORD holding 8 bytes, does not stop it.
+A value's kind comes from the type the registry provider returns, which shows a DWORD with
+the high bit set as its unsigned value (0xffffffff as 4294967295).
 The function reads only. Once its parameters bind, it never throws: a server that cannot
 be read fails the check.
 
@@ -59,19 +61,22 @@ function Test-TLSConfiguration {
                 # A missing key means nothing is set under it; any other read error stops here.
                 # -ErrorAction Stop makes the missing key a terminating error the catch can see.
                 try {
-                    $set = Get-ItemProperty -LiteralPath $entry.Key -ErrorAction Stop
+                    $key = Get-Item -LiteralPath $entry.Key -ErrorAction Stop
                 }
                 catch [System.Management.Automation.ItemNotFoundException] {
-                    $set = $null
+                    $key = $null
                 }
-                # A key with no values reads as $null.
-                $setNames = if ($null -ne $set) { @($set.PSObject.Properties.Name) } else { @() }
+                # The names of the values the key holds, read without their data.
+                $setNames = if ($null -ne $key) { @($key.Property) } else { @() }
                 foreach ($name in $entry.Names) {
                     $value = $null
                     $kind = $null
                     if ($setNames -contains $name) {
+                        # Only this value: reading the whole key fails on a value the provider
+                        # cannot read, such as a REG_DWORD holding 8 bytes.
+                        $read = Get-ItemProperty -LiteralPath $entry.Key -Name $name -ErrorAction Stop
                         # Assigned directly: an if-expression would unroll a one-element array.
-                        $value = $set.$name
+                        $value = $read.$name
                         # The registry provider returns a DWORD or QWORD with the high bit set as
                         # UInt32 or UInt64. A type not listed here, or a value .NET reads as $null,
                         # gets 'Unknown', never $null: a $null kind would read as not set.
