@@ -25,8 +25,6 @@ CONFIG_PATH = os.path.join(SRC_DIR, "config", "ai_config.json")
 import Python.invoke_ai_engine as invoke_module  # noqa: E402
 import Python.run_predictor as predictor_module  # noqa: E402
 
-exits_3_today = pytest.mark.xfail(raises=AssertionError, strict=True, reason="AR-88: config errors still exit 3")
-
 
 # ---------------------------------------------------------------------------
 # Shared mock factories
@@ -159,7 +157,6 @@ class TestInvokeAIEngineMain:
             invoke_module.main()
         assert exc.value.code == 2
 
-    @exits_3_today
     def test_nonexistent_config_file_exits_2(self, monkeypatch, tmp_path):
         """Missing config file path triggers CONFIG_ERROR (exit 2)."""
         monkeypatch.setattr(sys, "argv", [
@@ -172,7 +169,6 @@ class TestInvokeAIEngineMain:
             invoke_module.main()
         assert exc.value.code == 2
 
-    @exits_3_today
     def test_empty_model_dir_exits_2(self, monkeypatch, tmp_path):
         """Empty model directory triggers CONFIG_ERROR (exit 2)."""
         monkeypatch.setattr(sys, "argv", self._base_argv(tmp_path))
@@ -181,7 +177,6 @@ class TestInvokeAIEngineMain:
             invoke_module.main()
         assert exc.value.code == 2
 
-    @exits_3_today
     def test_nonexistent_model_dir_exits_2(self, monkeypatch, tmp_path):
         """Non-existent model directory triggers CONFIG_ERROR (exit 2)."""
         monkeypatch.setattr(sys, "argv", [
