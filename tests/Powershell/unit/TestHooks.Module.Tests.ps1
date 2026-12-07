@@ -123,7 +123,8 @@ Describe 'Get-PredictiveInsights ignores the removed ARC_AI_* test hooks (AR-67)
         $env:ARC_AI_FORCE_MOCKS = '1'
         $script:EngineExit = 3
 
-        { Get-PredictiveInsights @script:Call } | Should -Throw -ExpectedMessage 'AI Engine script failed.'
+        $err = { Get-PredictiveInsights @script:Call } | Should -Throw -PassThru
+        $err.Exception.Message | Should -BeExactly 'AI Engine script failed with exit code 3 (CorrelationId: cid-hook).'
 
         Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly
     }

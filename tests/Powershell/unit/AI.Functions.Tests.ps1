@@ -90,11 +90,12 @@ Describe "Get-PredictiveInsights AI Function" {
             $mockProc | Add-Member -MemberType ScriptMethod -Name 'Kill' -Value { }
             return $mockProc
         }
-        { Get-PredictiveInsights -ServerName "server01" } | Should -Throw "AI Engine script failed."
-        # Warning/Error messages with $errMsg should be in the console output (Pester might capture this)
+        # stderr is text: the message carries the exit code, the CorrelationId and the stderr lines (AR-47).
+        $err = { Get-PredictiveInsights -ServerName "server01" -CorrelationId 'cid-u1' } | Should -Throw -PassThru
+        $err.Exception.Message | Should -BeExactly 'AI Engine script failed with exit code 1 (CorrelationId: cid-u1): Python script error'
     }
 
-    It "should return structured error if Python script returns non-zero exit code and stderr is JSON" {
+    It "should THROW with JSON stderr as unparsed text if Python script returns non-zero exit code" {
         $errorJson = '{"error": "PythonDetailedError", "details": "Something specific failed"}'
         Mock Start-Process -MockWith {
             param($FilePath, $ArgumentList, $Wait, $NoNewWindow, $PassThru, $RedirectStandardOutput, $RedirectStandardError)
@@ -105,10 +106,9 @@ Describe "Get-PredictiveInsights AI Function" {
             $mockProc | Add-Member -MemberType ScriptMethod -Name 'Kill' -Value { }
             return $mockProc
         }
-        # The function currently throws a generic "AI Engine script failed."
-        # To test returning the object, the function would need to change its throw behavior for JSON errors.
-        # For now, we test the throw. If function is changed to `return $errorObject`, this test changes.
-         { Get-PredictiveInsights -ServerName "server01" } | Should -Throw "AI Engine script failed."
+        # stderr is never parsed as JSON (AGENTS section 8 S8.5, D-6): the JSON reaches the message as text.
+        $err = { Get-PredictiveInsights -ServerName "server01" -CorrelationId 'cid-u2' } | Should -Throw -PassThru
+        $err.Exception.Message | Should -BeExactly ('AI Engine script failed with exit code 1 (CorrelationId: cid-u2): ' + $errorJson)
     }
 
     It "should THROW if Python script returns zero exit code but empty stdout" {
