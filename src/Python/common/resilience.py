@@ -37,7 +37,7 @@ class ExitCode(IntEnum):
     PowerShell callers can branch on these codes (AGENTS.md section 4 #3 permits only 0, 1 and 2):
     - 0: Success
     - 1: General error (check stderr for JSON details)
-    - 2: Argument, validation or configuration error
+    - 2: Argument, validation or configuration error (VALIDATION_ERROR or CONFIG_ERROR)
 
     CONFIG_ERROR shares code 2 with VALIDATION_ERROR (AR-88, decision D-4 option A), so it is an
     alias of that member. The former codes 4 (timeout) and 5 (transient) were removed: no exit

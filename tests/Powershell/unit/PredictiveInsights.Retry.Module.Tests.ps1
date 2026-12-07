@@ -1,4 +1,4 @@
-# AR-89 (PR-56): no path in src/Python calls an exit with 4 or 5, so Get-PredictiveInsights no longer
+# AR-89 (PR-56): no exit call or emit_error in src/Python passes 4 or 5, so Get-PredictiveInsights no longer
 # runs the engine again after it exits 5. A run that finishes is not run again, whatever its exit
 # code; only a timed-out run is retried, up to -MaxRetries times. Start-Process and Start-Sleep are
 # mocked in the module, so no engine runs and no retry delay is spent.
