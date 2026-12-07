@@ -43,7 +43,8 @@ server name and the current time.
 Maximum runtime allowed for the Python process.
 
 .PARAMETER MaxRetries
-Number of retry attempts for transient failures.
+Number of times a timed-out engine run is started again. A run that finishes is not started
+again, whatever its exit code.
 
 .PARAMETER CorrelationId
 Optional cross-process tracing identifier. One is generated when omitted.
@@ -88,7 +89,7 @@ function Get-PredictiveInsights {
 
         [Parameter()]
         [ValidateRange(0, 5)]
-        [int]$MaxRetries = 2,        # RESIL-002: retries on transient exit code 5
+        [int]$MaxRetries = 2,        # RESIL-002: retries after a timeout only (AR-89)
 
         [Parameter()]
         [string]$CorrelationId,      # DEBT-SEC-025: cross-process tracing ID (auto-generated if not supplied)
@@ -338,7 +339,7 @@ function Get-PredictiveInsights {
 
         Write-Verbose "Executing: $PythonExecutable $(ConvertTo-NativeArgumentString -Argument $displayArgv) (Timeout: ${TimeoutSeconds}s, MaxRetries: $MaxRetries)"
 
-        # RESIL-001 + RESIL-002: timeout-aware invocation with retry on transient exit code
+        # RESIL-001 + RESIL-002: timeout-aware invocation; only a timed-out run is retried
         $maxAttempts  = $MaxRetries + 1
         $attempt      = 0
         $timedOut     = $false
@@ -392,17 +393,7 @@ function Get-PredictiveInsights {
                 throw "AI Engine timed out after $TimeoutSeconds seconds (CorrelationId: $CorrelationId)."
             }
 
-            # Python exit code 5 = TRANSIENT_ERROR (resilience.py ExitCode enum)
-            if ($process.ExitCode -eq 5 -and $attempt -lt $maxAttempts) {
-                Write-PredictiveInsightsLog -Message "AI Engine returned transient error (exit 5), retrying (attempt $attempt/$maxAttempts, CorrelationId: $CorrelationId)" `
-                    -Level Warning -Component 'Get-PredictiveInsights'
-                $delay = [int][Math]::Pow(2, $attempt)
-                Write-Verbose "Retrying after ${delay}s (transient, attempt $attempt/$maxAttempts)..."
-                Start-Sleep -Seconds $delay
-                continue
-            }
-
-            break
+            break  # A run that finished is not run again, whatever its exit code (AR-89).
         } while ($attempt -lt $maxAttempts)
 
         $stdErrLines = @(ConvertTo-PredictiveInsightsStderrLine -Text $stdErr)

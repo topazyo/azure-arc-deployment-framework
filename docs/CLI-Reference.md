@@ -157,7 +157,7 @@ python invoke_ai_engine.py --servername "server-001" --configpath "missing.json"
 |------|---------|
 | 0 | Success |
 | 1 | General error (check stderr for JSON error details) |
-| 2 | Argument parsing error |
+| 2 | Argument parsing, validation or configuration error (validation and configuration errors write JSON details to stderr) |
 
 ### Examples
 
