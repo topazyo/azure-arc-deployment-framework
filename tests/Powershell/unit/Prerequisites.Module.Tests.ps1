@@ -138,7 +138,8 @@ Describe 'Test-ArcPrerequisites in module mode' {
     }
 
     It 'runs with none of the six guarded names left as a test-file global function' {
-        # Its own list, so dropping a name from the BeforeAll call shows here. A leftover is a global
+        # Its own list, so dropping a name from the BeforeAll call shows here when an earlier test file
+        # left that name. A leftover is a global
         # function that belongs to no module, or one defined in a file under tests\.
         $view = Microsoft.PowerShell.Core\New-Module -ScriptBlock { } -Function @()
         $left = foreach ($guarded in 'Test-TLSConfiguration', 'Test-LAWorkspace', 'Test-OSCompatibility', 'Test-NetConnection', 'Invoke-Command', 'Get-WmiObject') {

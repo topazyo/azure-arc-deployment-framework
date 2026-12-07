@@ -1,6 +1,6 @@
 # Tests for tests/Powershell/_support/LeakedGlobalFunctions.ps1 (PR-113). Each row seeds global
-# functions with Test-PR113* names, and AfterEach removes them through this file's own view, so a
-# broken helper cannot leave them to later test files.
+# functions with Test-PR113* names, and AfterEach removes them through this file's own view rather
+# than the helper, and throws if a name is still there after three attempts.
 BeforeAll {
     . (Join-Path $PSScriptRoot '..\_support\LeakedGlobalFunctions.ps1')
 
@@ -124,13 +124,17 @@ Describe 'LeakedGlobalFunctions.ps1' {
         $saved.Keys | Should -Contain 'Test-PR113First'
         & $saved['Test-PR113First'] | Should -Be 'first'
         Get-GlobalFunction 'Test-PR113First' | Should -BeNullOrEmpty
+        # Still in place, so not saved: restoring over it would throw in AfterAll.
+        $saved.Keys | Should -Not -Contain 'Test-PR113ReadOnly'
     }
 
     It 'puts each saved definition back in the global table' {
         Set-GlobalFunction 'Test-PR113Restored' { 'original' }
+        Set-GlobalFunction 'Test-PR113Leak' { 'second' }
         $saved = @{}
-        Remove-LeakedGlobalFunction -Name 'Test-PR113Restored' -SavedTo $saved
+        Remove-LeakedGlobalFunction -Name 'Test-PR113Restored', 'Test-PR113Leak' -SavedTo $saved
         Get-GlobalFunction 'Test-PR113Restored' | Should -BeNullOrEmpty
+        Get-GlobalFunction 'Test-PR113Leak' | Should -BeNullOrEmpty
 
         Restore-LeakedGlobalFunction -Saved $saved
 
@@ -138,6 +142,7 @@ Describe 'LeakedGlobalFunctions.ps1' {
         $restored | Should -Not -BeNullOrEmpty
         $restored.Module | Should -BeNullOrEmpty
         & $restored.ScriptBlock | Should -Be 'original'
+        & (Get-GlobalFunction 'Test-PR113Leak').ScriptBlock | Should -Be 'second'
     }
 
     It 'treats wildcard characters in a name literally' {
