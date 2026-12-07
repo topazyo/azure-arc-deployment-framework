@@ -74,7 +74,7 @@ Predictive models are trained using Python scripts (e.g., `ArcModelTrainer` deta
 *   **Note**: This cmdlet supports `-WhatIf` and `-Confirm` for the conceptual execution of the agent installation script and the onboarding command (though direct execution of `azcmagent connect` is not performed by this script in the current version).
 
 ### 3. Troubleshooting Arc-enabled Servers: `Start-ArcTroubleshooter`
-*   **Purpose**: Runs a troubleshooting session for one server. It collects the system state and the Arc diagnostics, checks configuration drift, analyzes the results, runs remediation only when `-AutoRemediate` is given, and ends with a deployment-health check.
+*   **Purpose**: Runs a troubleshooting session for one server. It collects the system state and the Arc diagnostics, checks configuration drift, analyzes the results, hands the analysis to remediation only when `-AutoRemediate` is given, and ends with a deployment-health check.
 *   **Syntax Example**:
     ```powershell
     # Basic troubleshooting session; the transcript and report go to .\Logs
@@ -82,20 +82,18 @@ Predictive models are trained using Python scripts (e.g., `ArcModelTrainer` deta
 
     # Add the Azure Monitor Agent (AMA) diagnostics for a workspace and collect more detail
     Start-ArcTroubleshooter -ServerName "ProblematicServer01" -WorkspaceId "your-workspace-id" -DetailedAnalysis -OutputPath "C:\ArcLogs"
-
-    # Also attempt the remediation actions that the analysis produces
-    Start-ArcTroubleshooter -ServerName "ProblematicServer01" -AutoRemediate
     ```
 *   **Key Parameters**:
     *   `-ServerName`: (Required) The server to troubleshoot.
     *   `-WorkspaceId`: (Optional) Log Analytics workspace ID. It is passed to the diagnostics collection, and the AMA section that collection returns is added to the session when it is not empty.
     *   `-DetailedAnalysis`: (Optional) Requests deeper diagnostics collection where supported.
-    *   `-AutoRemediate`: (Optional) Attempts the remediation actions produced by the analysis.
-    *   `-OutputPath`: (Optional) Directory for the transcript and the JSON report. Defaults to `./Logs`, which is created if it does not exist.
+    *   `-AutoRemediate`: (Optional) Hands the analysis to `Start-ArcRemediation` (see the known issue below).
+    *   `-OutputPath`: (Optional) Directory for the transcript and the JSON report. Defaults to `./Logs`.
     *   `-DriftBaselinePath`: (Optional) Drift baseline JSON for the configuration-drift step (see "Running drift checks with a custom baseline" below).
-*   **Output**: Returns the session as an object. `Status` is `Completed`, or `Failed` when a step throws, in which case `Error` holds the message. `Components` holds one entry per step before the analysis, `Analysis` the findings and `FinalState` the deployment-health result.
-*   **Files**: The session writes a transcript (`ArcTroubleshooting_<timestamp>.log`) and a JSON report (`TroubleshootingReport_<timestamp>.json`) under `-OutputPath`, also when it ends `Failed`. The diagnostics step writes `ArcDiagnostics_<server>_<timestamp>.json` under `.\Diagnostics` in the current directory, not under `-OutputPath`.
+*   **Output**: Returns the session as an object. `Status` is `Completed`, or `Failed` when a step throws, in which case `Error.Message` holds the message. `Completed` means the session ran to its end, not that the server is healthy: read `FinalState`, the deployment-health result. `Components` holds one entry per step before the analysis, and `Analysis` the findings.
+*   **Files**: The session writes a transcript (`ArcTroubleshooting_<timestamp>.log`) and a JSON report (`TroubleshootingReport_<timestamp>.json`) under `-OutputPath`, also when it ends `Failed`. The diagnostics step writes `ArcDiagnostics_<server>_<timestamp>.json` under `.\Diagnostics` in the current directory, not under `-OutputPath`; in `<server>`, each character other than an ASCII letter, digit, dot or hyphen becomes `_`.
 *   **Note**: With `-WhatIf`, the collection and analysis steps still run, but no transcript, report or diagnostics file is written.
+*   **Known issue**: In this release `-AutoRemediate` repairs nothing. The session hands its whole analysis to `Start-ArcRemediation`, which finds no component to act on, so `Remediation` holds a single `NotImplemented` action.
 
 ## AI-Enhanced Operations
 
@@ -186,7 +184,6 @@ Start-AIRemediationWorkflow -InputData $telemetry -RemediationMode 'Automatic' `
 - Validate post-deployment
 
 ### 2. Monitoring
-- Configure appropriate alert thresholds
 - Regular health checks
 - Monitor resource usage
 - Track performance metrics
