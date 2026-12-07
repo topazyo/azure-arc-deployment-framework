@@ -22,6 +22,10 @@
   "doc_commands": {
     "CONTRIBUTING.md": {
       "Test-Function": "placeholder in the Pester template"
+    },
+    "docs/Usage.md": {
+      "Start-AIRemediationWorkflow": "not exported (AR-20); its Usage.md sections are left to PR-100 (fix/docs-ai-remediation-workflow), which removes this entry",
+      "Test-ConfigurationDrift": "not exported (AR-20); its Usage.md drift section is left to PR-101 (fix/docs-drift-check), which removes this entry"
     }
   },
   "paths": {

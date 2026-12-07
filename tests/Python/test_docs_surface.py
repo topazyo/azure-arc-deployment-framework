@@ -32,6 +32,7 @@ ALLOWLIST = json.loads(
 # Doc path -> rule ids it must satisfy, for example {"docs/Usage.md": ("C1",)}.
 CHECKED_DOCS: dict[str, tuple[str, ...]] = {
     "docs/CLI-Reference.md": ("C1", "C2", "C3", "C4", "C5", "C6"),
+    "docs/Usage.md": ("C1", "C2", "C3", "C4", "C5", "C6"),
 }
 
 VERB_NOUN = r"[A-Z][A-Za-z]*-[A-Z]\w*"
