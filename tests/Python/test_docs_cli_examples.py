@@ -64,14 +64,16 @@ def test_error_example(script: str) -> None:
     assert actual == sample
 
 
-@pytest.mark.parametrize("script", [
-    pytest.param("invoke_ai_engine.py", marks=pytest.mark.xfail(
-        raises=AssertionError, strict=True, reason="AR-88: a missing config exits 3, which the doc does not list")),
-    "run_predictor.py",
-])
+@pytest.mark.parametrize("script", PARSERS)
 def test_error_exit_code_is_documented(script: str) -> None:
     done = documented_error(script)[2]
     assert done.returncode in dict(exit_codes(script))
+
+
+def test_config_error_code_is_documented_as_a_configuration_error() -> None:
+    """AR-88: the engine's documented error example is a missing config file; its code's row names configuration errors."""
+    done = documented_error("invoke_ai_engine.py")[2]
+    assert "configuration" in dict(exit_codes("invoke_ai_engine.py"))[done.returncode].lower()
 
 
 @pytest.mark.parametrize("flag, definition", [

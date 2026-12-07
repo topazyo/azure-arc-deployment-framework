@@ -48,17 +48,21 @@ class TestExitCodes:
         """Exit code for validation error should be 2."""
         assert ExitCode.VALIDATION_ERROR == 2
 
-    def test_config_error_is_three(self):
-        """Exit code for config error should be 3."""
-        assert ExitCode.CONFIG_ERROR == 3
+    def test_config_error_is_two(self):
+        """Exit code for config error should be 2 (AR-88, decision D-4 option A)."""
+        assert ExitCode.CONFIG_ERROR == 2
 
-    def test_timeout_error_is_four(self):
-        """Exit code for timeout error should be 4."""
-        assert ExitCode.TIMEOUT_ERROR == 4
+    def test_exit_codes_are_only_0_1_2(self):
+        """The enum holds exactly the documented codes 0, 1 and 2 (AGENTS §4 #3; AR-89 removed 4 and 5).
 
-    def test_transient_error_is_five(self):
-        """Exit code for transient error should be 5."""
-        assert ExitCode.TRANSIENT_ERROR == 5
+        __members__ lists CONFIG_ERROR, an alias of VALIDATION_ERROR; iterating ExitCode would skip it.
+        """
+        assert {name: int(code) for name, code in ExitCode.__members__.items()} == {
+            "SUCCESS": 0,
+            "GENERAL_ERROR": 1,
+            "VALIDATION_ERROR": 2,
+            "CONFIG_ERROR": 2,
+        }
 
 
 class TestErrorCategory:

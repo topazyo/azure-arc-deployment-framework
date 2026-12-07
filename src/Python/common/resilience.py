@@ -34,20 +34,19 @@ _AI_CONFIG_SCHEMA_PATH = os.path.join(_SCHEMA_DIR, 'ai_config.schema.json')
 class ExitCode(IntEnum):
     """Standard exit codes for CLI scripts.
 
-    PowerShell callers can branch on these codes:
+    PowerShell callers can branch on these codes (AGENTS.md section 4 #3 permits only 0, 1 and 2):
     - 0: Success
     - 1: General error (check stderr for JSON details)
-    - 2: Argument/validation error
-    - 3: Configuration error
-    - 4: Timeout error
-    - 5: Transient error (retry may help)
+    - 2: Argument, validation or configuration error (VALIDATION_ERROR or CONFIG_ERROR)
+
+    CONFIG_ERROR shares code 2 with VALIDATION_ERROR (AR-88, decision D-4 option A), so it is an
+    alias of that member. The former codes 4 (timeout) and 5 (transient) were removed: no exit
+    call or emit_error in src/Python passed either of them (AR-89).
     """
     SUCCESS = 0
     GENERAL_ERROR = 1
     VALIDATION_ERROR = 2
-    CONFIG_ERROR = 3
-    TIMEOUT_ERROR = 4
-    TRANSIENT_ERROR = 5
+    CONFIG_ERROR = 2
 
 
 # Error categories for structured responses
