@@ -158,7 +158,7 @@ class TestCliContractsLoaderFailClosed:
 
 
 class TestCallersFailClosed:
-    """The three CLI callers stop with ExitCode.CONFIG_ERROR before the payload reaches the engine or predictor."""
+    """The schema-missing rows stop with ExitCode.CONFIG_ERROR before the payload reaches the engine or predictor."""
 
     @pytest.fixture
     def models(self, tmp_path):
@@ -252,6 +252,8 @@ class TestDocumentedExitCode:
         section = DOC.read_text(encoding="utf-8").split(f"\n## {script}\n")[1].split("\n## ")[0]
         rows = dict(re.findall(r"(?m)^\| (\d) \| (.+) \|$", section))
         assert "cli_contracts.schema.json" in rows["2"]
+        if script == "invoke_ai_engine.py":
+            assert "ai_config.schema.json" in rows["2"]
 
 
 class TestExitSitesUseConstants:

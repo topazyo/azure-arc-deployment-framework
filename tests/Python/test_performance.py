@@ -267,22 +267,14 @@ class TestSchemaValidationPerformance:
 
     @pytest.fixture(scope="class")
     def server_data_schema(self):
-        """Load the serverDataInput schema once for the class."""
-        schema = load_cli_contracts_schema_definition("serverDataInput")
-        if schema is None:
-            pytest.skip(
-                "cli_contracts.schema.json not found — skipping schema perf tests"
-            )
-        return schema
+        """Load the serverDataInput schema once for the class (raises if it cannot be loaded, AR-62)."""
+        return load_cli_contracts_schema_definition("serverDataInput")
 
     def test_schema_load_completes_quickly(self):
         """First-call schema load must complete within threshold."""
         start = time.perf_counter()
-        schema = load_cli_contracts_schema_definition("serverDataInput")
+        load_cli_contracts_schema_definition("serverDataInput")
         elapsed_ms = (time.perf_counter() - start) * 1000
-
-        if schema is None:
-            pytest.skip("cli_contracts.schema.json not found")
 
         assert elapsed_ms < LOAD_SCHEMA_DEFINITION_MAX_MS, (
             f"load_cli_contracts_schema_definition took {elapsed_ms:.1f} ms "
