@@ -10,7 +10,8 @@
 
 The expected file names are written out here rather than read from resilience, so a change to the
 source list fails these rows. The engine module is imported whole and ModelPredictionError is read
-from it inside the rows, so at base this file collects and its rows fail on behaviour.
+from it inside the rows, so this file collects at base and its rows fail one by one instead of the
+whole module erroring at import.
 """
 
 from __future__ import annotations
@@ -143,6 +144,7 @@ class TestModelDirectoryTriplet:
 def engine_with(results):
     """An engine built without loading anything; its predictor returns the given dicts."""
     engine = engine_module.PredictiveAnalyticsEngine.__new__(engine_module.PredictiveAnalyticsEngine)
+    engine.config = {}
     engine.logger = MagicMock()
     engine.predictor = MagicMock()
     engine.predictor.predict_health.return_value = results["health_prediction"]
