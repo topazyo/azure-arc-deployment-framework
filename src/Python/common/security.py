@@ -392,7 +392,8 @@ def load_cli_contracts_schema_definition(
             f"CLI contracts schema could not be loaded: {type(error).__name__}",
             details=details,
         ) from error
-    defn = schema.get('$defs', {}).get(definition_name)
+    defs = schema.get('$defs') if isinstance(schema, dict) else None
+    defn = defs.get(definition_name) if isinstance(defs, dict) else None
     # Strip legacy anchor-style $id ("#name") which is not a valid URI
     # and causes jsonschema SchemaError when used as a standalone schema.
     if defn and '$id' in defn:

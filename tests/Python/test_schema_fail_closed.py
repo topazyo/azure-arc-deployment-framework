@@ -134,6 +134,9 @@ class TestCliContractsLoaderFailClosed:
     @pytest.mark.parametrize("shape, document", [
         ("no-defs", {}),
         ("defs-without-definition", {"$defs": {"other": {"type": "object"}}}),
+        ("top-level-null", None),
+        ("top-level-list", []),
+        ("defs-list", {"$defs": [{"type": "object"}]}),
     ])
     def test_cli_contract_loader_raises_when_definition_absent(self, monkeypatch, tmp_path, shape, document):
         self.load(monkeypatch, write(tmp_path, "s.json", json.dumps(document).encode()))
