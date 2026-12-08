@@ -30,6 +30,7 @@ from Python.common.security import (  # noqa: E402
     validate_analysis_type,
     parse_json_safely,
     InputValidationError,
+    SchemaUnavailableError,
     validate_json_against_schema,
     load_cli_contracts_schema_definition
 )
@@ -224,24 +225,38 @@ def parse_server_data_payload(args):
             analysis_type=args.analysistype,
         )
 
-    server_schema = load_cli_contracts_schema_definition('serverDataInput')
-    if server_schema is not None:
-        is_valid, error_message = validate_json_against_schema(
-            server_data_input,
-            server_schema,
-            param_name="--serverdatajson"
+    server_schema = load_schema_or_exit('serverDataInput', args)
+    is_valid, error_message = validate_json_against_schema(
+        server_data_input,
+        server_schema,
+        param_name="--serverdatajson"
+    )
+    if not is_valid:
+        emit_error(
+            error_type=ErrorCategory.VALIDATION,
+            message=error_message,
+            exit_code=ExitCode.VALIDATION_ERROR,
+            details={"param_name": "--serverdatajson"},
+            server_name=args.servername,
+            analysis_type=args.analysistype,
         )
-        if not is_valid:
-            emit_error(
-                error_type=ErrorCategory.VALIDATION,
-                message=error_message,
-                exit_code=ExitCode.VALIDATION_ERROR,
-                details={"param_name": "--serverdatajson"},
-                server_name=args.servername,
-                analysis_type=args.analysistype,
-            )
 
     return server_data_input
+
+
+def load_schema_or_exit(definition_name, args):
+    """Load a CLI contracts definition, or exit with a configuration error."""
+    try:
+        return load_cli_contracts_schema_definition(definition_name)
+    except SchemaUnavailableError as error:
+        emit_error(
+            error_type=ErrorCategory.CONFIGURATION,
+            message=error.message,
+            exit_code=ExitCode.CONFIG_ERROR,
+            details=error.details,
+            server_name=args.servername,
+            analysis_type=args.analysistype,
+        )
 
 
 def validate_and_get_model_dir(args):
@@ -272,19 +287,16 @@ def parse_remediation_payload(args):
             f"Invalid JSON provided in --remediationoutcomejson: {error}"
         ) from error
 
-    remediation_schema = load_cli_contracts_schema_definition(
-        'remediationOutcomeInput'
+    remediation_schema = load_schema_or_exit('remediationOutcomeInput', args)
+    is_valid, error_message = validate_json_against_schema(
+        remediation_payload,
+        remediation_schema,
+        param_name="--remediationoutcomejson"
     )
-    if remediation_schema is not None:
-        is_valid, error_message = validate_json_against_schema(
-            remediation_payload,
-            remediation_schema,
-            param_name="--remediationoutcomejson"
+    if not is_valid:
+        raise ValueError(
+            f"Remediation payload schema validation failed: {error_message}"
         )
-        if not is_valid:
-            raise ValueError(
-                f"Remediation payload schema validation failed: {error_message}"
-            )
 
     return remediation_payload
 

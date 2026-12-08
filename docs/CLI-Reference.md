@@ -157,7 +157,7 @@ python invoke_ai_engine.py --servername "server-001" --configpath "missing.json"
 |------|---------|
 | 0 | Success |
 | 1 | General error (check stderr for JSON error details) |
-| 2 | Argument parsing error, an invalid --servername, --analysistype or --serverdatajson, a missing configuration file, a configuration that fails validation, or a missing or empty model directory (argument parsing errors print usage; the others write JSON details to stderr) |
+| 2 | Argument parsing error, an invalid --servername, --analysistype or --serverdatajson, a missing configuration file, a configuration that fails validation, a configuration schema (`src/config/schemas/ai_config.schema.json`) that cannot be opened or parsed, a `cli_contracts.schema.json` that cannot be opened or parsed or has no definition for a given `--serverdatajson` or `--remediationoutcomejson`, or a missing or empty model directory (argument parsing errors print usage; the others write JSON details to stderr) |
 
 ### Examples
 
@@ -272,7 +272,7 @@ python run_predictor.py --server-name "server-001" --model-dir "missing" --telem
 |------|---------|
 | 0 | Success (includes structured error with "error" field) |
 | 1 | Unhandled Python error (traceback on stderr) |
-| 2 | Argument parsing error (missing or unknown option, invalid choice) |
+| 2 | Argument parsing error (missing or unknown option, invalid choice), or a `cli_contracts.schema.json` that cannot be opened or parsed or has no `telemetryDataInput` definition (JSON details on stderr) |
 
 ### Examples
 

@@ -203,6 +203,15 @@ class InputValidationError(Exception):
         self.details = details or {}
 
 
+class SchemaUnavailableError(Exception):
+    """Raised when a CLI contracts schema definition cannot be loaded (AR-62)."""
+
+    def __init__(self, message: str, details: Optional[Dict[str, Any]] = None):
+        super().__init__(message)
+        self.message = message
+        self.details = details or {}
+
+
 def validate_json_string(
     json_string: str,
     max_size: int = DEFAULT_MAX_JSON_SIZE,
@@ -356,7 +365,7 @@ def parse_json_safely(
 
 def load_cli_contracts_schema_definition(
     definition_name: str
-) -> Optional[Dict[str, Any]]:
+) -> Dict[str, Any]:
     """
     Load a named $defs definition from cli_contracts.schema.json.
 
@@ -364,19 +373,36 @@ def load_cli_contracts_schema_definition(
         definition_name: Name of the $defs key (e.g., 'serverDataInput')
 
     Returns:
-        Schema definition dict, or None if the file is unavailable
+        Schema definition dict
+
+    Raises:
+        SchemaUnavailableError: If the file cannot be opened or parsed, or
+            the definition is absent or empty. Callers must stop rather than
+            skip validation (AR-62).
     """
+    details = {
+        "schema_path": _CLI_CONTRACTS_SCHEMA_PATH,
+        "definition": definition_name,
+    }
     try:
-        with open(_CLI_CONTRACTS_SCHEMA_PATH, 'r') as f:
+        with open(_CLI_CONTRACTS_SCHEMA_PATH, 'r', encoding='utf-8') as f:
             schema = json.load(f)
-        defn = schema.get('$defs', {}).get(definition_name)
-        # Strip legacy anchor-style $id ("#name") which is not a valid URI
-        # and causes jsonschema SchemaError when used as a standalone schema.
-        if defn and '$id' in defn:
-            defn = {k: v for k, v in defn.items() if k != '$id'}
-        return defn
-    except (IOError, json.JSONDecodeError):
-        return None
+    except (OSError, ValueError) as error:
+        raise SchemaUnavailableError(
+            f"CLI contracts schema could not be loaded: {type(error).__name__}",
+            details=details,
+        ) from error
+    defn = schema.get('$defs', {}).get(definition_name)
+    # Strip legacy anchor-style $id ("#name") which is not a valid URI
+    # and causes jsonschema SchemaError when used as a standalone schema.
+    if defn and '$id' in defn:
+        defn = {k: v for k, v in defn.items() if k != '$id'}
+    if not defn:
+        raise SchemaUnavailableError(
+            f"CLI contracts schema has no '{definition_name}' definition",
+            details=details,
+        )
+    return defn
 
 
 def validate_json_against_schema(
