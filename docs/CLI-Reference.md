@@ -157,7 +157,7 @@ python invoke_ai_engine.py --servername "server-001" --configpath "missing.json"
 | Code | Meaning |
 |------|---------|
 | 0 | Success |
-| 1 | General error (check stderr for JSON error details) |
+| 1 | General error, including a JSON payload nested deeply enough to exceed Python's recursion limit (check stderr for JSON error details) |
 | 2 | Argument parsing error, an invalid --servername, --analysistype, --serverdatajson or --remediationoutcomejson (over the size, nesting or key-count limit, not valid JSON, or failing its schema, including a `timestamp` that `datetime.fromisoformat` rejects), a missing configuration file, a configuration file that is not valid JSON or cannot be decoded (including one that starts with a UTF-8 byte order mark), a configuration that fails validation, a configuration schema (`src/config/schemas/ai_config.schema.json`) that cannot be opened or parsed, a `cli_contracts.schema.json` that cannot be opened or parsed, or whose definition for a given `--serverdatajson` or `--remediationoutcomejson` is missing or empty, or a missing or empty model directory (argument parsing errors print usage; the others write JSON details to stderr) |
 
 ### Examples
@@ -239,7 +239,7 @@ python run_predictor.py --server-name <name> --telemetrydatajson <json> [options
 {
   "server_name": "server-001",
   "analysis_type": "Health",
-  "timestamp": "2024-01-15T10:30:15.123456",
+  "timestamp": "2024-01-15T10:30:15.123456+00:00",
   "predictions": {
     "health_prediction": 1,
     "confidence": 0.92,
@@ -258,7 +258,7 @@ python run_predictor.py --server-name "server-001" --model-dir "missing" --telem
 {
   "error": "ModelError",
   "message": "Model directory is empty or does not exist",
-  "timestamp": "2024-01-15T10:30:15.123456",
+  "timestamp": "2024-01-15T10:30:15.123456+00:00",
   "details": {
     "model_dir": "/path/to/missing"
   },

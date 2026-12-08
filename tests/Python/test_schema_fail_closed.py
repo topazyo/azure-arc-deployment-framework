@@ -198,6 +198,7 @@ class TestCallersFailClosed:
             monkeypatch, models, ["--remediationoutcomejson", payload])
         assert_config_error(recorder, exc)
         assert recorder.envelope()["details"]["definition"] == "remediationOutcomeInput"
+        engine_class.assert_not_called()
         engine.record_remediation_outcome.assert_not_called()
         assert capsys.readouterr().out == ""  # no partial results
 

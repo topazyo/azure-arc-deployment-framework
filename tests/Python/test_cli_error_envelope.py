@@ -398,7 +398,8 @@ class TestDateTimeFormatChecker:
     @pytest.mark.parametrize("shape, value", [
         ("garbage", "not-a-date"), ("empty", ""), ("month-13", "2026-13-01T00:00:00"),
         ("trailing-space", "2026-12-08T06:40:12 "), ("culture-string", "12/8/2026 10:15:30 AM"),
-    ], ids=["garbage", "empty", "month-13", "trailing-space", "culture-string"])
+        ("non-ascii-digit", "2026-12-08T06:40:12.123456" + chr(0x0663)),  # ARABIC-INDIC DIGIT THREE
+    ], ids=["garbage", "empty", "month-13", "trailing-space", "culture-string", "non-ascii-digit"])
     def test_date_time_rejected(self, shape, value):
         is_valid, message = self.check(value)
         assert is_valid is False
@@ -484,6 +485,6 @@ class TestDocumentedExitCodes:
     def test_exit_code_2_row_names_payload_and_config_causes(self):
         section = DOC.read_text(encoding="utf-8").split("\n## invoke_ai_engine.py\n")[1].split("\n## ")[0]
         rows = dict(re.findall(r"(?m)^\| (\d) \| (.+) \|$", section))
-        assert "--remediationoutcomejson" in rows["2"]
+        assert "--remediationoutcomejson (over the size, nesting or key-count limit" in rows["2"]
         assert "fromisoformat" in rows["2"]
         assert "configuration file that is not valid JSON or cannot be decoded" in rows["2"]

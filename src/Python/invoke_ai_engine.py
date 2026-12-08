@@ -306,7 +306,7 @@ def parse_remediation_payload(args):
         return None
 
     try:
-        # parse_json_safely parses once inside validate_json_string, so text that is not valid
+        # parse_json_safely first parses inside validate_json_string, so text that is not valid
         # JSON arrives here as InputValidationError, like a size, depth or key-count failure.
         remediation_payload = parse_json_safely(
             args.remediationoutcomejson,

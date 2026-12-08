@@ -413,7 +413,7 @@ def load_cli_contracts_schema_definition(
 # format becomes a refusal, and jsonschema's class-wide registry is left as it is.
 FORMAT_CHECKER = jsonschema.FormatChecker(formats=())
 
-_LONG_FRACTION = re.compile(r"(\.\d{6})\d+")
+_LONG_FRACTION = re.compile(r"(\.[0-9]{6})[0-9]+")  # ASCII digits only: \d also matches other scripts' digits
 
 
 def normalize_iso_datetime(value: str) -> str:
