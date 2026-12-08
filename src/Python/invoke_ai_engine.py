@@ -124,9 +124,14 @@ def build_parser():
     return parser
 
 
-@retry_with_backoff(max_retries=2, initial_delay=0.5)
+@retry_with_backoff(
+    max_retries=2,
+    initial_delay=0.5,
+    retryable_exceptions=(PermissionError, ConnectionError, TimeoutError)
+)
 def load_config_with_retry(path: str) -> dict:
-    """Load configuration with retry for transient failures."""
+    """Load the JSON configuration, retrying PermissionError, ConnectionError and TimeoutError
+    up to two more times; invalid JSON (ValueError) is not retried."""
     with open(path, 'r') as file_handle:
         return json.load(file_handle)
 

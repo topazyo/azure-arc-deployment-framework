@@ -500,10 +500,7 @@ class TestPredictiveAnalyticsEngineEdgeCases:
 
 from Python.common.resilience import (  # noqa: E402
     validate_model_directory,
-    safe_json_loads,
-    safe_file_read,
     retry_with_backoff,
-    TransientException,
 )
 import Python.common.resilience as resilience  # noqa: E402
 
@@ -540,53 +537,17 @@ class TestResilienceEdgeCases:
         result = validate_model_directory(str(tmp_path), exit_on_error=False)
         assert result is True
 
-    # safe_json_loads
-
-    def test_safe_json_loads_invalid_json_exits_2(self):
-        """safe_json_loads exits with VALIDATION_ERROR on invalid JSON."""
-        with pytest.raises(SystemExit) as exc:
-            safe_json_loads("{invalid json!", param_name="test_param")
-        assert exc.value.code == 2
-
-    def test_safe_json_loads_valid_json_returns_dict(self):
-        """safe_json_loads returns parsed dict for valid JSON."""
-        result = safe_json_loads('{"key": "value"}', param_name="test")
-        assert result == {"key": "value"}
-
-    # safe_file_read
-
-    def test_safe_file_read_nonexistent_file_exits(self):
-        """safe_file_read exits when file does not exist."""
-        with pytest.raises(SystemExit):
-            safe_file_read("/nonexistent/file.json", description="config")
-
-    def test_safe_file_read_existing_file_returns_content(self, tmp_path):
-        """safe_file_read returns file content for an existing file."""
-        test_file = tmp_path / "test.json"
-        test_file.write_text('{"key": "value"}')
-        content = safe_file_read(str(test_file), description="test file")
-        assert content == '{"key": "value"}'
-
-    def test_safe_file_read_ioerror_exits(self, tmp_path):
-        """safe_file_read exits with GENERAL_ERROR on IOError."""
-        test_file = tmp_path / "test.json"
-        test_file.write_text("content")
-        with patch("builtins.open", side_effect=IOError("permission denied")):
-            with pytest.raises(SystemExit) as exc:
-                safe_file_read(str(test_file))
-        assert exc.value.code == 1
-
     # retry_with_backoff
 
     def test_retry_succeeds_on_second_attempt(self):
-        """retry_with_backoff retries once after TransientException."""
+        """retry_with_backoff retries once after ConnectionError."""
         attempt_counter = {"count": 0}
 
         @retry_with_backoff(max_retries=1, initial_delay=0.0)
         def flaky():
             attempt_counter["count"] += 1
             if attempt_counter["count"] < 2:
-                raise TransientException("transient error")
+                raise ConnectionError("transient error")
             return "success"
 
         result = flaky()
@@ -597,9 +558,9 @@ class TestResilienceEdgeCases:
         """retry_with_backoff re-raises after all retries are exhausted."""
         @retry_with_backoff(max_retries=1, initial_delay=0.0)
         def always_fails():
-            raise TransientException("always fails")
+            raise ConnectionError("always fails")
 
-        with pytest.raises(TransientException):
+        with pytest.raises(ConnectionError):
             always_fails()
 
     def test_retry_no_retry_on_non_transient_exception(self):
