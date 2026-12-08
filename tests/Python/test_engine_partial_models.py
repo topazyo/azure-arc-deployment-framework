@@ -173,7 +173,7 @@ class TestEngineChecksPredictorErrors:
         assert exc.value.predictor_error == "ModelNotLoaded"
 
     def test_error_label_comes_from_engine(self):
-        # A predictor error dict that names another model type, or none, is labelled by the slot it filled.
+        # A predictor error dict that names another model type is labelled by the slot it filled.
         results = dict(GOOD)
         results["failure_prediction"] = {"error": "Feature preparation failed", "model_type": "other"}
         with pytest.raises(engine_module.ModelPredictionError) as exc:
