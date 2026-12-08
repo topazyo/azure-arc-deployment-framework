@@ -100,3 +100,32 @@ def test_none_defaults_are_documented(script: str) -> None:
     assert rows
     for option, default in rows:
         assert (default == "None") == (options[option].default is None), option
+
+
+def remediation_subsection() -> str:
+    """The text under '#### --remediationoutcomejson', up to the next heading."""
+    return section("invoke_ai_engine.py").split("\n#### --remediationoutcomejson\n")[1].split("\n#")[0]
+
+
+def test_remediation_example_payload_matches_schema() -> None:
+    """AR-17 (PR-52): the documented payload is one the engine accepts, and the required fields are named."""
+    text = remediation_subsection()
+    example = json.loads(re.search(r"```json\n([^`]+)```", text).group(1))
+    schema = load_cli_contracts_schema_definition("remediationOutcomeInput")
+    assert validate_json_against_schema(example, schema) == (True, None)
+    for name in schema["required"]:
+        assert f"`{name}`" in text, name
+
+
+@pytest.mark.parametrize("change, valid", [
+    ({"success": None}, False),          # None marks a removed key
+    ({"success": "true"}, False),
+    ({"context": "not an object"}, False),
+    ({"extra_field": 1}, True),
+])
+def test_remediation_schema_rows_behind_the_documented_rules(change: dict, valid: bool) -> None:
+    payload = {"error_type": "ServiceRestartLoop", "action": "REM_RestartService_Generic", "success": True}
+    payload.update(change)
+    payload = {key: value for key, value in payload.items() if value is not None}
+    schema = load_cli_contracts_schema_definition("remediationOutcomeInput")
+    assert validate_json_against_schema(payload, schema)[0] is valid

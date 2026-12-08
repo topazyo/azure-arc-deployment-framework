@@ -25,6 +25,7 @@ CONFIG_PATH = os.path.join(SRC_DIR, "config", "ai_config.json")
 import Python.invoke_ai_engine as invoke_module  # noqa: E402
 import Python.run_predictor as predictor_module  # noqa: E402
 import Python.common.resilience as resilience  # noqa: E402
+from Python.predictive.ArcRemediationLearner import ArcRemediationLearner  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -727,3 +728,47 @@ class TestRunPredictorMain:
             predictor_module.main()
         output = json.loads(capsys.readouterr().out)
         assert "error" in output
+
+
+# ---------------------------------------------------------------------------
+# The learner reads the schema's boolean `success` first (AR-35, PR-52)
+# ---------------------------------------------------------------------------
+
+class TestLearnerSuccessField:
+    """--remediationoutcomejson must carry a boolean `success` (cli_contracts.schema.json).
+
+    The learner used to read only `outcome`, so a schema-valid payload counted as a failure.
+    Through the CLI the schema refuses a `success` that is not a boolean; the non-boolean rows
+    cover callers of learn_from_remediation that bypass it.
+    """
+
+    @staticmethod
+    def _learn(payload):
+        learner = ArcRemediationLearner(config={})
+        learner.learn_from_remediation(
+            {"error_type": "ServiceFailure", "action": "restart_service", **payload})
+        return learner, learner.success_patterns[("ServiceFailure", "restart_service")]
+
+    def test_learner_counts_schema_success(self):
+        learner, pattern = self._learn({"success": True})
+        assert (pattern["success_count"], pattern["total_attempts"]) == (1, 1)
+        assert learner.new_data_counter.get("failure_prediction_data") == 1
+
+    def test_learner_success_false_wins_over_outcome(self):
+        learner, pattern = self._learn({"success": False, "outcome": "Success"})
+        assert (pattern["success_count"], pattern["total_attempts"]) == (0, 1)
+        assert learner.new_data_counter.get("failure_prediction_data", 0) == 0
+
+    def test_learner_falls_back_to_outcome_without_success(self):
+        _, pattern = self._learn({"outcome": "Success"})
+        assert (pattern["success_count"], pattern["total_attempts"]) == (1, 1)
+
+    @pytest.mark.parametrize("success, outcome, expected", [
+        ("true", "failure", 0),
+        (1, "failure", 0),
+        ("false", "Success", 1),
+        (0, "Success", 1),
+    ])
+    def test_learner_reads_outcome_when_success_is_not_boolean(self, success, outcome, expected):
+        _, pattern = self._learn({"success": success, "outcome": outcome})
+        assert (pattern["success_count"], pattern["total_attempts"]) == (expected, 1)
