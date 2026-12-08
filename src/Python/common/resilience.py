@@ -380,11 +380,28 @@ def validate_config(
     Raises:
         SystemExit: If validation fails
     """
-    # Stage 1: JSON Schema validation
-    if schema_path is not None and os.path.isfile(schema_path):
+    # Stage 1: JSON Schema validation. A schema that cannot be opened or
+    # parsed stops here (AR-62); only schema_path=None skips this stage.
+    if schema_path is not None:
         try:
             with open(schema_path, 'r', encoding='utf-8') as sf:
                 schema = json.load(sf)
+        except (OSError, ValueError) as error:
+            emit_error(
+                error_type=ErrorCategory.CONFIGURATION,
+                message=(
+                    "Configuration schema could not be loaded: "
+                    f"{type(error).__name__}"
+                ),
+                exit_code=ExitCode.CONFIG_ERROR,
+                details={
+                    "config_path": config_path,
+                    "schema_path": schema_path,
+                },
+                server_name=server_name,
+                analysis_type=analysis_type
+            )
+        try:
             jsonschema.validate(instance=config, schema=schema)
         except jsonschema.ValidationError as ve:
             emit_error(

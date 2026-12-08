@@ -18,7 +18,9 @@ if SRC_PATH not in sys.path:
 from Python.predictive.predictor import ArcPredictor  # noqa: E402
 from Python.common.resilience import (  # noqa: E402
     ErrorCategory,
+    ExitCode,
     create_error_response,
+    emit_error,
     retry_with_backoff
 )
 from Python.common.security import (  # noqa: E402
@@ -26,6 +28,7 @@ from Python.common.security import (  # noqa: E402
     validate_analysis_type,
     parse_json_safely,
     InputValidationError,
+    SchemaUnavailableError,
     validate_json_against_schema,
     load_cli_contracts_schema_definition
 )
@@ -175,22 +178,33 @@ def parse_telemetry_payload(args, emit_structured_error):
         )
         return None
 
-    telemetry_schema = load_cli_contracts_schema_definition(
-        'telemetryDataInput'
-    )
-    if telemetry_schema is not None:
-        is_valid, error_message = validate_json_against_schema(
-            telemetry_data,
-            telemetry_schema,
-            param_name="--telemetrydatajson"
+    try:
+        telemetry_schema = load_cli_contracts_schema_definition(
+            'telemetryDataInput'
         )
-        if not is_valid:
-            emit_structured_error(
-                error_type=ErrorCategory.VALIDATION,
-                message=error_message,
-                details={"param_name": "--telemetrydatajson"}
-            )
-            return None
+    except SchemaUnavailableError as error:
+        # Unlike emit_structured_error (stdout, rc 0), a schema that cannot
+        # be loaded stops with the configuration exit code (AR-62).
+        emit_error(
+            error_type=ErrorCategory.CONFIGURATION,
+            message=error.message,
+            exit_code=ExitCode.CONFIG_ERROR,
+            details=error.details,
+            server_name=args.server_name,
+            analysis_type=args.analysis_type,
+        )
+    is_valid, error_message = validate_json_against_schema(
+        telemetry_data,
+        telemetry_schema,
+        param_name="--telemetrydatajson"
+    )
+    if not is_valid:
+        emit_structured_error(
+            error_type=ErrorCategory.VALIDATION,
+            message=error_message,
+            details={"param_name": "--telemetrydatajson"}
+        )
+        return None
 
     return telemetry_data
 
