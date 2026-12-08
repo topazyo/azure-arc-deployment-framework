@@ -135,7 +135,7 @@ python invoke_ai_engine.py --servername <name> [options]
 #### Error Response (stderr)
 
 ```bash
-python invoke_ai_engine.py --servername "server-001" --configpath "missing.json"
+python invoke_ai_engine.py --servername "server-001" --configpath "missing.json" --correlation-id "c0ffee00-1234"
 ```
 
 ```json
