@@ -847,8 +847,11 @@ param($ApprovedAction, [string]$LogPath)
         $result.ActionsExecutedCount | Should -Be 1
         @($result.RemediationTelemetryResponses).Count | Should -Be 1
         $result.RemediationTelemetryResponses[0].sentinel | Should -BeExactly 'sairw-telemetry'
-        # An explicit -AIEngineScriptPath wins over the default engine (AR-23, PR-47).
-        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $ArgumentList[0] -eq "`"$TestDrive\invoke_ai_engine.py`"" }
+        # An explicit -AIEngineScriptPath wins over the default engine (AR-23, PR-47). Start-Process gets
+        # one quoted string, -u first (AR-17, PR-52).
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
+            $ArgumentList.Count -eq 1 -and $ArgumentList[0].StartsWith("`"-u`" `"$TestDrive\invoke_ai_engine.py`" ", [System.StringComparison]::Ordinal)
+        }
     }
 
     # AR-23 (PR-47): dot-sourced without the module, the default telemetry engine is the
@@ -865,7 +868,7 @@ param($ApprovedAction, [string]$LogPath)
         }
         Remove-Variable -Name PythonRoot -Scope Script -ErrorAction SilentlyContinue
         Get-Variable -Name PythonRoot -Scope Script -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
-        $expected = '"' + [System.IO.Path]::GetFullPath((Join-Path $script:SrcRoot '..\Python\invoke_ai_engine.py')) + '"'
+        $expected = '"-u" "' + [System.IO.Path]::GetFullPath((Join-Path $script:SrcRoot '..\Python\invoke_ai_engine.py')) + '" '
 
         $result = Start-AIRemediationWorkflow `
             -InputData                  @([PSCustomObject]@{ ServerName = 'TELEMETRY-SRV'; cpu_usage = 0.7 }) `
@@ -879,7 +882,9 @@ param($ApprovedAction, [string]$LogPath)
             -LogPath                    "$TestDrive\wf_telemetry_default.log"
 
         $result.ActionsExecutedCount | Should -Be 1
-        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $ArgumentList[0] -ieq $expected }
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
+            $ArgumentList.Count -eq 1 -and $ArgumentList[0].StartsWith($expected, [System.StringComparison]::OrdinalIgnoreCase)
+        }
     }
 
     # AR-23 (PR-47): the default telemetry engine comes from the script-scope PythonRoot, which the
@@ -896,7 +901,7 @@ param($ApprovedAction, [string]$LogPath)
             [pscustomobject]@{ ExitCode = 0 }
         }
         $engineRoot = Join-Path $TestDrive 'script-python-root'
-        $expected = '"' + [System.IO.Path]::GetFullPath((Join-Path $engineRoot 'invoke_ai_engine.py')) + '"'
+        $expected = '"-u" "' + [System.IO.Path]::GetFullPath((Join-Path $engineRoot 'invoke_ai_engine.py')) + '" '
         $script:PythonRoot = $engineRoot
         try {
             $result = Start-AIRemediationWorkflow `
@@ -915,7 +920,9 @@ param($ApprovedAction, [string]$LogPath)
         }
 
         $result.ActionsExecutedCount | Should -Be 1
-        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter { $ArgumentList[0] -ieq $expected }
+        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
+            $ArgumentList.Count -eq 1 -and $ArgumentList[0].StartsWith($expected, [System.StringComparison]::OrdinalIgnoreCase)
+        }
     }
 
     It 'returns CompletedWithValidationFailures when validation reports fail' {

@@ -83,9 +83,15 @@ class ArcRemediationLearner:
 
             error_type = remediation_data.get('error_type', 'UnknownError')
             action_taken = remediation_data.get('action', 'UnknownAction')
-            outcome_raw = remediation_data.get('outcome')
-            outcome_success = outcome_raw is True or str(
-                outcome_raw).lower() == 'success'
+            # The CLI schema requires a boolean `success` (AR-35); a payload without one, or
+            # with a non-boolean value, falls back to the older `outcome` field.
+            success_raw = remediation_data.get('success')
+            if isinstance(success_raw, bool):
+                outcome_success = success_raw
+            else:
+                outcome_raw = remediation_data.get('outcome')
+                outcome_success = outcome_raw is True or str(
+                    outcome_raw).lower() == 'success'
             context = remediation_data.get(
                 'context', {}) if isinstance(
                 remediation_data.get(
