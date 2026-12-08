@@ -42,7 +42,7 @@ python invoke_ai_engine.py --servername <name> [options]
 | `--modeldir` | path | `src/Python/models_placeholder` | Directory containing model artifacts |
 | `--exportretrainpath` | path | None | Path to write pending retrain requests as JSON; consumed when `--consumeexportqueue` is set |
 | `--consumeexportqueue` | flag | false | Clear/consume the retrain request queue after exporting instead of peeking |
-| `--correlation-id` | string | None | Opaque trace ID injected by the PowerShell caller (`$CorrelationId`); echoed in all JSON responses for cross-process tracing |
+| `--correlation-id` | string | None | Opaque trace ID injected by the PowerShell caller (`$CorrelationId`); when non-empty, echoed in the JSON result on stdout and as the top-level `correlation_id` of each JSON error on stderr, for cross-process tracing |
 
 ### Analysis Types
 
@@ -76,7 +76,7 @@ python invoke_ai_engine.py --servername <name> [options]
 
 **Notes:**
 - `server_name_id` is required. Without `--serverdatajson`, the engine uses the `--servername` value
-- `timestamp` should be ISO 8601 format
+- `timestamp` (in `--serverdatajson` and `--remediationoutcomejson`) must parse with Python's `datetime.fromisoformat` after a trailing `Z` becomes `+00:00` and a fraction is cut to six digits. PowerShell's `ToString('o')` output, with or without an offset, is accepted, as are naive values and a date alone; a value that does not parse (for example a culture-formatted `12/8/2026 10:15:30 AM`) exits 2
 - Metric values should be normalized (0.0-1.0) for percentages
 - Extra fields are tolerated for forward compatibility
 - Missing numeric fields default to 0.0
@@ -142,7 +142,8 @@ python invoke_ai_engine.py --servername "server-001" --configpath "missing.json"
 {
   "error": "FileNotFoundError",
   "message": "Configuration file not found at: /path/to/missing.json",
-  "timestamp": "2024-01-15T10:30:15.123456",
+  "timestamp": "2024-01-15T10:30:15.123456+00:00",
+  "correlation_id": "c0ffee00-1234",
   "details": {
     "config_path": "/path/to/missing.json"
   },
@@ -157,7 +158,7 @@ python invoke_ai_engine.py --servername "server-001" --configpath "missing.json"
 |------|---------|
 | 0 | Success |
 | 1 | General error (check stderr for JSON error details) |
-| 2 | Argument parsing error, an invalid --servername, --analysistype or --serverdatajson, a missing configuration file, a configuration that fails validation, a configuration schema (`src/config/schemas/ai_config.schema.json`) that cannot be opened or parsed, a `cli_contracts.schema.json` that cannot be opened or parsed, or whose definition for a given `--serverdatajson` or `--remediationoutcomejson` is missing or empty, or a missing or empty model directory (argument parsing errors print usage; the others write JSON details to stderr) |
+| 2 | Argument parsing error, an invalid --servername, --analysistype, --serverdatajson or --remediationoutcomejson (over the size, nesting or key-count limit, not valid JSON, or failing its schema, including a `timestamp` that `datetime.fromisoformat` rejects), a missing configuration file, a configuration file that is not valid JSON or cannot be decoded (including one that starts with a UTF-8 byte order mark), a configuration that fails validation, a configuration schema (`src/config/schemas/ai_config.schema.json`) that cannot be opened or parsed, a `cli_contracts.schema.json` that cannot be opened or parsed, or whose definition for a given `--serverdatajson` or `--remediationoutcomejson` is missing or empty, or a missing or empty model directory (argument parsing errors print usage; the others write JSON details to stderr) |
 
 ### Examples
 
