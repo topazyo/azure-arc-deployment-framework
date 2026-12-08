@@ -5,7 +5,6 @@ Tests cover:
 - Structured error response creation
 - Exit code constants
 - Retry logic with exponential backoff
-- Timeout handling (on supported platforms)
 - Config validation utilities
 - Model directory validation utilities
 """
@@ -24,10 +23,7 @@ from Python.common.resilience import (  # noqa: E402
     ErrorCategory,
     create_error_response,
     emit_error,
-    emit_error_no_exit,
     retry_with_backoff,
-    TransientException,
-    with_timeout,
     validate_config,
     validate_model_directory
 )
@@ -178,44 +174,6 @@ class TestEmitError:
         assert exc_info.value.code == ExitCode.GENERAL_ERROR
 
 
-class TestEmitErrorNoExit:
-    """Test emit_error_no_exit function."""
-
-    def test_emit_error_no_exit_returns_response(self):
-        """Test emit_error_no_exit returns the response."""
-        # Redirect stdout to suppress output during test
-        import io
-        captured = io.StringIO()
-        response = emit_error_no_exit(
-            error_type="TestError",
-            message="Test message",
-            file=captured
-        )
-
-        assert response["error"] == "TestError"
-        assert response["message"] == "Test message"
-
-    def test_emit_error_no_exit_includes_all_fields(self):
-        """Test emit_error_no_exit includes all provided fields."""
-        import io
-        captured = io.StringIO()
-        response = emit_error_no_exit(
-            error_type="TestError",
-            message="Test message",
-            details={"key": "value"},
-            server_name="test-server",
-            analysis_type="Full",
-            file=captured
-        )
-
-        assert response["error"] == "TestError"
-        assert response["message"] == "Test message"
-        assert response["details"] == {"key": "value"}
-        assert response["input_servername"] == "test-server"
-        assert response["input_analysistype"] == "Full"
-        assert "timestamp" in response
-
-
 class TestRetryWithBackoff:
     """Test retry logic with exponential backoff."""
 
@@ -242,7 +200,7 @@ class TestRetryWithBackoff:
             nonlocal call_count
             call_count += 1
             if call_count < 3:
-                raise TransientException("Transient failure")
+                raise ConnectionError("Transient failure")
             return "success"
 
         result = succeed_after_two_tries()
@@ -257,9 +215,9 @@ class TestRetryWithBackoff:
         def always_fail():
             nonlocal call_count
             call_count += 1
-            raise TransientException("Always fails")
+            raise ConnectionError("Always fails")
 
-        with pytest.raises(TransientException):
+        with pytest.raises(ConnectionError):
             always_fail()
 
         assert call_count == 3  # 1 initial + 2 retries
@@ -268,7 +226,7 @@ class TestRetryWithBackoff:
         """Test non-retryable exceptions are not retried."""
         call_count = 0
 
-        @retry_with_backoff(max_retries=3, retryable_exceptions=(TransientException,))
+        @retry_with_backoff(max_retries=3, retryable_exceptions=(ConnectionError,))
         def raise_value_error():
             nonlocal call_count
             call_count += 1
@@ -290,14 +248,14 @@ class TestRetryWithBackoff:
             max_delay=10.0
         )
         def track_delays():
-            raise TransientException("fail")
+            raise ConnectionError("fail")
 
         # Mock time.sleep to capture delays
         def mock_sleep(seconds):
             delays.append(seconds)
 
         with patch('time.sleep', mock_sleep):
-            with pytest.raises(TransientException):
+            with pytest.raises(ConnectionError):
                 track_delays()
 
         # Should have delays: 0.1, 0.2, 0.4 (with backoff_factor=2)
@@ -374,20 +332,3 @@ class TestValidateModelDirectory:
             validate_model_directory(str(model_dir), exit_on_error=True)
 
         assert exc_info.value.code == ExitCode.CONFIG_ERROR
-
-
-class TestTimeoutDecorator:
-    """Test timeout decorator (platform-dependent)."""
-
-    def test_timeout_decorator_exists(self):
-        """Test timeout decorator can be applied."""
-        @with_timeout(seconds=5)
-        def quick_function():
-            return "done"
-
-        # Should work without error
-        result = quick_function()
-        assert result == "done"
-
-    # Note: Signal-based timeout tests are skipped on Windows
-    # where SIGALRM is not available
