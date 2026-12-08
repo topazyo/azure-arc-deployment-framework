@@ -1,4 +1,4 @@
-"""AR-108 (PR-65): resilience.py keeps only live helpers, and the engine's config read retries PermissionError.
+"""AR-108 (PR-65): six dead helpers are gone from resilience.py, and the engine's config read retries PermissionError.
 
 PermissionError is injected by replacing ``open`` as invoke_ai_engine sees it, never with a real directory: opening a
 directory raises PermissionError on Windows but IsADirectoryError on Linux.
