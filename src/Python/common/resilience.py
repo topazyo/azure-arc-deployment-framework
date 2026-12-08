@@ -29,6 +29,16 @@ _SCHEMA_DIR = os.path.normpath(
 )
 _AI_CONFIG_SCHEMA_PATH = os.path.join(_SCHEMA_DIR, 'ai_config.schema.json')
 
+# The files ArcModelTrainer.save_models writes and ArcPredictor.load_models reads for each
+# model type (AR-44). validate_model_directory requires every one of them.
+MODEL_TYPES = ('health_prediction', 'anomaly_detection', 'failure_prediction')
+MODEL_ARTIFACT_SUFFIXES = ('model', 'scaler', 'feature_importance')
+REQUIRED_MODEL_ARTIFACTS = tuple(
+    f"{model_type}_{suffix}.pkl"
+    for model_type in MODEL_TYPES
+    for suffix in MODEL_ARTIFACT_SUFFIXES
+)
+
 
 # Exit codes for PowerShell integration
 class ExitCode(IntEnum):
@@ -478,7 +488,7 @@ def validate_model_directory(
     exit_on_error: bool = True,
     correlation_id: Optional[str] = None
 ) -> bool:
-    """Validate model directory exists and contains files.
+    """Validate that the model directory exists and holds REQUIRED_MODEL_ARTIFACTS.
 
     Args:
         model_dir: Path to model directory
@@ -523,6 +533,26 @@ def validate_model_directory(
                 message=f"Model directory is empty: {model_dir}",
                 exit_code=ExitCode.CONFIG_ERROR,
                 details={"model_dir": model_dir},
+                server_name=server_name,
+                analysis_type=analysis_type,
+                correlation_id=correlation_id
+            )
+        return False
+
+    missing = [
+        name for name in REQUIRED_MODEL_ARTIFACTS
+        if not os.path.isfile(os.path.join(model_dir, name))
+    ]
+    if missing:
+        if exit_on_error:
+            emit_error(
+                error_type=ErrorCategory.MODEL_ERROR,
+                message=(
+                    "Model directory is missing required artifacts: "
+                    + ", ".join(missing)
+                ),
+                exit_code=ExitCode.CONFIG_ERROR,
+                details={"model_dir": model_dir, "missing_artifacts": missing},
                 server_name=server_name,
                 analysis_type=analysis_type,
                 correlation_id=correlation_id

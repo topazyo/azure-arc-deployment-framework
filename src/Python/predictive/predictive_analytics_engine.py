@@ -8,6 +8,17 @@ from ..analysis.pattern_analyzer import PatternAnalyzer
 from ..common.logging_config import get_logger
 
 
+class ModelPredictionError(Exception):
+    """A predictor returned an error dict instead of a prediction (AR-44)."""
+
+    def __init__(self, model_type: str, predictor_error: str):
+        super().__init__(
+            f"Model '{model_type}' returned an error instead of a prediction: "
+            f"{predictor_error}")
+        self.model_type = model_type
+        self.predictor_error = predictor_error
+
+
 class PredictiveAnalyticsEngine:
     """Orchestrates predictive analytics, including risk analysis."""
 
@@ -66,6 +77,15 @@ class PredictiveAnalyticsEngine:
             health_prediction = self.predictor.predict_health(server_data)
             failure_prediction = self.predictor.predict_failures(server_data)
             anomaly_detection = self.predictor.detect_anomalies(server_data)
+
+            # A predictor reports a model or scaler file it did not find, or features it could not
+            # prepare, as a dict with an 'error' key; stop before the risk code reads its keys (AR-44).
+            for model_type, result in (
+                    ('health_prediction', health_prediction),
+                    ('failure_prediction', failure_prediction),
+                    ('anomaly_detection', anomaly_detection)):
+                if 'error' in result:
+                    raise ModelPredictionError(model_type, str(result['error']))
 
             # Analyze patterns
             patterns = self.pattern_analyzer.analyze_patterns(
