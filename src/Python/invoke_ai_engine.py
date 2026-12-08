@@ -3,7 +3,7 @@ import argparse
 import sys
 import os
 import math
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 import numpy as np
 import pandas as pd
@@ -116,7 +116,8 @@ def build_parser():
         help=(
             "Opaque correlation ID injected by the PowerShell caller for "
             "cross-process tracing (DEBT-SEC-025). Included verbatim in "
-            "all JSON responses on stdout."
+            "the JSON result on stdout and as the top-level correlation_id "
+            "of each JSON error on stderr, when non-empty."
         )
     )
     return parser
@@ -143,6 +144,7 @@ def validate_cli_args(args):
             },
             server_name=args.servername,
             analysis_type=args.analysistype,
+            correlation_id=args.correlation_id,
         )
 
     is_valid, error_msg = validate_analysis_type(args.analysistype)
@@ -157,6 +159,7 @@ def validate_cli_args(args):
             },
             server_name=args.servername,
             analysis_type=args.analysistype,
+            correlation_id=args.correlation_id,
         )
 
 
@@ -171,15 +174,32 @@ def load_ai_component_config(args):
             details={"config_path": config_path},
             server_name=args.servername,
             analysis_type=args.analysistype,
+            correlation_id=args.correlation_id,
         )
 
-    config_data = load_config_with_retry(config_path)
+    try:
+        config_data = load_config_with_retry(config_path)
+    except ValueError as error:
+        # json.JSONDecodeError and UnicodeDecodeError: the file is not valid JSON (AR-92).
+        emit_error(
+            error_type=ErrorCategory.CONFIGURATION,
+            message=(
+                "Configuration file is not valid JSON: "
+                f"{type(error).__name__}"
+            ),
+            exit_code=ExitCode.CONFIG_ERROR,
+            details={"config_path": config_path},
+            server_name=args.servername,
+            analysis_type=args.analysistype,
+            correlation_id=args.correlation_id,
+        )
     return validate_config(
         config=config_data,
         required_key="aiComponents",
         config_path=config_path,
         server_name=args.servername,
         analysis_type=args.analysistype,
+        correlation_id=args.correlation_id,
     )
 
 
@@ -187,7 +207,7 @@ def build_default_server_data(server_name):
     """Create the fallback server payload when no telemetry JSON is passed."""
     return {
         "server_name_id": server_name,
-        "timestamp": datetime.now().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -209,6 +229,7 @@ def parse_server_data_payload(args):
             details=error.details,
             server_name=args.servername,
             analysis_type=args.analysistype,
+            correlation_id=args.correlation_id,
         )
     except json.JSONDecodeError as error:
         emit_error(
@@ -223,6 +244,7 @@ def parse_server_data_payload(args):
             },
             server_name=args.servername,
             analysis_type=args.analysistype,
+            correlation_id=args.correlation_id,
         )
 
     server_schema = load_schema_or_exit('serverDataInput', args)
@@ -239,6 +261,7 @@ def parse_server_data_payload(args):
             details={"param_name": "--serverdatajson"},
             server_name=args.servername,
             analysis_type=args.analysistype,
+            correlation_id=args.correlation_id,
         )
 
     return server_data_input
@@ -256,6 +279,7 @@ def load_schema_or_exit(definition_name, args):
             details=error.details,
             server_name=args.servername,
             analysis_type=args.analysistype,
+            correlation_id=args.correlation_id,
         )
 
 
@@ -267,25 +291,37 @@ def validate_and_get_model_dir(args):
         server_name=args.servername,
         analysis_type=args.analysistype,
         exit_on_error=True,
+        correlation_id=args.correlation_id,
     )
     return model_dir_abs
 
 
 def parse_remediation_payload(args):
-    """Parse and schema-validate the remediation outcome payload."""
+    """Parse and schema-validate the optional remediation outcome payload.
+
+    Returns None when --remediationoutcomejson is absent or empty. Main calls this before the
+    engine is built, so a bad payload stops with VALIDATION_ERROR before any analysis (AR-92).
+    """
+    if not args.remediationoutcomejson:
+        return None
+
     try:
+        # parse_json_safely first parses inside validate_json_string, so text that is not valid
+        # JSON arrives here as InputValidationError, like a size, depth or key-count failure.
         remediation_payload = parse_json_safely(
             args.remediationoutcomejson,
             param_name="--remediationoutcomejson"
         )
     except InputValidationError as error:
-        raise ValueError(
-            f"Invalid --remediationoutcomejson payload: {error.message}"
-        ) from error
-    except json.JSONDecodeError as error:
-        raise ValueError(
-            f"Invalid JSON provided in --remediationoutcomejson: {error}"
-        ) from error
+        emit_error(
+            error_type=ErrorCategory.VALIDATION,
+            message=error.message,
+            exit_code=ExitCode.VALIDATION_ERROR,
+            details=error.details,
+            server_name=args.servername,
+            analysis_type=args.analysistype,
+            correlation_id=args.correlation_id,
+        )
 
     remediation_schema = load_schema_or_exit('remediationOutcomeInput', args)
     is_valid, error_message = validate_json_against_schema(
@@ -294,19 +330,24 @@ def parse_remediation_payload(args):
         param_name="--remediationoutcomejson"
     )
     if not is_valid:
-        raise ValueError(
-            f"Remediation payload schema validation failed: {error_message}"
+        emit_error(
+            error_type=ErrorCategory.VALIDATION,
+            message=error_message,
+            exit_code=ExitCode.VALIDATION_ERROR,
+            details={"param_name": "--remediationoutcomejson"},
+            server_name=args.servername,
+            analysis_type=args.analysistype,
+            correlation_id=args.correlation_id,
         )
 
     return remediation_payload
 
 
-def apply_remediation_options(engine, args, results):
-    """Apply optional remediation learning and export actions."""
-    if not args.remediationoutcomejson:
+def apply_remediation_options(engine, args, results, remediation_payload):
+    """Record the parsed remediation payload and apply the optional export."""
+    if remediation_payload is None:
         return
 
-    remediation_payload = parse_remediation_payload(args)
     outcome_response = engine.record_remediation_outcome(
         remediation_payload=remediation_payload,
         consume_retrain_queue=args.consumeexportqueue,
@@ -399,6 +440,7 @@ def main():
     try:
         ai_components_config = load_ai_component_config(args)
         server_data_input = parse_server_data_payload(args)
+        remediation_payload = parse_remediation_payload(args)
         model_dir_abs = validate_and_get_model_dir(args)
 
         engine = PredictiveAnalyticsEngine(
@@ -406,7 +448,7 @@ def main():
             model_dir=model_dir_abs
         )
         results = engine.analyze_deployment_risk(server_data_input)
-        apply_remediation_options(engine, args, results)
+        apply_remediation_options(engine, args, results, remediation_payload)
         results = finalize_results(args, results)
 
         emit_json(results)
@@ -438,7 +480,8 @@ def main():
             message=str(e),
             details=error_details,
             server_name=servername_for_error,
-            analysis_type=analysistype_for_error
+            analysis_type=analysistype_for_error,
+            correlation_id=correlation_id_for_error
         )
         emit_json(error_response, file=sys.stderr)
         sys.exit(ExitCode.GENERAL_ERROR)

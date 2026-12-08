@@ -18,7 +18,7 @@ import time
 import functools
 import signal
 import jsonschema
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional, TypeVar, Union
 from enum import IntEnum
 
@@ -68,7 +68,8 @@ def create_error_response(
     details: Optional[Dict[str, Any]] = None,
     server_name: Optional[str] = None,
     analysis_type: Optional[str] = None,
-    include_timestamp: bool = True
+    include_timestamp: bool = True,
+    correlation_id: Optional[str] = None
 ) -> Dict[str, Any]:
     """Create a structured error response following the CLI contract schema.
 
@@ -78,7 +79,8 @@ def create_error_response(
         details: Optional dictionary with additional error context
         server_name: Server name from input (for correlation)
         analysis_type: Analysis type from input (for correlation)
-        include_timestamp: Whether to include ISO 8601 timestamp
+        include_timestamp: Whether to include an ISO 8601 UTC timestamp
+        correlation_id: Caller's --correlation-id; added when non-empty
 
     Returns:
         Dictionary conforming to errorResponse schema from cli_contracts.schema.json
@@ -89,7 +91,10 @@ def create_error_response(
     }
 
     if include_timestamp:
-        response["timestamp"] = datetime.now().isoformat()
+        response["timestamp"] = datetime.now(timezone.utc).isoformat()
+
+    if correlation_id:
+        response["correlation_id"] = correlation_id
 
     if details:
         response["details"] = details
@@ -110,7 +115,8 @@ def emit_error(
     details: Optional[Dict[str, Any]] = None,
     server_name: Optional[str] = None,
     analysis_type: Optional[str] = None,
-    file=sys.stderr
+    file=None,
+    correlation_id: Optional[str] = None
 ) -> None:
     """Emit a structured error response and exit.
 
@@ -121,16 +127,18 @@ def emit_error(
         details: Optional additional context
         server_name: Server name from input
         analysis_type: Analysis type from input
-        file: Output file (default: stderr)
+        file: Output file (default: the sys.stderr current at the call)
+        correlation_id: Caller's --correlation-id; added when non-empty
     """
     response = create_error_response(
         error_type=error_type,
         message=message,
         details=details,
         server_name=server_name,
-        analysis_type=analysis_type
+        analysis_type=analysis_type,
+        correlation_id=correlation_id
     )
-    print(json.dumps(response, indent=4), file=file)
+    print(json.dumps(response, indent=4), file=sys.stderr if file is None else file)
     sys.exit(exit_code)
 
 
@@ -355,7 +363,8 @@ def validate_config(
     config_path: str = "config",
     server_name: Optional[str] = None,
     analysis_type: Optional[str] = None,
-    schema_path: Optional[str] = _AI_CONFIG_SCHEMA_PATH
+    schema_path: Optional[str] = _AI_CONFIG_SCHEMA_PATH,
+    correlation_id: Optional[str] = None
 ) -> Dict[str, Any]:
     """Validate configuration has required structure.
 
@@ -373,6 +382,7 @@ def validate_config(
         schema_path: Path to JSON Schema file for structural validation.
                      Defaults to src/config/schemas/ai_config.schema.json.
                      Pass None to skip schema validation.
+        correlation_id: Caller's --correlation-id, passed to every error
 
     Returns:
         The value of the required key
@@ -399,7 +409,8 @@ def validate_config(
                     "schema_path": schema_path,
                 },
                 server_name=server_name,
-                analysis_type=analysis_type
+                analysis_type=analysis_type,
+                correlation_id=correlation_id
             )
         try:
             jsonschema.validate(instance=config, schema=schema)
@@ -415,7 +426,8 @@ def validate_config(
                     "validator": ve.validator,
                 },
                 server_name=server_name,
-                analysis_type=analysis_type
+                analysis_type=analysis_type,
+                correlation_id=correlation_id
             )
         except jsonschema.SchemaError as se:
             emit_error(
@@ -424,7 +436,8 @@ def validate_config(
                 exit_code=ExitCode.CONFIG_ERROR,
                 details={"schema_path": schema_path},
                 server_name=server_name,
-                analysis_type=analysis_type
+                analysis_type=analysis_type,
+                correlation_id=correlation_id
             )
 
     # Stage 2: Required key presence check
@@ -439,7 +452,8 @@ def validate_config(
                 "available_keys": list(config.keys())
             },
             server_name=server_name,
-            analysis_type=analysis_type
+            analysis_type=analysis_type,
+            correlation_id=correlation_id
         )
 
     value = config[required_key]
@@ -450,7 +464,8 @@ def validate_config(
             exit_code=ExitCode.CONFIG_ERROR,
             details={"config_path": config_path},
             server_name=server_name,
-            analysis_type=analysis_type
+            analysis_type=analysis_type,
+            correlation_id=correlation_id
         )
 
     return value
@@ -460,7 +475,8 @@ def validate_model_directory(
     model_dir: str,
     server_name: Optional[str] = None,
     analysis_type: Optional[str] = None,
-    exit_on_error: bool = True
+    exit_on_error: bool = True,
+    correlation_id: Optional[str] = None
 ) -> bool:
     """Validate model directory exists and contains files.
 
@@ -469,6 +485,7 @@ def validate_model_directory(
         server_name: Server name for error correlation
         analysis_type: Analysis type for error correlation
         exit_on_error: If True, exit on validation failure
+        correlation_id: Caller's --correlation-id, passed to every error
 
     Returns:
         True if valid, False otherwise (only if exit_on_error=False)
@@ -481,7 +498,8 @@ def validate_model_directory(
                 exit_code=ExitCode.CONFIG_ERROR,
                 details={"model_dir": model_dir},
                 server_name=server_name,
-                analysis_type=analysis_type
+                analysis_type=analysis_type,
+                correlation_id=correlation_id
             )
         return False
 
@@ -493,7 +511,8 @@ def validate_model_directory(
                 exit_code=ExitCode.CONFIG_ERROR,
                 details={"model_dir": model_dir},
                 server_name=server_name,
-                analysis_type=analysis_type
+                analysis_type=analysis_type,
+                correlation_id=correlation_id
             )
         return False
 
@@ -505,7 +524,8 @@ def validate_model_directory(
                 exit_code=ExitCode.CONFIG_ERROR,
                 details={"model_dir": model_dir},
                 server_name=server_name,
-                analysis_type=analysis_type
+                analysis_type=analysis_type,
+                correlation_id=correlation_id
             )
         return False
 

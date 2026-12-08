@@ -4,9 +4,8 @@
 schema file was missing or unreadable, so the engine ran on unvalidated input. These rows pin the
 fail-closed behaviour: ExitCode.CONFIG_ERROR from the CLIs, SchemaUnavailableError from the loader.
 
-emit_error binds `file=sys.stderr` when resilience.py is imported, so capsys and capfd do not see
-its output in a normal pytest run. Rows replace emit_error at the caller's binding with a recorder
-that runs the real emit_error (and its sys.exit) into a buffer.
+Rows replace emit_error at the caller's binding with a recorder that runs the real emit_error (and
+its sys.exit) with an explicit buffer as its file, and counts the calls.
 """
 
 from __future__ import annotations
@@ -198,7 +197,8 @@ class TestCallersFailClosed:
         engine_class, engine, recorder, exc = self.run_engine(
             monkeypatch, models, ["--remediationoutcomejson", payload])
         assert_config_error(recorder, exc)
-        engine.analyze_deployment_risk.assert_called_once()  # analysis runs before the payload is read
+        assert recorder.envelope()["details"]["definition"] == "remediationOutcomeInput"
+        engine_class.assert_not_called()
         engine.record_remediation_outcome.assert_not_called()
         assert capsys.readouterr().out == ""  # no partial results
 

@@ -3,7 +3,7 @@ import json
 import argparse
 import os
 import sys  # Ensure sys is imported for sys.path
-from datetime import datetime
+from datetime import datetime, timezone
 
 # Path setup to allow importing sibling modules (config) and parent
 # modules (predictive). Assuming this script (run_predictor.py) is in
@@ -214,7 +214,7 @@ def build_output_results(args):
     return {
         "server_name": args.server_name,
         "analysis_type": args.analysis_type,
-        "timestamp": datetime.now().isoformat()
+        "timestamp": datetime.now(timezone.utc).isoformat()
     }
 
 

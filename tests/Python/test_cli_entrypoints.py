@@ -389,8 +389,8 @@ class TestInvokeAIEngineMain:
         output = json.loads(capsys.readouterr().out)
         assert "remediation_outcome" in output
 
-    def test_invalid_remediationoutcomejson_exits_1(self, monkeypatch, tmp_path, capsys):
-        """Malformed --remediationoutcomejson escalates to generic exception (exit 1)."""
+    def test_invalid_remediationoutcomejson_exits_2(self, monkeypatch, tmp_path, capsys):
+        """Malformed --remediationoutcomejson triggers VALIDATION_ERROR (exit 2)."""
         (tmp_path / "model.pkl").write_text("dummy")
         monkeypatch.setattr(sys, "argv",
                             self._base_argv(tmp_path) + ["--remediationoutcomejson", "{bad!"])
@@ -398,7 +398,7 @@ class TestInvokeAIEngineMain:
                    return_value=_mock_engine()):
             with pytest.raises(SystemExit) as exc:
                 invoke_module.main()
-        assert exc.value.code == 1
+        assert exc.value.code == 2
 
     # ----- export retrain path -----
 
@@ -436,8 +436,8 @@ class TestInvokeAIEngineMain:
                 invoke_module.main()
         assert exc.value.code == 2
 
-    def test_remediationoutcomejson_schema_fails_exits_1(self, monkeypatch, tmp_path):
-        """Remediation JSON missing required fields fails schema validation → exit 1."""
+    def test_remediationoutcomejson_schema_fails_exits_2(self, monkeypatch, tmp_path):
+        """Remediation JSON missing required fields fails schema validation → exit 2."""
         (tmp_path / "model.pkl").write_text("dummy")
         bad_rem = json.dumps({"result": "ok"})  # missing error_type, action, success
         monkeypatch.setattr(sys, "argv",
@@ -448,7 +448,7 @@ class TestInvokeAIEngineMain:
                    return_value=_mock_engine()):
             with pytest.raises(SystemExit) as exc:
                 invoke_module.main()
-        assert exc.value.code == 1
+        assert exc.value.code == 2
 
     def test_engine_exception_with_correlation_id_exits_1(self, monkeypatch, tmp_path, capsys):
         """Engine exception with --correlation-id echoes cid in stderr error details."""

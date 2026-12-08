@@ -14,6 +14,7 @@ import re
 import json
 import logging
 import jsonschema
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 
@@ -406,6 +407,35 @@ def load_cli_contracts_schema_definition(
     return defn
 
 
+# The CLI contract schemas mark timestamps with "format": "date-time". jsonschema checks that format
+# only when an optional package is installed, so it is checked here with datetime.fromisoformat
+# (AR-93; no new dependency). Only "date-time" is registered, on this instance alone: no other
+# format becomes a refusal, and jsonschema's class-wide registry is left as it is.
+FORMAT_CHECKER = jsonschema.FormatChecker(formats=())
+
+_LONG_FRACTION = re.compile(r"(\.[0-9]{6})[0-9]+")  # ASCII digits only: \d also matches other scripts' digits
+
+
+def normalize_iso_datetime(value: str) -> str:
+    """Rewrite the ISO 8601 parts that datetime.fromisoformat rejects before Python 3.11.
+
+    A trailing 'Z' or 'z' becomes '+00:00', and a fraction longer than six digits is cut to six.
+    PowerShell's ToString('o') writes seven fractional digits, and UTC values end in 'Z'.
+    """
+    if value[-1:] in ("Z", "z"):
+        value = value[:-1] + "+00:00"
+    return _LONG_FRACTION.sub(r"\1", value, count=1)
+
+
+@FORMAT_CHECKER.checks("date-time", raises=ValueError)
+def is_iso_datetime(instance: Any) -> bool:
+    """Format check for "date-time": the value parses with datetime.fromisoformat after normalizing."""
+    if not isinstance(instance, str):
+        return True  # the schema's "type" keyword reports a value that is not a string
+    datetime.fromisoformat(normalize_iso_datetime(instance))
+    return True
+
+
 def validate_json_against_schema(
     data: Any,
     schema: Dict[str, Any],
@@ -413,6 +443,8 @@ def validate_json_against_schema(
 ) -> Tuple[bool, Optional[str]]:
     """
     Validate parsed JSON data against a JSON Schema definition.
+
+    "date-time" formats are checked with FORMAT_CHECKER; no other format is checked.
 
     Args:
         data: Parsed JSON data to validate
@@ -423,7 +455,7 @@ def validate_json_against_schema(
         Tuple of (is_valid, error_message)
     """
     try:
-        jsonschema.validate(instance=data, schema=schema)
+        jsonschema.validate(instance=data, schema=schema, format_checker=FORMAT_CHECKER)
         return True, None
     except jsonschema.ValidationError as e:
         return False, f"{param_name}: {e.message}"
