@@ -14,6 +14,7 @@ sys.path.insert(
 )
 
 from Python.predictive.predictive_analytics_engine import (  # noqa: E402
+    ModelPredictionError,
     PredictiveAnalyticsEngine
 )
 from Python.common.resilience import (  # noqa: E402
@@ -457,6 +458,21 @@ def main():
     except SystemExit:
         # Re-raise SystemExit (from emit_error) without wrapping
         raise
+
+    except ModelPredictionError as error:
+        # A predictor returned an error dict instead of a prediction (AR-44).
+        emit_error(
+            error_type=ErrorCategory.MODEL_ERROR,
+            message=str(error),
+            exit_code=ExitCode.CONFIG_ERROR,
+            details={
+                "model_type": error.model_type,
+                "predictor_error": error.predictor_error,
+            },
+            server_name=args.servername,
+            analysis_type=args.analysistype,
+            correlation_id=args.correlation_id,
+        )
 
     except Exception as e:
         # Catch-all for unexpected errors

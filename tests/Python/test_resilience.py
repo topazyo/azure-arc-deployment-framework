@@ -31,6 +31,7 @@ from Python.common.resilience import (  # noqa: E402
     validate_config,
     validate_model_directory
 )
+import Python.common.resilience as resilience  # noqa: E402
 
 
 class TestExitCodes:
@@ -341,10 +342,11 @@ class TestValidateModelDirectory:
     """Test model directory validation."""
 
     def test_valid_directory_returns_true(self, tmp_path):
-        """Test valid directory with files returns True."""
+        """Test a directory holding every required model artifact returns True."""
         model_dir = tmp_path / "models"
         model_dir.mkdir()
-        (model_dir / "model.pkl").touch()
+        for name in resilience.REQUIRED_MODEL_ARTIFACTS:
+            (model_dir / name).touch()
 
         result = validate_model_directory(str(model_dir), exit_on_error=False)
         assert result is True

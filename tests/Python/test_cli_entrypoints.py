@@ -24,11 +24,18 @@ CONFIG_PATH = os.path.join(SRC_DIR, "config", "ai_config.json")
 # Import modules under test — this also drives module-level coverage
 import Python.invoke_ai_engine as invoke_module  # noqa: E402
 import Python.run_predictor as predictor_module  # noqa: E402
+import Python.common.resilience as resilience  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
 # Shared mock factories
 # ---------------------------------------------------------------------------
+
+def _write_model_artifacts(folder):
+    """Write the files validate_model_directory requires, so the model-dir checks pass."""
+    for name in resilience.REQUIRED_MODEL_ARTIFACTS:
+        (folder / name).write_text("dummy")
+
 
 def _mock_engine(risk_score: float = 0.25):
     """Minimal PredictiveAnalyticsEngine mock."""
@@ -193,7 +200,7 @@ class TestInvokeAIEngineMain:
 
     def test_success_exits_0(self, monkeypatch, tmp_path):
         """Valid args with mocked engine exits 0."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         mock_eng = _mock_engine()
         monkeypatch.setattr(sys, "argv", self._base_argv(tmp_path))
         with patch("Python.invoke_ai_engine.PredictiveAnalyticsEngine",
@@ -204,7 +211,7 @@ class TestInvokeAIEngineMain:
 
     def test_success_stdout_is_valid_json(self, monkeypatch, tmp_path, capsys):
         """Success path prints well-formed JSON to stdout."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         mock_eng = _mock_engine(0.3)
         monkeypatch.setattr(sys, "argv", self._base_argv(tmp_path))
         with patch("Python.invoke_ai_engine.PredictiveAnalyticsEngine",
@@ -217,7 +224,7 @@ class TestInvokeAIEngineMain:
 
     def test_output_includes_input_analysistype(self, monkeypatch, tmp_path, capsys):
         """Output JSON includes input_analysistype field."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         monkeypatch.setattr(sys, "argv", self._base_argv(tmp_path))
         with patch("Python.invoke_ai_engine.PredictiveAnalyticsEngine",
                    return_value=_mock_engine()):
@@ -228,7 +235,7 @@ class TestInvokeAIEngineMain:
 
     def test_correlation_id_echoed_in_output(self, monkeypatch, tmp_path, capsys):
         """--correlation-id value is echoed in the output JSON."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         monkeypatch.setattr(sys, "argv",
                             self._base_argv(tmp_path) + ["--correlation-id", "CORR-XYZ-99"])
         with patch("Python.invoke_ai_engine.PredictiveAnalyticsEngine",
@@ -240,7 +247,7 @@ class TestInvokeAIEngineMain:
 
     def test_no_correlation_id_absent_from_output(self, monkeypatch, tmp_path, capsys):
         """When --correlation-id is not supplied it should not appear in output."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         monkeypatch.setattr(sys, "argv", self._base_argv(tmp_path))
         with patch("Python.invoke_ai_engine.PredictiveAnalyticsEngine",
                    return_value=_mock_engine()):
@@ -253,7 +260,7 @@ class TestInvokeAIEngineMain:
 
     def test_health_analysis_type_succeeds(self, monkeypatch, tmp_path):
         """--analysistype=Health succeeds and exits 0."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         monkeypatch.setattr(sys, "argv", [
             "invoke_ai_engine.py", "--servername", "TEST-SERVER-01",
             "--analysistype", "Health",
@@ -267,7 +274,7 @@ class TestInvokeAIEngineMain:
 
     def test_failure_analysis_type_succeeds(self, monkeypatch, tmp_path):
         """--analysistype=Failure succeeds and exits 0."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         monkeypatch.setattr(sys, "argv", [
             "invoke_ai_engine.py", "--servername", "TEST-SERVER-01",
             "--analysistype", "Failure",
@@ -281,7 +288,7 @@ class TestInvokeAIEngineMain:
 
     def test_anomaly_analysis_type_succeeds(self, monkeypatch, tmp_path):
         """--analysistype=Anomaly succeeds and exits 0."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         monkeypatch.setattr(sys, "argv", [
             "invoke_ai_engine.py", "--servername", "TEST-SERVER-01",
             "--analysistype", "Anomaly",
@@ -297,7 +304,7 @@ class TestInvokeAIEngineMain:
 
     def test_invalid_serverdatajson_exits_2(self, monkeypatch, tmp_path):
         """Malformed --serverdatajson triggers VALIDATION_ERROR (exit 2)."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         monkeypatch.setattr(sys, "argv",
                             self._base_argv(tmp_path) + ["--serverdatajson", "{bad json!"])
         with patch("Python.invoke_ai_engine.PredictiveAnalyticsEngine"):
@@ -307,7 +314,7 @@ class TestInvokeAIEngineMain:
 
     def test_valid_serverdatajson_passed_to_engine(self, monkeypatch, tmp_path):
         """Valid --serverdatajson is parsed and engine receives it."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         mock_eng = _mock_engine()
         server_data = json.dumps({
             "server_name_id": "TEST-SERVER-01",
@@ -326,7 +333,7 @@ class TestInvokeAIEngineMain:
 
     def test_synthesized_server_data_when_no_serverdatajson(self, monkeypatch, tmp_path):
         """When --serverdatajson is omitted a minimal snapshot is synthesized."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         mock_eng = _mock_engine()
         monkeypatch.setattr(sys, "argv", self._base_argv(tmp_path))
         with patch("Python.invoke_ai_engine.PredictiveAnalyticsEngine",
@@ -342,7 +349,7 @@ class TestInvokeAIEngineMain:
 
     def test_engine_exception_exits_1(self, monkeypatch, tmp_path, capsys):
         """Unhandled engine exception exits GENERAL_ERROR (1) and writes JSON to stderr."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         mock_eng = _mock_engine()
         mock_eng.analyze_deployment_risk.side_effect = RuntimeError("engine crash")
         monkeypatch.setattr(sys, "argv", self._base_argv(tmp_path))
@@ -356,7 +363,7 @@ class TestInvokeAIEngineMain:
 
     def test_engine_exception_stderr_contains_exception_type(self, monkeypatch, tmp_path, capsys):
         """Stderr error JSON includes the exception_type context."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         mock_eng = _mock_engine()
         mock_eng.analyze_deployment_risk.side_effect = ValueError("bad value")
         monkeypatch.setattr(sys, "argv", self._base_argv(tmp_path))
@@ -372,7 +379,7 @@ class TestInvokeAIEngineMain:
 
     def test_remediation_outcome_recorded_in_output(self, monkeypatch, tmp_path, capsys):
         """--remediationoutcomejson triggers record_remediation_outcome."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         mock_eng = _mock_engine()
         remediation = json.dumps({
             "action": "restart_service",
@@ -391,7 +398,7 @@ class TestInvokeAIEngineMain:
 
     def test_invalid_remediationoutcomejson_exits_2(self, monkeypatch, tmp_path, capsys):
         """Malformed --remediationoutcomejson triggers VALIDATION_ERROR (exit 2)."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         monkeypatch.setattr(sys, "argv",
                             self._base_argv(tmp_path) + ["--remediationoutcomejson", "{bad!"])
         with patch("Python.invoke_ai_engine.PredictiveAnalyticsEngine",
@@ -404,7 +411,7 @@ class TestInvokeAIEngineMain:
 
     def test_exportretrainpath_triggers_export(self, monkeypatch, tmp_path, capsys):
         """--exportretrainpath calls export_retrain_requests and adds result to output."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         export_path = str(tmp_path / "retrain_export.json")
         remediation = json.dumps({
             "action": "scale_out",
@@ -428,7 +435,7 @@ class TestInvokeAIEngineMain:
 
     def test_serverdatajson_schema_fails_exits_2(self, monkeypatch, tmp_path):
         """A JSON array for --serverdatajson fails the object-type schema → exit 2."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         monkeypatch.setattr(sys, "argv",
                             self._base_argv(tmp_path) + ["--serverdatajson", "[1,2,3]"])
         with patch("Python.invoke_ai_engine.PredictiveAnalyticsEngine"):
@@ -438,7 +445,7 @@ class TestInvokeAIEngineMain:
 
     def test_remediationoutcomejson_schema_fails_exits_2(self, monkeypatch, tmp_path):
         """Remediation JSON missing required fields fails schema validation → exit 2."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         bad_rem = json.dumps({"result": "ok"})  # missing error_type, action, success
         monkeypatch.setattr(sys, "argv",
                             self._base_argv(tmp_path) + [
@@ -452,7 +459,7 @@ class TestInvokeAIEngineMain:
 
     def test_engine_exception_with_correlation_id_exits_1(self, monkeypatch, tmp_path, capsys):
         """Engine exception with --correlation-id echoes cid in stderr error details."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        _write_model_artifacts(tmp_path)
         mock_eng = _mock_engine()
         mock_eng.analyze_deployment_risk.side_effect = RuntimeError("unexpected")
         monkeypatch.setattr(sys, "argv",

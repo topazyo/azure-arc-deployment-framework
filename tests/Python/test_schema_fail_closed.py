@@ -163,7 +163,8 @@ class TestCallersFailClosed:
     def models(self, tmp_path):
         folder = tmp_path / "models"
         folder.mkdir()
-        (folder / "model.pkl").write_text("dummy")  # so the model-dir checks (also exit 2) pass
+        for name in resilience.REQUIRED_MODEL_ARTIFACTS:  # so the model-dir checks (also exit 2) pass
+            (folder / name).write_text("dummy")
         return folder
 
     @pytest.fixture

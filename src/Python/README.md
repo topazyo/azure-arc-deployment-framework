@@ -7,7 +7,7 @@ The Python scripts in this directory, particularly `invoke_ai_engine.py` and `ru
 - **`invoke_ai_engine.py`**: By default, this script expects models to be in a `./models_placeholder` directory relative to its own location (`src/Python/models_placeholder/`). This can be overridden using the `--modeldir` command-line argument.
 - **`run_predictor.py`**: This script defaults to looking for models in a `data/models/latest` directory relative to the project root. This can also be overridden using the `--modeldir` argument.
 
-It is crucial that the directory specified by `--modeldir` (or the default locations) contains valid model files (typically `.pkl` files) that are compatible with `predictive/predictor.py` (ArcPredictor). These include models for health prediction, failure prediction, and anomaly detection, along with their corresponding scalers and feature importance metadata, if applicable.
+It is crucial that the directory specified by `--modeldir` (or the default locations) contains valid model files (typically `.pkl` files) that are compatible with `predictive/predictor.py` (ArcPredictor). These include models for health prediction, failure prediction, and anomaly detection, along with their corresponding scalers and feature importance metadata. `invoke_ai_engine.py` exits 2 when the directory lacks any of the nine files: `<type>_model.pkl`, `<type>_scaler.pkl` and `<type>_feature_importance.pkl` for `health_prediction`, `anomaly_detection` and `failure_prediction`.
 
 ## Training Models
 
