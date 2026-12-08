@@ -83,15 +83,19 @@ python invoke_ai_engine.py --servername <name> [options]
 
 #### --remediationoutcomejson
 
+`error_type`, `action` and `success` (a boolean) are required; other fields are allowed, `context` must be an object, and `timestamp` follows the note above. `Start-AIRemediationWorkflow`, with `-EnableRemediationTelemetry` set, sends these top-level fields, with more keys in `context`:
+
 ```json
 {
-  "remediation_id": "REM-001",
-  "original_issue": "high_cpu",
-  "action_taken": "restart_service",
+  "error_type": "ServiceRestartLoop",
+  "action": "REM_RestartService_Generic",
   "success": true,
-  "impact_metrics": {
-    "cpu_usage_before": 0.95,
-    "cpu_usage_after": 0.45
+  "outcome": "Success",
+  "server_name": "SERVER01",
+  "timestamp": "2026-12-08T10:15:30.0000000+00:00",
+  "context": {
+    "severity": "High",
+    "implementation_type": "Manual"
   }
 }
 ```

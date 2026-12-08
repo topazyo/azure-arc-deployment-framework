@@ -198,18 +198,22 @@ Function Start-AIRemediationWorkflow {
         $stdOutPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "ai-remediation-out-$([guid]::NewGuid()).json")
         $stdErrPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "ai-remediation-err-$([guid]::NewGuid()).log")
 
-        $arguments = @(
-            "`"$enginePath`"",
-            "-u",
-            "--servername", "`"$ServerNameResolved`"",
-            "--analysistype", "`"Full`"",
-            "--remediationoutcomejson", "`"$payloadJson`""
-        )
+        # -u is Python's option, so it goes before the script path. The values are passed unquoted and
+        # quoted once for the C runtime's argv rules, so a quote, a space or a trailing backslash stays
+        # inside its argument (AR-17).
+        $argv = @('-u', $enginePath, '--servername', $ServerNameResolved, '--analysistype', 'Full',
+            '--remediationoutcomejson', $payloadJson)
+        if ($AIModelDirectory) { $argv += @('--modeldir', $AIModelDirectory) }
+        if ($AIConfigPath) { $argv += @('--configpath', $AIConfigPath) }
+        if ($RetrainExportPath) { $argv += @('--exportretrainpath', $RetrainExportPath) }
+        if ($ConsumeRetrainQueue) { $argv += '--consumeexportqueue' }
 
-        if ($AIModelDirectory) { $arguments += @("--modeldir", "`"$AIModelDirectory`"") }
-        if ($AIConfigPath) { $arguments += @("--configpath", "`"$AIConfigPath`"") }
-        if ($RetrainExportPath) { $arguments += @("--exportretrainpath", "`"$RetrainExportPath`"") }
-        if ($ConsumeRetrainQueue) { $arguments += "--consumeexportqueue" }
+        try {
+            $arguments = ConvertTo-NativeArgumentString -Argument $argv
+        } catch {
+            Write-ActivityLog "Remediation telemetry skipped; its arguments could not be quoted: $($_.Exception.Message)" -Level "WARNING"
+            return $null
+        }
 
         try {
             $process = Start-Process -FilePath $pythonPath -ArgumentList $arguments -Wait -NoNewWindow -PassThru -RedirectStandardOutput $stdOutPath -RedirectStandardError $stdErrPath -ErrorAction Stop
@@ -238,6 +242,14 @@ Function Start-AIRemediationWorkflow {
             Write-ActivityLog "Failed to parse AI engine response for remediation telemetry. Output: $stdOut" -Level "WARNING"
             return $null
         }
+    }
+
+    # The engine's remediationOutcomeInput schema requires a boolean 'success' (AR-35). Only the
+    # Status 'Success' counts, compared ordinally and ignoring case (the learner's 'outcome' fallback
+    # lowercases). [string] turns $null into '' and a two-item array into 'A B', neither of which is 'Success'.
+    function Get-RemediationSuccessFlag {
+        param([Parameter(Mandatory = $true)][AllowNull()]$Status)
+        return [string]::Equals([string]$Status, 'Success', [System.StringComparison]::OrdinalIgnoreCase)
     }
 
     $workflowStartTime = Get-Date
@@ -330,6 +342,18 @@ Function Start-AIRemediationWorkflow {
     $overallStatus = "Started"
 
     try {
+        # Telemetry quotes the engine's arguments with ConvertTo-NativeArgumentString (AR-17). This file
+        # is dot-sourced on its own as well as loaded by the module, so it loads the helper itself, and a
+        # missing helper stops the workflow here, before any remediation action runs.
+        if ($EnableRemediationTelemetry) {
+            $nativeArgumentHelper = Join-Path $PSScriptRoot '..\utils\ConvertTo-NativeArgumentString.ps1'
+            if (-not (Test-Path -LiteralPath $nativeArgumentHelper -PathType Leaf)) {
+                Write-ActivityLog "Remediation telemetry needs '$nativeArgumentHelper', which was not found." -Level "ERROR"
+                throw "Dependency script missing."
+            }
+            . $nativeArgumentHelper
+        }
+
         # --- Step 1: Load AI Model (if specified) ---
         if (-not [string]::IsNullOrWhiteSpace($AIModelNameOrPath)) {
             Write-ActivityLog "Step 1: Loading AI Model from '$AIModelNameOrPath' with Type '$AIModelType'."
@@ -522,6 +546,7 @@ Function Start-AIRemediationWorkflow {
                                 error_type = if ($recAction.RecommendationId) { $recAction.RecommendationId } else { "UnknownError" }
                                 action = $actionPlan.RemediationActionId
                                 outcome = $actionResult.Status
+                                success = Get-RemediationSuccessFlag -Status $actionResult.Status
                                 context = @{
                                     recommendation_title = $recAction.Title
                                     severity = $recAction.Severity
@@ -597,6 +622,7 @@ Function Start-AIRemediationWorkflow {
                             error_type = $sourceId
                             action = $actionPlan.RemediationActionId
                             outcome = $actionResult.Status
+                            success = Get-RemediationSuccessFlag -Status $actionResult.Status
                             context = @{
                                 recommendation_title = $titleForLog
                                 severity = $actionPlan.Impact
