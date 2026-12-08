@@ -183,7 +183,7 @@ def parse_telemetry_payload(args, emit_structured_error):
             'telemetryDataInput'
         )
     except SchemaUnavailableError as error:
-        # Unlike this CLI's other errors (stdout, rc 0), a schema that cannot
+        # Unlike emit_structured_error (stdout, rc 0), a schema that cannot
         # be loaded stops with the configuration exit code (AR-62).
         emit_error(
             error_type=ErrorCategory.CONFIGURATION,

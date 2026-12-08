@@ -76,7 +76,7 @@ def assert_schema_unavailable(exc: pytest.ExceptionInfo) -> None:
 
 
 class TestValidateConfigFailClosed:
-    """validate_config: an explicit schema_path=None is the only way to skip the schema."""
+    """validate_config: schema_path=None skips the schema; a schema path that cannot be loaded stops."""
 
     CONFIG = {"aiComponents": {"x": 1}}  # passes the required-key stage, fails the real ai_config schema
 
@@ -158,7 +158,7 @@ class TestCliContractsLoaderFailClosed:
 
 
 class TestCallersFailClosed:
-    """The three CLI callers stop with ExitCode.CONFIG_ERROR and never run on unvalidated input."""
+    """The three CLI callers stop with ExitCode.CONFIG_ERROR before the payload reaches the engine or predictor."""
 
     @pytest.fixture
     def models(self, tmp_path):
@@ -255,7 +255,7 @@ class TestDocumentedExitCode:
 
 
 class TestExitSitesUseConstants:
-    """Every exit code in src/Python is an ExitCode member, never a literal (card: 'no literals')."""
+    """The exit arguments this scan finds in src/Python name an ExitCode member (card: 'no literals')."""
 
     EXIT_CALLS = {"exit", "_exit", "quit"}
     PASS_THROUGH = {("Python/common/resilience.py", "exit_code")}  # emit_error's own sys.exit(exit_code)
