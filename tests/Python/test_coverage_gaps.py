@@ -505,6 +505,7 @@ from Python.common.resilience import (  # noqa: E402
     retry_with_backoff,
     TransientException,
 )
+import Python.common.resilience as resilience  # noqa: E402
 
 
 class TestResilienceEdgeCases:
@@ -533,8 +534,9 @@ class TestResilienceEdgeCases:
         assert result is False
 
     def test_validate_model_directory_valid_dir_returns_true(self, tmp_path):
-        """Valid, non-empty directory returns True."""
-        (tmp_path / "model.pkl").write_text("dummy")
+        """A directory holding every required model artifact returns True."""
+        for name in resilience.REQUIRED_MODEL_ARTIFACTS:
+            (tmp_path / name).write_text("dummy")
         result = validate_model_directory(str(tmp_path), exit_on_error=False)
         assert result is True
 

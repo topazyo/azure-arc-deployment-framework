@@ -63,7 +63,8 @@ def write(tmp_path: Path, name: str, data: bytes) -> Path:
 def models(tmp_path):
     folder = tmp_path / "models"
     folder.mkdir()
-    (folder / "model.pkl").write_text("dummy")  # so the model-dir checks pass
+    for name in resilience.REQUIRED_MODEL_ARTIFACTS:  # so the model-dir checks pass
+        (folder / name).write_text("dummy")
     return folder
 
 
@@ -268,8 +269,8 @@ class TestErrorSitesPassCorrelationId:
         helper_sites = [(f"resilience.py:{node.lineno}", name, node)
                         for name, node in self.calls(helpers, self.HELPERS) if name == "emit_error"]
         counts = Counter(name for _, name, _ in engine_sites + helper_sites)
-        # Floor = the sites at this card's head: 10 engine + 8 helper emit_error calls, one of each other call.
-        assert counts["emit_error"] >= 18
+        # Floor = the sites at PR-59's head: 11 engine + 9 helper emit_error calls, one of each other call.
+        assert counts["emit_error"] >= 20
         assert counts["create_error_response"] >= 1
         assert counts["validate_config"] >= 1
         assert counts["validate_model_directory"] >= 1
