@@ -57,6 +57,12 @@ function Test-ModelDirectoryTrust {
 
     $readFailure = "The access control list of AI model directory '$resolved' or of an item in it could not be read; the models were not loaded."
     try {
+        # A drive letter mapped to a share reports the server's ACL, as a UNC path would, so it is refused
+        # (DriveType Network on pwsh 7 and 5.1; a subst drive reports Fixed). A failed lookup lands in the catch.
+        if ([System.IO.DriveInfo]::new($resolved.Substring(0, 3)).DriveType -eq [System.IO.DriveType]::Network) {
+            return [pscustomobject]@{ Status = 'Refused'; Path = $resolved
+                Reason = "AI model directory '$resolved' is on a network drive; keep the models on a local drive." }
+        }
         if (-not [System.IO.Directory]::Exists($resolved)) {
             return [pscustomobject]@{ Status = 'Missing'; Path = $resolved; Reason = '' }
         }

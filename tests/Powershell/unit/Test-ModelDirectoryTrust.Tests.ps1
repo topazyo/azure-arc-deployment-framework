@@ -102,11 +102,12 @@ Describe 'Test-ModelDirectoryTrust' {
     BeforeAll {
         . $script:HelperPath
         # Get-Acl returns the SDDL mapped to the path, else the good default; a path in AclThrow throws,
-        # a path in AclNothing writes an error and returns nothing.
+        # a path in AclNothing writes an error and returns nothing, a path in AclSilent returns nothing.
         Mock Get-Acl {
             $key = [string]@($LiteralPath)[0]
             if ($script:AclThrow -contains $key) { throw 'pr66 acl boom' }
             if ($script:AclNothing -contains $key) { Write-Error 'pr66 acl unreadable'; return }
+            if ($script:AclSilent -contains $key) { return }
             $sddl = $script:AclMap[$key]
             if (-not $sddl) { $sddl = $script:Good }
             New-TestSecurity -Sddl $sddl -File:([System.IO.File]::Exists($key))
@@ -116,6 +117,7 @@ Describe 'Test-ModelDirectoryTrust' {
         $script:AclMap = @{}
         $script:AclThrow = @()
         $script:AclNothing = @()
+        $script:AclSilent = @()
     }
 
     Context 'accepts' {
@@ -363,11 +365,12 @@ Describe 'Test-ModelDirectoryTrust' {
         }
 
         It 'refuses when Get-Acl returns nothing<Note>' -ForEach @(
-            @{ Note = ''; Preference = 'Continue' }
-            @{ Note = ' under $ErrorActionPreference SilentlyContinue'; Preference = 'SilentlyContinue' }
+            @{ Note = ''; Preference = 'Continue'; Silent = $false }
+            @{ Note = ' under $ErrorActionPreference SilentlyContinue'; Preference = 'SilentlyContinue'; Silent = $false }
+            @{ Note = ' and writes no error'; Preference = 'Continue'; Silent = $true }
         ) {
-            $t = New-ModelTree -Name ('r14-' + $Preference)
-            $script:AclNothing = @($t.Dir)
+            $t = New-ModelTree -Name ('r14-' + $Preference + $Silent)
+            if ($Silent) { $script:AclSilent = @($t.Dir) } else { $script:AclNothing = @($t.Dir) }
             $saved = $ErrorActionPreference
             try {
                 $ErrorActionPreference = $Preference
@@ -409,6 +412,24 @@ Describe 'Test-ModelDirectoryTrust' {
             finally { Pop-Location }
             $v.Status | Should -BeExactly 'Refused'
             $v.Reason | Should -BeLike '*is not a plain local path*'
+            Should -Invoke Get-Acl -Times 0 -Exactly
+        }
+
+        It 'refuses a directory on a drive letter mapped to a network share' {
+            $t = New-ModelTree -Name 'r16-mapped'
+            $drive = Split-Path -Path $t.Root -Qualifier
+            $share = '\\localhost\' + $drive.Substring(0, 1) + '$' + $t.Root.Substring(2)
+            $used = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1) })
+            $letter = @(90..68 | ForEach-Object { [string][char]$_ } | Where-Object { $used -notcontains $_ })[0]
+            $null = & net.exe use "${letter}:" $share /persistent:no
+            try {
+                [System.IO.DriveInfo]::new("${letter}:\").DriveType | Should -Be ([System.IO.DriveType]::Network) -Because 'the row needs a mapped network drive'
+                [System.IO.Directory]::Exists("${letter}:\models") | Should -BeTrue
+                $v = Test-ModelDirectoryTrust -Path "${letter}:\models"
+            }
+            finally { $null = & net.exe use "${letter}:" /delete /y }
+            $v.Status | Should -BeExactly 'Refused'
+            $v.Reason | Should -BeLike '*is on a network drive*'
             Should -Invoke Get-Acl -Times 0 -Exactly
         }
 
@@ -651,7 +672,7 @@ Describe 'Get-PredictiveInsights: model directory trust' {
     }
 }
 
-Describe 'Get-PredictiveInsights: a refusal cannot be silenced' {
+Describe 'Get-PredictiveInsights: a silenced refusal still starts no engine' {
     BeforeAll {
         $script:ChildScript = Join-Path $TestDrive 'gpi-child.ps1'
         Set-Content -LiteralPath $script:ChildScript -Encoding ascii -Value @'

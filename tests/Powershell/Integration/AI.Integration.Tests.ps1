@@ -226,7 +226,7 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
                 if (-not $script:UseMockIntegration) { return } else { $script:IntegrationSkipReason = $null }
             }
             # Premise (PR-66): the model directory directly under TEMP passes the ACL check on this host, or
-            # every row below would be refused before the engine starts. The reason names the principal.
+            # the rows below that run the engine on it would be refused. The reason names the principal.
             if (Test-Path -LiteralPath $Global:TempModelDir -PathType Container) {
                 $trust = Test-ModelDirectoryTrust -Path $Global:TempModelDir
                 if ($trust.Status -cne 'Trusted') { throw "PR-66 premise: the TEMP model directory is $($trust.Status): $($trust.Reason)" }

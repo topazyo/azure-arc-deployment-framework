@@ -31,7 +31,8 @@ by Administrators, SYSTEM, TrustedInstaller or the current user; no other princi
 aside) may write data, add files or folders, change permissions or take ownership there; none is a
 junction, symbolic link or other reparse point; and every one of their ACLs can be read. There, a
 path that is not a plain local path (drive-relative, starting with \ or /, holding a ':' after the drive
-letter or a control character) is refused as well, so a UNC path is refused. On Windows,
+letter or a control character) is refused as well, so a UNC path is refused, and so is a path on a
+drive letter mapped to a network share. On Windows,
 -AIModelDirectory reaches the engine as the full path that was checked, and the default directory
 is passed only when it exists.
 
