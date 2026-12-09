@@ -64,6 +64,9 @@ Describe 'Get-PredictiveInsights -ServerData: the argument Python receives' {
     }
 
     It 'sends --serverdatajson after --modeldir and --configpath' {
+        # A model directory that exists is checked first and could be refused (PR-66); a missing one is
+        # passed as its full path, the same string here. This row needs C:\m to be absent.
+        Test-Path -LiteralPath 'C:\m' | Should -BeFalse
         $r = Get-PredictiveInsights -ServerData @{ cpu_usage = 0.75 } -AIModelDirectory 'C:\m' -AIConfigPath 'C:\c.json' `
             -CorrelationId 'cid-s1b' @common
         Format-Argv $r.argv | Should -BeExactly (Format-Argv @(
@@ -324,6 +327,10 @@ Describe 'Get-PredictiveInsights -ServerData: the real engine' -Tag 'PythonEngin
         $setupLog = Join-Path $TestDrive 'setup-models.log'
         & $script:Python $setup $script:Models $script:AIConfig *> $setupLog
         if ($LASTEXITCODE -ne 0) { throw "Building the dummy models failed with exit code $LASTEXITCODE; see $setupLog." }
+        # Premise (PR-66): the model directory under TestDrive passes the ACL check on this host. The
+        # reason names the path and the principal when it does not.
+        $trust = InModuleScope $script:ModuleName -Parameters @{ Dir = $script:Models } { param($Dir) Test-ModelDirectoryTrust -Path $Dir }
+        if ($trust.Status -cne 'Trusted') { throw "PR-66 premise: the TestDrive model directory is $($trust.Status): $($trust.Reason)" }
     }
 
     It 'returns insights from the real engine for ServerData without server_name_id' {

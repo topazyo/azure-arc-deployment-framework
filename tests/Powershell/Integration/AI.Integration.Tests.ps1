@@ -112,9 +112,11 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
             Write-Error "Get-PredictiveInsights.ps1 not found at $($Global:GetPredictiveInsightsFunctionPath)"
         } else {
             . $Global:GetPredictiveInsightsFunctionPath # Source the function AFTER it has been modified to include new params
-            # The module loads utils/ itself; dot-sourced, the argument and executable helpers must be loaded here.
+            # The module loads utils/ itself; dot-sourced, the argument, executable and model-directory
+            # helpers must be loaded here.
             . (Join-Path (Split-Path -Parent $Global:GetPredictiveInsightsFunctionPath) '..\utils\ConvertTo-NativeArgumentString.ps1')
             . (Join-Path (Split-Path -Parent $Global:GetPredictiveInsightsFunctionPath) '..\utils\Resolve-NativeExecutable.ps1')
+            . (Join-Path (Split-Path -Parent $Global:GetPredictiveInsightsFunctionPath) '..\utils\Test-ModelDirectoryTrust.ps1')
         }
 
         if (-not (Test-Path $Global:ConfigFilePath)) {
@@ -222,6 +224,12 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
             if (-not $Global:ModelSetupSucceeded -or -not (Test-Path $Global:TempModelDir) -or -not (Get-ChildItem $Global:TempModelDir -ErrorAction SilentlyContinue)) {
                 $script:IntegrationSkipReason = "Dummy models were not set up in $($Global:TempModelDir) (missing Python dependencies like pandas?). Skipping tests requiring real engine."
                 if (-not $script:UseMockIntegration) { return } else { $script:IntegrationSkipReason = $null }
+            }
+            # Premise (PR-66): the model directory directly under TEMP passes the ACL check on this host, or
+            # every row below would be refused before the engine starts. The reason names the principal.
+            if (Test-Path -LiteralPath $Global:TempModelDir -PathType Container) {
+                $trust = Test-ModelDirectoryTrust -Path $Global:TempModelDir
+                if ($trust.Status -cne 'Trusted') { throw "PR-66 premise: the TEMP model directory is $($trust.Status): $($trust.Reason)" }
             }
         }
 
