@@ -234,10 +234,9 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot 'action-ran.txt') -Value 'ran'
             @($Run.Log | Where-Object { $_.Contains($Text) }).Count
         }
 
-        # A working interpreter, for the status every refusal row must match.
-        $control = Invoke-GuardWorkflow -Exe $script:Python
-        if (@($control.Result.RemediationTelemetryResponses).Count -ne 1) { throw 'control run with python.exe returned no telemetry response' }
-        $script:ControlStatus = $control.Result.OverallStatus
+        # A working interpreter, for the status every refusal row must match; the first It checks this run.
+        $script:Control = Invoke-GuardWorkflow -Exe $script:Python
+        $script:ControlStatus = $script:Control.Result.OverallStatus
     }
 
     BeforeEach {
@@ -245,6 +244,12 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot 'action-ran.txt') -Value 'ran'
         Remove-Item -LiteralPath $script:Marker, $script:ActionRan -ErrorAction SilentlyContinue
     }
     AfterEach { Restore-GuardEnvironment }
+
+    It 'sends telemetry through a python.exe interpreter (the control the refusal rows compare with)' {
+        @($script:Control.Result.RemediationTelemetryResponses).Count | Should -Be 1
+        @($script:Control.Log | Where-Object { $_.Contains('Remediation telemetry skipped;') }).Count | Should -Be 0
+        $script:ControlStatus | Should -Not -BeNullOrEmpty
+    }
 
     It 'refuses <Case> before Start-Process and still runs the action' -ForEach @(
         @{ Case = 'python.bat'; Mode = 'Path'; Folder = 'bin'; Leaf = 'python.bat'; Tail = @(); Kind = 'is a batch file' }
