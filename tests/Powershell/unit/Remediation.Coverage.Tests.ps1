@@ -631,7 +631,7 @@ Describe 'Start-RemediationAction.ps1 Coverage' {
         $result.Status | Should -Be 'FailedInvalidInput'
     }
 
-    It 'returns Failed when Script type TargetScriptPath does not exist' {
+    It 'refuses a Script action (PR-49)' {
         $action = [PSCustomObject]@{
             RemediationActionId    = 'REM_Script'
             Title                  = 'Test Script Action'
@@ -641,10 +641,12 @@ Describe 'Start-RemediationAction.ps1 Coverage' {
         }
         $result = Start-RemediationAction -ApprovedAction $action -LogPath "$TestDrive\rem.log"
         $result.Status | Should -Be 'Failed'
+        $result.PolicyRefusal | Should -BeExactly 'ScriptDisabled'
     }
 
-    It 'executes Function type and returns Success when function exists' {
-        function global:Test-RemAction { param() 'done' }
+    It 'refuses a Function action whose function exists (PR-49)' {
+        $script:RemActionCalls = 0
+        function global:Test-RemAction { param() $script:RemActionCalls++; 'done' }
         $action = [PSCustomObject]@{
             RemediationActionId    = 'REM_Func'
             Title                  = 'Test Function Action'
@@ -653,11 +655,13 @@ Describe 'Start-RemediationAction.ps1 Coverage' {
             ResolvedParameters     = @{}
         }
         $result = Start-RemediationAction -ApprovedAction $action -LogPath "$TestDrive\rem.log"
-        $result.Status | Should -BeIn @('Success', 'SuccessWithErrors')
         Remove-Item Function:global:Test-RemAction -ErrorAction SilentlyContinue
+        $result.Status | Should -Be 'Failed'
+        $result.PolicyRefusal | Should -BeExactly 'FunctionDisabled'
+        $script:RemActionCalls | Should -Be 0
     }
 
-    It 'returns Failed when Function type target function is missing' {
+    It 'refuses a Function action whose function is missing (PR-49)' {
         $action = [PSCustomObject]@{
             RemediationActionId    = 'REM_MissingFunc'
             Title                  = 'Missing Function'
@@ -667,9 +671,10 @@ Describe 'Start-RemediationAction.ps1 Coverage' {
         }
         $result = Start-RemediationAction -ApprovedAction $action -LogPath "$TestDrive\rem.log"
         $result.Status | Should -Be 'Failed'
+        $result.PolicyRefusal | Should -BeExactly 'FunctionDisabled'
     }
 
-    It 'performs backup when BackupStateBeforeExecution=true and script not available' {
+    It 'refuses the action when a backup is requested without items' {
         $action = [PSCustomObject]@{
             RemediationActionId    = 'REM_Backup'
             Title                  = 'Backup Test'
@@ -681,7 +686,10 @@ Describe 'Start-RemediationAction.ps1 Coverage' {
             -BackupStateBeforeExecution $true `
             -BackupPath "$TestDrive\backup" `
             -LogPath "$TestDrive\rem.log"
+        $result.Status | Should -Be 'Failed'
+        $result.PolicyRefusal | Should -BeExactly 'BackupItemsMissing'
         $result.BackupPerformed | Should -Be $true
+        $result.BackupSuccessful | Should -Be $false
     }
 }
 
@@ -742,8 +750,7 @@ Describe 'Test-RemediationResult.ps1 additional branch coverage' {
         ($result.ValidationStepResults | Where-Object { $_.Status -eq 'NotImplemented' }) | Should -Not -BeNullOrEmpty
     }
 
-    It 'handles ScriptExecutionCheck when script not found' {
-        Mock Test-Path { $false } -ParameterFilter { $Path -like '*.ps1' -and $Path -notlike '*Parent*' }
+    It 'refuses a ScriptExecutionCheck whose script is missing (PR-49)' {
         $steps = @([PSCustomObject]@{
             ValidationStepId = 'VS-SCR'
             ValidationType   = 'ScriptExecutionCheck'
@@ -753,11 +760,13 @@ Describe 'Test-RemediationResult.ps1 additional branch coverage' {
         })
         $result = Test-RemediationResult -ValidationSteps $steps -LogPath "$TestDrive\t.log"
         $result.OverallValidationStatus | Should -Be 'Failed'
+        $result.ValidationStepResults[0].ActualResult | Should -BeExactly 'RefusedByPolicy'
     }
 
-    It 'handles ScriptExecutionCheck with a real TestDrive script' {
+    It 'refuses a ScriptExecutionCheck whose script exists, without running it (PR-49)' {
         $scriptPath = "$TestDrive\validate.ps1"
-        Set-Content -Path $scriptPath -Value '$true'
+        $marker = "$TestDrive\validate.ran"
+        Set-Content -Path $scriptPath -Value "[System.IO.File]::WriteAllText('$marker', 'x'); `$true"
         $steps = @([PSCustomObject]@{
             ValidationStepId = 'VS-SCR2'
             ValidationType   = 'ScriptExecutionCheck'
@@ -766,10 +775,12 @@ Describe 'Test-RemediationResult.ps1 additional branch coverage' {
             ExpectedResult   = '$true'
         })
         $result = Test-RemediationResult -ValidationSteps $steps -LogPath "$TestDrive\t.log"
-        $result | Should -Not -BeNullOrEmpty
+        $result.ValidationStepResults[0].ActualResult | Should -BeExactly 'RefusedByPolicy'
+        # Test-Path is mocked to $true in this Describe, so the marker is checked with .NET.
+        [System.IO.File]::Exists($marker) | Should -BeFalse
     }
 
-    It 'handles FunctionCall when function not found' {
+    It 'refuses a FunctionCall whose function is missing (PR-49)' {
         $steps = @([PSCustomObject]@{
             ValidationStepId = 'VS-FC'
             ValidationType   = 'FunctionCall'
@@ -779,10 +790,12 @@ Describe 'Test-RemediationResult.ps1 additional branch coverage' {
         })
         $result = Test-RemediationResult -ValidationSteps $steps -LogPath "$TestDrive\t.log"
         $result.OverallValidationStatus | Should -Be 'Failed'
+        $result.ValidationStepResults[0].ActualResult | Should -BeExactly 'RefusedByPolicy'
     }
 
-    It 'handles FunctionCall with an existing function' {
-        Set-Item 'Function:global:Get-TestRemediationDummy' -Value { $true }
+    It 'refuses a FunctionCall whose function exists, without calling it (PR-49)' {
+        $script:DummyCalls = 0
+        Set-Item 'Function:global:Get-TestRemediationDummy' -Value { $script:DummyCalls++; $true }
         $steps = @([PSCustomObject]@{
             ValidationStepId = 'VS-FC2'
             ValidationType   = 'FunctionCall'
@@ -791,7 +804,9 @@ Describe 'Test-RemediationResult.ps1 additional branch coverage' {
             ExpectedResult   = '$true'
         })
         $result = Test-RemediationResult -ValidationSteps $steps -LogPath "$TestDrive\t.log"
-        $result | Should -Not -BeNullOrEmpty
+        Remove-Item 'Function:global:Get-TestRemediationDummy' -ErrorAction SilentlyContinue
+        $result.ValidationStepResults[0].ActualResult | Should -BeExactly 'RefusedByPolicy'
+        $script:DummyCalls | Should -Be 0
     }
 
     It 'returns Failed overall when one step fails and rest succeed' {
@@ -928,9 +943,9 @@ Describe 'Invoke-TroubleshootingAnalysis.ps1 additional branch coverage' {
 }
 
 # ---------------------------------------------------------------------------
-# Extra: Test-RemediationResult Test-ExpectedOutcome branch coverage
+# Extra: Test-RemediationResult outcome branch coverage
 # ---------------------------------------------------------------------------
-Describe 'Test-RemediationResult Test-ExpectedOutcome branches' {
+Describe 'Test-RemediationResult outcome branches' {
     BeforeAll {
         . (Join-Path $script:SrcRoot 'remediation\Test-RemediationResult.ps1')
     }
@@ -969,72 +984,15 @@ Describe 'Test-RemediationResult Test-ExpectedOutcome branches' {
         $result.OverallValidationStatus | Should -Be 'Failed'
     }
 
-    It 'ScriptExecutionCheck: Contains pattern succeeds when output contains expected text' {
-        $scriptPath = "$TestDrive\validate_contains.ps1"
-        Set-Content -Path $scriptPath -Value 'Write-Output "Service is Running"'
-        $steps = @([PSCustomObject]@{
-            ValidationStepId = 'VS-CONT'
-            ValidationType   = 'ScriptExecutionCheck'
-            ValidationTarget = $scriptPath
-            Description      = 'Check output contains Running'
-            ExpectedResult   = 'Contains "Running"'
-        })
-        $result = Test-RemediationResult -ValidationSteps $steps -LogPath "$TestDrive\cont.log"
-        $result.OverallValidationStatus | Should -Be 'Success'
-    }
-
-    It 'ScriptExecutionCheck: Regex pattern succeeds when output matches regex' {
-        $scriptPath = "$TestDrive\validate_regex.ps1"
-        Set-Content -Path $scriptPath -Value 'Write-Output "Status: 0"'
-        $steps = @([PSCustomObject]@{
-            ValidationStepId = 'VS-REGEX'
-            ValidationType   = 'ScriptExecutionCheck'
-            ValidationTarget = $scriptPath
-            Description      = 'Check output matches status regex'
-            ExpectedResult   = 'Regex :Status:\s+\d+'
-        })
-        $result = Test-RemediationResult -ValidationSteps $steps -LogPath "$TestDrive\regex.log"
-        $result.OverallValidationStatus | Should -Be 'Success'
-    }
-
-    It 'ScriptExecutionCheck: exact string match succeeds when output equals expected' {
-        $scriptPath = "$TestDrive\validate_exact.ps1"
-        Set-Content -Path $scriptPath -Value 'Write-Output "healthy"'
-        $steps = @([PSCustomObject]@{
-            ValidationStepId = 'VS-EXACT'
-            ValidationType   = 'ScriptExecutionCheck'
-            ValidationTarget = $scriptPath
-            Description      = 'Check exact output'
-            ExpectedResult   = 'healthy'
-        })
-        $result = Test-RemediationResult -ValidationSteps $steps -LogPath "$TestDrive\exact.log"
-        $result | Should -Not -BeNullOrEmpty
-    }
-
-    It 'ScriptExecutionCheck: empty ExpectedResult succeeds when script has no errors' {
-        $scriptPath = "$TestDrive\validate_empty.ps1"
-        Set-Content -Path $scriptPath -Value 'Write-Output "done"'
-        $steps = @([PSCustomObject]@{
-            ValidationStepId = 'VS-EMPTY'
-            ValidationType   = 'ScriptExecutionCheck'
-            ValidationTarget = $scriptPath
-            Description      = 'Check no errors'
-            ExpectedResult   = ''
-        })
-        $result = Test-RemediationResult -ValidationSteps $steps -LogPath "$TestDrive\empty.log"
-        $result | Should -Not -BeNullOrEmpty
-    }
-
-    It 'returns PartialSuccessRequiresAttention when mix of Success and ManualCheck steps' {
-        $scriptPath = "$TestDrive\validate_mix.ps1"
-        Set-Content -Path $scriptPath -Value 'Write-Output "ok"'
+    It 'returns RequiresManualActionOrNotImplemented when a passing check sits beside a ManualCheck step' {
+        Mock Get-Service { [PSCustomObject]@{ Status = 'Running'; DisplayName = 'himds' } }
         $steps = @(
             [PSCustomObject]@{
                 ValidationStepId = 'VS-MIX1'
-                ValidationType   = 'ScriptExecutionCheck'
-                ValidationTarget = $scriptPath
-                Description      = 'Script check passes'
-                ExpectedResult   = 'ok'
+                ValidationType   = 'ServiceStateCheck'
+                ValidationTarget = 'himds'
+                Description      = 'Service check passes'
+                ExpectedResult   = 'Running'
             },
             [PSCustomObject]@{
                 ValidationStepId = 'VS-MIX2'
@@ -1045,7 +1003,9 @@ Describe 'Test-RemediationResult Test-ExpectedOutcome branches' {
             }
         )
         $result = Test-RemediationResult -ValidationSteps $steps -LogPath "$TestDrive\mix.log"
-        $result.OverallValidationStatus | Should -BeIn @('PartialSuccessRequiresAttention', 'RequiresManualActionOrNotImplemented')
+        $result.OverallValidationStatus | Should -BeExactly 'RequiresManualActionOrNotImplemented'
+        $result.ValidationStepResults[0].Status | Should -BeExactly 'Success'
+        Should -Invoke Get-Service -Times 1 -Exactly
     }
 }
 
