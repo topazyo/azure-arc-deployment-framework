@@ -324,7 +324,6 @@ function Get-PredictiveInsights {
         $modelDirectory = if ($modelDirectoryGiven) { $AIModelDirectory } else {
             [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($aiEngineScript), 'models_placeholder')
         }
-        $modelDirectoryTrust = $null
         $modelDirectoryTrust = Test-ModelDirectoryTrust -Path $modelDirectory
         $trustStatus = ''
         $trustPath = ''

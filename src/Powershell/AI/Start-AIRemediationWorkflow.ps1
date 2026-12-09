@@ -209,7 +209,6 @@ Function Start-AIRemediationWorkflow {
         $modelDirectory = if ($modelDirectoryGiven) { $AIModelDirectory } else {
             [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($enginePath), 'models_placeholder')
         }
-        $modelDirectoryTrust = $null
         $modelDirectoryTrust = Test-ModelDirectoryTrust -Path $modelDirectory
         $trustStatus = ''
         $trustPath = ''

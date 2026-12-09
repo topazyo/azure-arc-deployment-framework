@@ -454,13 +454,15 @@ Describe 'Test-ModelDirectoryTrust' {
             @{ Case = 'U+0085'; Code = 0x85 }
             @{ Case = 'U+009F'; Code = 0x9F }
         ) {
+            # Booleans only: a failure message that quoted the path or reason would carry the control
+            # character, which the result XML writer refuses (PR-117, PR-66 record@dbe89d8).
             $t = New-ModelTree -Name ('r19-' + $Code)
             $control = [string][char]$Code
             $v = Test-ModelDirectoryTrust -Path ($t.Dir + $control)
-            $v.Status | Should -BeExactly 'Refused'
-            $v.Path | Should -BeNullOrEmpty
-            $v.Reason | Should -BeLike '*contains a control character*'
-            $v.Reason.Contains($control) | Should -BeFalse
+            [string]::Equals([string]$v.Status, 'Refused', [System.StringComparison]::Ordinal) | Should -BeTrue
+            [string]::IsNullOrEmpty([string]$v.Path) | Should -BeTrue
+            ([string]$v.Reason -like '*contains a control character*') | Should -BeTrue
+            ([string]$v.Reason).Contains($control) | Should -BeFalse
             Should -Invoke Get-Acl -Times 0 -Exactly
         }
 
