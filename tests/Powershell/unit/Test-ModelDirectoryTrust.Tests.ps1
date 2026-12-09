@@ -524,11 +524,13 @@ Describe 'Test-ModelDirectoryTrust on real ACLs' {
         $v.Reason | Should -BeLike "*'$($script:RealBad)' can be written by S-1-5-32-545*"
     }
 
-    It 'trusts a fresh TestDrive directory (premise for the real-engine rows on this host)' {
-        $dir = Join-Path $TestDrive 'real-fresh\models'
-        [void][System.IO.Directory]::CreateDirectory($dir)
+    It 'trusts a directory inside a folder only the current user, SYSTEM and Administrators can write' {
+        # The real-engine rows build their model directory the same way (CI's sandbox TEMP grants Users write).
+        . (Join-Path $PSScriptRoot '..\_support\New-TrustedModelDirectory.ps1')
+        $dir = New-TrustedModelDirectory -Container (Join-Path $TestDrive 'real-hardened')
+        [System.IO.File]::WriteAllText((Join-Path $dir 'h.pkl'), 'x')
         $v = Test-ModelDirectoryTrust -Path $dir
-        $v.Status | Should -BeExactly 'Trusted' -Because "the TestDrive ACL decides the real-engine rows: $($v.Reason)"
+        $v.Status | Should -BeExactly 'Trusted' -Because $v.Reason
     }
 
     It 'refuses a directory whose model files cannot be listed' {

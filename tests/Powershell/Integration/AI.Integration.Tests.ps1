@@ -9,7 +9,8 @@ if (-not (Get-Module -Name Pester)) {
 $Global:PythonExePath = $null
 $Global:PythonAIScriptPath = $null
 $Global:GetPredictiveInsightsFunctionPath = $null
-$Global:TempModelDir = Join-Path $env:TEMP "ps_integration_models_$(New-Guid)"
+# Inside a container folder that New-TrustedModelDirectory hardens (PR-66 model-directory check).
+$Global:TempModelDir = Join-Path $env:TEMP "ps_integration_$(New-Guid)\models"
 $Global:ConfigFilePath = $null # Will be set in BeforeAll
 $Global:SetupModelsScriptPath = $null # Will be set in BeforeAll
 $Global:ModelSetupSucceeded = $true
@@ -26,10 +27,11 @@ if (-not (Get-Command -Name Skip-Pending -ErrorAction SilentlyContinue)) {
 
 Describe "Get-PredictiveInsights - Python Integration Tests" {
     BeforeAll {
+        . (Join-Path $PSScriptRoot '..\_support\New-TrustedModelDirectory.ps1')
         if ($script:UseMockIntegration) {
             # In mock mode we don't require real Python; create a placeholder model directory so path validations pass.
             if (-not (Test-Path $Global:TempModelDir)) {
-                New-Item -ItemType Directory -Path $Global:TempModelDir -Force | Out-Null
+                $null = New-TrustedModelDirectory -Container (Split-Path -Parent $Global:TempModelDir)
             }
             # 'python' is mocked in BeforeEach. Discovery below replaces it with a real
             # interpreter's path when one is found; that path is probed for real.
@@ -126,7 +128,7 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
         # Setup dummy models by calling the Python helper script unless mock mode is enabled
         if (-not $script:UseMockIntegration) {
             if ($Global:PythonExePath -and (Test-Path $Global:SetupModelsScriptPath) -and (Test-Path $Global:ConfigFilePath)) {
-                New-Item -ItemType Directory -Path $Global:TempModelDir -Force | Out-Null
+                $null = New-TrustedModelDirectory -Container (Split-Path -Parent $Global:TempModelDir)
                 Write-Information "Setting up dummy models in $($Global:TempModelDir)..."
                 $arguments = @(
                     "`"$($Global:SetupModelsScriptPath)`"",
@@ -199,9 +201,10 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
     }
 
     AfterAll {
-        if (Test-Path $Global:TempModelDir) {
-            Write-Information "Cleaning up temporary model directory: $($Global:TempModelDir)"
-            Remove-Item -Recurse -Force $Global:TempModelDir -ErrorAction SilentlyContinue
+        $modelContainer = Split-Path -Parent $Global:TempModelDir
+        if (Test-Path -LiteralPath $modelContainer) {
+            Write-Information "Cleaning up temporary model directory: $modelContainer"
+            Remove-Item -LiteralPath $modelContainer -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 

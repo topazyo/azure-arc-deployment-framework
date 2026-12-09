@@ -341,8 +341,10 @@ Describe 'Start-AIRemediationWorkflow remediation telemetry' {
         # Needs the packages in requirements.txt (CI's Pester job installs them). The record and
         # proof workflows install none, so they exclude this tag.
         BeforeAll {
-            $script:Models = Join-Path $TestDrive 'real models'
-            New-Item -ItemType Directory -Path $script:Models -Force | Out-Null
+            # The model directory sits in a folder only the current user, SYSTEM and Administrators can write,
+            # so that it passes the PR-66 check on hosts whose TEMP grants Users write access (CI's sandbox).
+            . (Join-Path $script:RepoRoot 'tests\Powershell\_support\New-TrustedModelDirectory.ps1')
+            $script:Models = New-TrustedModelDirectory -Container (Join-Path $TestDrive 'trusted') -Leaf 'real models'
             $script:AIConfig = Join-Path $script:RepoRoot 'src\config\ai_config.json'
             $setup = Join-Path $script:RepoRoot 'tests\Python\helpers\setup_dummy_models_for_ps_integration.py'
             $setupLog = Join-Path $TestDrive 'setup-models.log'
