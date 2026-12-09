@@ -264,6 +264,7 @@ Describe 'Start-RemediationAction: the allowlist file' {
         @{ Label = 'a case-only duplicate entry key'; Json = '{"schemaVersion":1,"executables":{"REM_T":{"file":"whoami.exe","arguments":[]},"rem_t":{"file":"whoami.exe","arguments":[]}}}' }
         # ConvertFrom-Json accepts the following on both editions or on PowerShell 7 (probe 6); the raw-text check refuses them.
         @{ Label = 'an unquoted duplicate entry key'; Json = '{"schemaVersion":1,"executables":{"REM_T":{"file":"whoami.exe","arguments":[]},REM_T:{"file":"whoami.exe","arguments":["/user"]}}}' }
+        @{ Label = 'an unquoted numeric duplicate key'; Json = '{"schemaVersion":1,"executables":{"123":{"file":"whoami.exe","arguments":[]},123:{"file":"whoami.exe","arguments":["/user"]}}}' }
         @{ Label = 'a single-quoted key'; Json = '{"schemaVersion":1,"executables":{''REM_T'':{"file":"whoami.exe","arguments":[]}}}' }
         @{ Label = 'a line comment'; Json = "{`"schemaVersion`":1, // note`n`"executables`":{`"REM_T`":{`"file`":`"whoami.exe`",`"arguments`":[]}}}" }
         @{ Label = 'a block comment'; Json = '{"schemaVersion":1, /* note */ "executables":{"REM_T":{"file":"whoami.exe","arguments":[]}}}' }
@@ -423,9 +424,7 @@ Describe 'Start-RemediationAction: backup before the action' {
     ) {
         $target = Join-Path $TestDrive "bk-$Case"
         $denyRule = $null
-        # A planted path check could create a relative folder under the process directory; keep that inside TestDrive.
         $savedDirectory = [System.Environment]::CurrentDirectory
-        [System.Environment]::CurrentDirectory = $TestDrive
         switch ($Case) {
             'no-drive' {
                 $used = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpperInvariant() }) + @(Get-PSDrive | ForEach-Object { $_.Name.ToUpperInvariant() })
@@ -447,6 +446,8 @@ Describe 'Start-RemediationAction: backup before the action' {
             }
         }
         try {
+            # A planted path check could create a relative folder under the process directory; keep that inside TestDrive.
+            [System.Environment]::CurrentDirectory = $TestDrive
             $result = Start-RemediationAction -ApprovedAction (New-TestAction) -BackupStateBeforeExecution $true -BackupItems $script:Items -BackupPath $target -BackupScriptPath $script:Stub -ActionAllowlistPath $script:Allow -LogPath $script:Log -Confirm:$false
         } finally {
             [System.Environment]::CurrentDirectory = $savedDirectory

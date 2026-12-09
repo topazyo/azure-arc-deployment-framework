@@ -86,7 +86,7 @@ Function Start-RemediationAction {
         while ($index -lt $Text.Length) {
             $character = $Text[$index]
             if ($character -eq [char]'"') {
-                [void]$outside.Append(' ')
+                [void]$outside.Append('"')
                 $start = $index + 1
                 $index++
                 while ($index -lt $Text.Length -and $Text[$index] -ne [char]'"') {
@@ -113,7 +113,8 @@ Function Start-RemediationAction {
             }
             $index++
         }
-        return ($outside.ToString() -cmatch '^(?:\s|[{}\[\]:,]|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)*\z')
+        # Each double-quoted string stands as one '"'; a ':' is accepted only right after one, so every key is quoted.
+        return ($outside.ToString() -cmatch '^(?:\s|[{}\[\],]|"\s*:|"|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)*\z')
     }
 
     function Read-RemediationAllowlist {
