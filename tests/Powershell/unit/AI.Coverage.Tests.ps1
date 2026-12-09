@@ -988,8 +988,9 @@ Describe 'Get-PredictiveInsights.ps1 Coverage' {
         $script:FakePyScript = Join-Path $TestDrive 'invoke_ai_engine.py'
         New-Item -ItemType File -Path $script:FakePyScript -Force | Out-Null
         . (Join-Path $script:SrcRoot 'AI\Get-PredictiveInsights.ps1')
-        # The module loads utils/ itself; dot-sourced, the argument helper must be loaded here.
+        # The module loads utils/ itself; dot-sourced, the argument and executable helpers must be loaded here.
         . (Join-Path $script:SrcRoot 'utils\ConvertTo-NativeArgumentString.ps1')
+        . (Join-Path $script:SrcRoot 'utils\Resolve-NativeExecutable.ps1')
     }
 
     BeforeEach {

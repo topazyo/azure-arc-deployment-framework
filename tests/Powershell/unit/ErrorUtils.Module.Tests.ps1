@@ -341,6 +341,7 @@ Describe 'Error utility files load in the legacy core module' {
         @{ File = 'Convert-ErrorToObject.ps1' }
         @{ File = 'Merge-CommonHashtable.ps1' }
         @{ File = 'ConvertTo-NativeArgumentString.ps1' }
+        @{ File = 'Resolve-NativeExecutable.ps1' }
     ) {
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:SrcRoot "utils\$File"), [ref]$null, [ref]$null)
         $other = @($ast.EndBlock.Statements | Where-Object { $_ -isnot [System.Management.Automation.Language.FunctionDefinitionAst] })
