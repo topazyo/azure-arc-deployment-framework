@@ -387,6 +387,37 @@ def problems_in(checked: dict[str, tuple[str, ...]]) -> list[str]:
     ]
 
 
+# doc_commands keys of docs that C1 does not check, each with the reason it stays.
+DOC_COMMANDS_WITHOUT_C1 = {
+    "CONTRIBUTING.md": "not in CHECKED_DOCS; test_doc_commands_apply_to_that_doc_only uses its Test-Function entry",
+}
+
+
+def c1_docs(checked: dict[str, tuple[str, ...]]) -> list[str]:
+    return [path for path, rules in checked.items() if "C1" in rules]
+
+
+def dead_doc_commands(checked: dict[str, tuple[str, ...]]) -> list[str]:
+    """doc_commands entries of C1 docs that C1 does not need: with the entry alone removed, no C1 problem names it."""
+    dead = []
+    for path in c1_docs(checked):
+        entries = ALLOWLIST["doc_commands"].get(path, {})
+        for name in entries:
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setitem(
+                    ALLOWLIST["doc_commands"], path, {key: value for key, value in entries.items() if key != name}
+                )
+                found = problems_in({path: ("C1",)})
+            reported = {
+                match.group(1).lower()
+                for problem in found
+                if (match := re.search(r": C1 (\S+) is not a callable command$", problem))
+            }
+            if name.lower() not in reported:
+                dead.append(f"{path}: {name}")
+    return dead
+
+
 # --- tests -----------------------------------------------------------------------------
 
 
@@ -542,6 +573,43 @@ def test_doc_commands_apply_to_that_doc_only() -> None:
     text = fenced("powershell", "Test-Function")
     assert check_c1(parse_doc("CONTRIBUTING.md", text)) == []
     assert len(check_c1(parse_doc("README.md", text))) == 1
+
+
+# (rules, doc_commands entries, doc text, entries reported dead)
+LIVENESS_CONTROLS: dict[str, tuple[tuple[str, ...], list[str], str, list[str]]] = {
+    "dead": (
+        ("C1",),
+        ["Get-Used", "Get-Fake", "New-ArcDeployment"],
+        fenced("powershell", "Get-Used", "New-ArcDeployment"),
+        ["Get-Fake", "New-ArcDeployment"],
+    ),
+    "case": (("C1",), ["Get-Used"], fenced("powershell", "Get-USED"), []),
+    "substring": (("C1",), ["Get-Use"], fenced("powershell", "Get-Used"), ["Get-Use"]),
+    "superstring": (("C1",), ["Get-UsedAll"], fenced("powershell", "Get-Used"), ["Get-UsedAll"]),
+    "duplicate": (("C1",), ["Get-Used", "GET-USED"], fenced("powershell", "Get-Used"), ["Get-Used", "GET-USED"]),
+    "span": (("C1",), ["Get-Used"], "Run `Get-Used -X`.", []),
+    "not-c1": (("C2",), ["Get-Fake"], fenced("powershell", "Get-Used"), []),
+}
+
+
+@pytest.mark.parametrize("name", LIVENESS_CONTROLS)
+def test_dead_doc_commands_controls(name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rules, names, text, expected = LIVENESS_CONTROLS[name]
+    doc = tmp_path / "doc.md"
+    doc.write_text(text, encoding="utf-8")
+    entries = {entry: "control" for entry in names}
+    monkeypatch.setitem(ALLOWLIST["doc_commands"], str(doc), dict(entries))
+    assert dead_doc_commands({str(doc): rules}) == [f"{doc}: {entry}" for entry in expected]
+    assert ALLOWLIST["doc_commands"][str(doc)] == entries
+
+
+def test_doc_commands_entries_are_live() -> None:
+    dead = dead_doc_commands(CHECKED_DOCS)
+    assert dead == [], f"C1 does not need these entries (remove one at a time, then re-run): {dead}"
+
+
+def test_doc_commands_docs_are_checked_by_c1_or_listed() -> None:
+    assert set(ALLOWLIST["doc_commands"]) - set(c1_docs(CHECKED_DOCS)) == set(DOC_COMMANDS_WITHOUT_C1)
 
 
 def test_python_placeholders_apply_to_that_doc_only() -> None:
