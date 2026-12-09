@@ -3,9 +3,11 @@
 # that ConvertTo-NativeArgumentString applies, so a batch-file "python" would let a crafted argument run
 # a command (PR-51). PR-51 refused batch files in Get-PredictiveInsights only; the remediation workflow
 # launched -PythonExecutable unchecked. Resolve-NativeExecutable now holds the check for both callers.
-# Windows strips trailing dots and whitespace from a file name, Unicode spaces included, so the check
-# trims them; a control character is refused outright (no Windows file name holds one).
-# Every shim writes a marker when it runs at all. Rows that change PATH or PATHEXT restore both.
+# Start-Process started python.bat with trailing dots or whitespace appended, Unicode spaces such as
+# U+2002 included, so the check trims them; a control character is refused outright (no Windows file
+# name holds U+0000-U+001F; U+007F-U+009F are refused as well), and so is a path holding a wildcard
+# character, which Start-Process would expand.
+# Every shim writes a marker when it runs at all. Each It restores PATH and PATHEXT before and after.
 
 BeforeAll {
     $script:SrcRoot = Join-Path $PSScriptRoot '..\..\..\src\Powershell'
@@ -24,7 +26,7 @@ BeforeAll {
     $shimText = "@echo ran>> `"$script:Marker`""
     # bin: the batch shims. upper: one shim named PYTHON.BAT on disk. wild: python.bat alone, for wildcards.
     $script:Dirs = @{}
-    foreach ($dirName in 'bin', 'upper', 'wild', 'exe1', 'exe2', 'x.cmd') {
+    foreach ($dirName in 'bin', 'upper', 'wild', 'exe1', 'exe2', 'x.cmd', 'brk') {
         $script:Dirs[$dirName] = Join-Path $TestDrive $dirName
         New-Item -ItemType Directory -Path $script:Dirs[$dirName] -Force | Out-Null
     }
@@ -38,6 +40,10 @@ BeforeAll {
         Set-Content -Path (Join-Path $script:Dirs[$dirName] 'pr117exe.exe') -Value 'not a PE image'
     }
     Set-Content -Path (Join-Path $script:Dirs['x.cmd'] 'python.exe') -Value 'not a PE image'
+    # brk: python.bat beside a file literally named python.[b]at. Windows PowerShell 5.1 resolved the
+    # escaped spelling to that file, and Start-Process then expanded its [b] to python.bat (PR-117 probe 9).
+    Set-Content -Path (Join-Path $script:Dirs['brk'] 'python.bat') -Encoding ascii -Value $shimText
+    Set-Content -LiteralPath (Join-Path $script:Dirs['brk'] 'python.[b]at') -Value 'not a program'
 
     function Restore-GuardEnvironment {
         [Environment]::SetEnvironmentVariable('PATH', $script:SavedPath, 'Process')
@@ -132,6 +138,16 @@ Describe 'Resolve-NativeExecutable' {
         $env:PATH = "$($script:Dirs['bin']);$script:SavedPath"
         Get-FirstApplication -Name 'pr117py' | Should -BeExactly (Join-Path $script:Dirs['bin'] 'pr117py.bat')
         { Resolve-NativeExecutable -Name 'pr117py' } | Should -Throw -ExpectedMessage "Python executable '*pr117py.bat' is a batch file;*"
+    }
+
+    It 'refuses an escaped bracket spelling that resolves to a file named python.[b]at' {
+        $exe = Get-GuardName -Folder 'brk' -Leaf 'python.`[b`]at'
+        { Resolve-NativeExecutable -Name $exe } | Should -Throw -ExpectedMessage "Python executable '*' holds a wildcard character*"
+    }
+
+    It 'refuses a name that holds a wildcard and resolves to nothing' {
+        Get-FirstApplication -Name 'pr117-nothing*' | Should -BeNullOrEmpty
+        { Resolve-NativeExecutable -Name 'pr117-nothing*' } | Should -Throw -ExpectedMessage "Python executable 'pr117-nothing*' holds a wildcard character*"
     }
 
     It 'refuses a quoted path' {
@@ -270,6 +286,7 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot 'action-ran.txt') -Value 'ran'
         @{ Case = 'python.b[a]t'; Mode = 'Path'; Folder = 'wild'; Leaf = 'python.b[a]t'; Tail = @(); Kind = 'is a batch file' }
         @{ Case = 'pyth*'; Mode = 'Path'; Folder = 'wild'; Leaf = 'pyth*'; Tail = @(); Kind = 'is a batch file' }
         @{ Case = 'a .bat path that does not exist'; Mode = 'Path'; Folder = 'bin'; Leaf = 'missing.bat'; Tail = @(); Kind = 'is a batch file' }
+        @{ Case = 'python.`[b`]at beside a file named python.[b]at'; Mode = 'Path'; Folder = 'brk'; Leaf = 'python.`[b`]at'; Tail = @(); Kind = 'holds a wildcard character' }
         @{ Case = 'a bare name PATH resolves to a batch file'; Mode = 'Bare'; Folder = 'bin'; Leaf = 'pr117py'; Tail = @(); Kind = 'is a batch file' }
         @{ Case = 'the default name with python.bat first on PATH'; Mode = 'Default'; Folder = 'bin'; Leaf = 'python'; Tail = @(); Kind = 'is a batch file' }
         @{ Case = 'an empty name with python.bat first on PATH'; Mode = 'Empty'; Folder = 'bin'; Leaf = 'python'; Tail = @(); Kind = 'is a batch file' }
@@ -298,6 +315,17 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot 'action-ran.txt') -Value 'ran'
         $skipped = @($run.Log | Where-Object { $_.Contains('Remediation telemetry skipped;') })
         $skipped.Count | Should -Be 1
         $skipped[0] | Should -BeLike "*[[]WARNING[]]*$Kind*"
+        Test-Path -LiteralPath $script:Marker | Should -BeFalse
+        Test-Path -LiteralPath $script:ActionRan | Should -BeTrue
+        $run.Result.OverallStatus | Should -BeExactly $script:ControlStatus
+        Should -Invoke Start-Process -Times 0 -Exactly
+    }
+
+    It 'refuses a batch file under -ErrorAction SilentlyContinue' {
+        Mock Start-Process { throw 'Start-Process must not run' }
+        $run = Invoke-GuardWorkflow -Exe (Get-GuardName -Folder 'bin' -Leaf 'python.bat') -Extra @{ ErrorAction = 'SilentlyContinue' }
+        @($run.Result.RemediationTelemetryResponses).Count | Should -Be 0
+        Get-LogMatchCount -Run $run -Text 'Remediation telemetry skipped;' | Should -Be 1
         Test-Path -LiteralPath $script:Marker | Should -BeFalse
         Test-Path -LiteralPath $script:ActionRan | Should -BeTrue
         $run.Result.OverallStatus | Should -BeExactly $script:ControlStatus
@@ -384,6 +412,8 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot 'action-ran.txt') -Value 'ran'
             $run = Invoke-GuardWorkflow -Exe (Get-GuardName -Folder 'bin' -Leaf 'python.bat')
             Get-LogMatchCount -Run $run -Text 'Remediation telemetry skipped;' | Should -Be 1
             Test-Path -LiteralPath $script:Marker | Should -BeFalse
+            Test-Path -LiteralPath $script:ActionRan | Should -BeTrue
+            $run.Result.OverallStatus | Should -BeExactly $script:ControlStatus
             Should -Invoke Start-Process -Times 0 -Exactly
         }
         finally {

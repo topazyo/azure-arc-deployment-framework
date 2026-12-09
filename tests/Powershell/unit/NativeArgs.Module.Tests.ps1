@@ -354,6 +354,37 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
         Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
+    # -ErrorAction SilentlyContinue silences a throw that no try encloses; Pester runs every It inside a try,
+    # so these rows call Get-PredictiveInsights from a child pwsh that has none (PR-117 probe 9: before the fix
+    # the batch file ran with the payload, and then with '--version').
+    It 'starts no batch file when the refusal is silenced by -ErrorAction SilentlyContinue (<Case>)' -ForEach @(
+        @{ Case = 'a .bat path'; UseDefault = $false }
+        @{ Case = 'the default python, with python3.bat on PATH'; UseDefault = $true }
+    ) {
+        $childScript = Join-Path $TestDrive 'silenced-refusal.ps1'
+        Set-Content -LiteralPath $childScript -Encoding ascii -Value @'
+param([string]$Psd1, [string]$Exe, [string]$Echo, [string]$PathValue)
+if ($PathValue) { $env:PATH = $PathValue }
+Import-Module $Psd1 -Force
+if ($Exe) {
+    $null = Get-PredictiveInsights -ServerName 'SRV19' -PythonExecutable $Exe -ScriptPath $Echo -TimeoutSeconds 20 -MaxRetries 0 -ErrorAction SilentlyContinue
+} else {
+    $null = Get-PredictiveInsights -ServerName 'SRV19' -ScriptPath $Echo -TimeoutSeconds 20 -MaxRetries 0 -ErrorAction SilentlyContinue
+}
+'child-done'
+'@
+        $childArgs = @{
+            Psd1      = Join-Path $script:SrcRoot 'AzureArcFramework.psd1'
+            Exe       = if ($UseDefault) { '' } else { Join-Path $script:BinDir 'python.bat' }
+            Echo      = $script:Echo
+            PathValue = if ($UseDefault) { $script:FallbackDir } else { '' }
+        }
+        $pwshPath = (Get-Process -Id $PID).Path
+        $output = & $pwshPath -NoProfile -NonInteractive -File $childScript -Psd1 $childArgs.Psd1 -Exe $childArgs.Exe -Echo $childArgs.Echo -PathValue $childArgs.PathValue 2>&1
+        @($output | Where-Object { "$_" -ceq 'child-done' }).Count | Should -Be 1
+        Test-Path -LiteralPath $script:Marker | Should -BeFalse
+    }
+
     It 'still reports a name that does not resolve as not found' {
         Get-Command -Name 'pr117-no-such-python' -CommandType Application -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         { Get-PredictiveInsights -ServerName 'SRV18' -PythonExecutable 'pr117-no-such-python' -ScriptPath $script:Echo } |

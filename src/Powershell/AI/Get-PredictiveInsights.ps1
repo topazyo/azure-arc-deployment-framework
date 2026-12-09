@@ -259,22 +259,28 @@ function Get-PredictiveInsights {
         Write-Verbose "Using AI Engine script at '$aiEngineScript'."
 
         # Check for the Python executable: probe the name as given, then python3 for the default.
+        # -ErrorAction SilentlyContinue silences a refusal's throw that no try encloses; the check then
+        # returns nothing, and that probe does not run (PR-117).
         $pythonFound = $false
-        $null = Resolve-PythonExecutable -Name $PythonExecutable
+        $checkedName = Resolve-PythonExecutable -Name $PythonExecutable
 
         try {
-            & $PythonExecutable --version 2>$null | Out-Null
-            if ($? -or $LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) { $pythonFound = $true }
+            if ($null -ne $checkedName) {
+                & $PythonExecutable --version 2>$null | Out-Null
+                if ($? -or $LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) { $pythonFound = $true }
+            }
         } catch { Write-Verbose "Primary Python probe failed for '$PythonExecutable'." }
 
         if (-not $pythonFound -and $PythonExecutable -eq "python") {
-            $null = Resolve-PythonExecutable -Name 'python3'
+            $checkedFallback = Resolve-PythonExecutable -Name 'python3'
             try {
-                & python3 --version 2>$null | Out-Null
-                if ($? -or $LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) {
-                    $PythonExecutable = "python3"
-                    $pythonFound = $true
-                    Write-Verbose "Defaulted to 'python3'."
+                if ($null -ne $checkedFallback) {
+                    & python3 --version 2>$null | Out-Null
+                    if ($? -or $LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) {
+                        $PythonExecutable = "python3"
+                        $pythonFound = $true
+                        Write-Verbose "Defaulted to 'python3'."
+                    }
                 }
             } catch { Write-Verbose "Fallback python3 probe failed." }
         }

@@ -12,7 +12,8 @@
 # A name holding a control character (U+0000-U+001F, U+007F-U+009F) is refused first: Windows
 # file names cannot hold U+0000-U+001F, Windows PowerShell 5.1 started 'python.bat<TAB>' while
 # Get-Command resolved nothing, and the refusal never echoes such a name into a message or a log.
-# A double quote is refused next, before the name is resolved.
+# A double quote is refused next, before the name is resolved, and a returned path holding a
+# wildcard character last.
 function Resolve-NativeExecutable {
     [CmdletBinding()]
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Name)
@@ -39,6 +40,12 @@ function Resolve-NativeExecutable {
             throw "Python executable '$candidate' is a batch file; cmd.exe does not honour the argument quoting, so pass the path of python.exe."
         }
     }
-    if ($application) { return $application.Source }
-    return $Name
+    # Callers pass the returned path to Start-Process, which expands wildcard characters again: Windows
+    # PowerShell 5.1 resolved 'python.`[b`]at' to a file literally named 'python.[b]at', and Start-Process
+    # then started python.bat beside it (PR-117). A path holding one is refused.
+    $resolved = if ($application) { $application.Source } else { $Name }
+    if ($resolved -match '[*?\[\]]') {
+        throw "Python executable '$resolved' holds a wildcard character (*, ?, [ or ]), which Start-Process would expand; pass the path of python.exe."
+    }
+    return $resolved
 }
