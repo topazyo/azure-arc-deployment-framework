@@ -283,6 +283,17 @@ Describe 'Start-RemediationAction: the allowlist file' {
         Should -Invoke Start-Process -Times 0 -Exactly
     }
 
+    It 'refuses a long digit run followed by a stray character without stalling' {
+        # Digits then 'x': with a backtracking number pattern the scan took 2.3 s at 24 digits and over 5 s at 40 (probe 7, pwsh 7.6.11).
+        $allow = New-TestFile -Name 'allow-digits.json' -Content ('{"schemaVersion":' + ('1' * 26) + 'x}')
+        $timer = [System.Diagnostics.Stopwatch]::StartNew()
+        $result = Start-RemediationAction -ApprovedAction (New-TestAction) -ActionAllowlistPath $allow -LogPath $script:Log -Confirm:$false
+        $timer.Stop()
+        $result.PolicyRefusal | Should -BeExactly 'AllowlistInvalid'
+        $timer.ElapsedMilliseconds | Should -BeLessThan 2000
+        Should -Invoke Start-Process -Times 0 -Exactly
+    }
+
     It 'reads a relative allowlist path from the PowerShell location' {
         New-TestFile -Name 'allow-relative.json' -Content $script:WhoAllow | Out-Null
         # Premise: the process directory is not the PowerShell location, so a read that ignored the location would miss the file.

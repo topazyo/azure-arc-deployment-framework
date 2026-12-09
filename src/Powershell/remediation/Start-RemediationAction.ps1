@@ -114,7 +114,8 @@ Function Start-RemediationAction {
             $index++
         }
         # Each double-quoted string stands as one '"'; a ':' is accepted only right after one, so every key is quoted.
-        return ($outside.ToString() -cmatch '^(?:\s|[{}\[\],]|"\s*:|"|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)*\z')
+        # The number is an atomic group: without it a long digit run before a stray character backtracks exponentially.
+        return ($outside.ToString() -cmatch '^(?:\s|[{}\[\],]|"\s*:|"|(?>-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?))*\z')
     }
 
     function Read-RemediationAllowlist {
