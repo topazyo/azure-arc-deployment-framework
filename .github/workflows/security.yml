@@ -9,20 +9,31 @@ on:
     - cron: '0 2 * * 1'  # Weekly scan on Mondays at 02:00 UTC
   workflow_dispatch:
 
+# Limit the workflow token to contents: read (AR-122). A job that needs another scope
+# grants it in its own permissions block.
+permissions:
+  contents: read
+
 jobs:
   secret-scan:
     name: Gitleaks Secret Scan
     runs-on: ubuntu-latest
+    # On pull requests gitleaks-action lists the PR's commits through the API with
+    # GITHUB_TOKEN; pull-requests: read covers that call. A job-level block replaces
+    # the top-level one, so contents: read is repeated here.
+    permissions:
+      contents: read
+      pull-requests: read
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0  # Full history required for complete scanning
 
       - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Pin the scanner: the action otherwise uses its own hard-coded
