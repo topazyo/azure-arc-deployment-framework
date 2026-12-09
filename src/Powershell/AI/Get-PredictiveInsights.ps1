@@ -24,7 +24,16 @@ the full path it resolved to.
 Optional explicit path to invoke_ai_engine.py.
 
 .PARAMETER AIModelDirectory
-Optional model directory forwarded to the Python engine.
+Optional model directory for the Python engine; when omitted or blank, models_placeholder beside
+the engine script. The engine unpickles the model files, so on Windows an existing directory is
+refused before the engine starts unless the directory, its parent and each *.pkl entry are owned
+by Administrators, SYSTEM, TrustedInstaller or the current user; no other principal (CREATOR OWNER
+aside) may write data, add files or folders, change permissions or take ownership there; none is a
+junction, symbolic link or other reparse point; and every one of their ACLs can be read. There, a
+path that is not a plain local path (drive-relative, starting with \ or /, holding a ':' after the drive
+letter or a control character) is refused as well, so a UNC path is refused. On Windows,
+-AIModelDirectory reaches the engine as the full path that was checked, and the default directory
+is passed only when it exists.
 
 .PARAMETER AIConfigPath
 Optional configuration path forwarded to the Python engine.
@@ -304,9 +313,47 @@ function Get-PredictiveInsights {
     process {
         Write-Verbose "Retrieving predictive insights for server '$ServerName' (Analysis: $AnalysisType)..."
 
+        # AR-63 (PR-66): the engine unpickles the model files, and unpickling runs code, so the model
+        # directory (-AIModelDirectory, or models_placeholder beside the engine) is checked by
+        # utils\Test-ModelDirectoryTrust.ps1 before the engine starts; -AIModelDirectory, and a default
+        # directory that exists, reach the engine as the full path that was checked. Only one result object whose Status is Trusted or Missing with a path,
+        # or NotChecked, lets the engine start; any other result, the helper missing included, is a
+        # refusal. The refusal returns after its throw: under -ErrorAction SilentlyContinue or
+        # $ErrorActionPreference SilentlyContinue a throw does not stop this function (PR-66 probe P5).
+        $modelDirectoryGiven = -not [string]::IsNullOrWhiteSpace($AIModelDirectory)
+        $modelDirectory = if ($modelDirectoryGiven) { $AIModelDirectory } else {
+            [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($aiEngineScript), 'models_placeholder')
+        }
+        $modelDirectoryTrust = $null
+        $modelDirectoryTrust = Test-ModelDirectoryTrust -Path $modelDirectory
+        $trustStatus = ''
+        $trustPath = ''
+        $trustReason = "the model directory check gave no usable result for '$modelDirectory'."
+        # A hashtable, a string or several results carry no Status property here, so they refuse.
+        if ($null -ne $modelDirectoryTrust) {
+            $statusProperty = $modelDirectoryTrust.PSObject.Properties['Status']
+            $pathProperty = $modelDirectoryTrust.PSObject.Properties['Path']
+            $reasonProperty = $modelDirectoryTrust.PSObject.Properties['Reason']
+            if ($null -ne $statusProperty) { $trustStatus = [string]$statusProperty.Value }
+            if ($null -ne $pathProperty) { $trustPath = [string]$pathProperty.Value }
+            if ($null -ne $reasonProperty -and -not [string]::IsNullOrWhiteSpace([string]$reasonProperty.Value)) { $trustReason = [string]$reasonProperty.Value }
+        }
+        $trustNotChecked = [string]::Equals($trustStatus, 'NotChecked', [System.StringComparison]::Ordinal)
+        $trustLaunchable = ([string]::Equals($trustStatus, 'Trusted', [System.StringComparison]::Ordinal) -or
+            [string]::Equals($trustStatus, 'Missing', [System.StringComparison]::Ordinal)) -and -not [string]::IsNullOrWhiteSpace($trustPath)
+        if (-not ($trustLaunchable -or $trustNotChecked)) {
+            $refusal = "AI model directory refused: $trustReason"
+            Write-PredictiveInsightsLog -Message $refusal -Level Error -Component 'Get-PredictiveInsights'
+            throw $refusal
+            return  # reached when the caller silences the throw
+        }
+
         $argv = @($aiEngineScript, '--servername', $ServerName, '--analysistype', $AnalysisType)
-        if ($AIModelDirectory) {
-            $argv += @('--modeldir', $AIModelDirectory)
+        if ($trustNotChecked) {
+            if ($modelDirectoryGiven) { $argv += @('--modeldir', $AIModelDirectory) }
+        }
+        elseif ($modelDirectoryGiven -or [string]::Equals($trustStatus, 'Trusted', [System.StringComparison]::Ordinal)) {
+            $argv += @('--modeldir', $trustPath)
         }
         if ($AIConfigPath) {
             $argv += @('--configpath', $AIConfigPath)

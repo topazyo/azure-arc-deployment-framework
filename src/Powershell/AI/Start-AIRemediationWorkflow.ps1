@@ -200,6 +200,37 @@ Function Start-AIRemediationWorkflow {
             return $null
         }
 
+        # AR-63 (PR-66): the engine unpickles the model files, and unpickling runs code, so the model
+        # directory (-AIModelDirectory, or models_placeholder beside the engine) is checked by
+        # utils\Test-ModelDirectoryTrust.ps1 before the engine starts; -AIModelDirectory, and a default
+        # directory that exists, reach the engine as the full path that was checked. Only one result object whose Status is Trusted or Missing with a path,
+        # or NotChecked, lets the engine start; any other result is a refusal, which skips telemetry.
+        $modelDirectoryGiven = -not [string]::IsNullOrWhiteSpace($AIModelDirectory)
+        $modelDirectory = if ($modelDirectoryGiven) { $AIModelDirectory } else {
+            [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($enginePath), 'models_placeholder')
+        }
+        $modelDirectoryTrust = $null
+        $modelDirectoryTrust = Test-ModelDirectoryTrust -Path $modelDirectory
+        $trustStatus = ''
+        $trustPath = ''
+        $trustReason = "the model directory check gave no usable result for '$modelDirectory'."
+        # A hashtable, a string or several results carry no Status property here, so they refuse.
+        if ($null -ne $modelDirectoryTrust) {
+            $statusProperty = $modelDirectoryTrust.PSObject.Properties['Status']
+            $pathProperty = $modelDirectoryTrust.PSObject.Properties['Path']
+            $reasonProperty = $modelDirectoryTrust.PSObject.Properties['Reason']
+            if ($null -ne $statusProperty) { $trustStatus = [string]$statusProperty.Value }
+            if ($null -ne $pathProperty) { $trustPath = [string]$pathProperty.Value }
+            if ($null -ne $reasonProperty -and -not [string]::IsNullOrWhiteSpace([string]$reasonProperty.Value)) { $trustReason = [string]$reasonProperty.Value }
+        }
+        $trustNotChecked = [string]::Equals($trustStatus, 'NotChecked', [System.StringComparison]::Ordinal)
+        $trustLaunchable = ([string]::Equals($trustStatus, 'Trusted', [System.StringComparison]::Ordinal) -or
+            [string]::Equals($trustStatus, 'Missing', [System.StringComparison]::Ordinal)) -and -not [string]::IsNullOrWhiteSpace($trustPath)
+        if (-not ($trustLaunchable -or $trustNotChecked)) {
+            Write-ActivityLog "Remediation telemetry skipped; AI model directory refused: $trustReason" -Level "WARNING"
+            return $null
+        }
+
         $payloadJson = $null
         try {
             $payloadJson = $Payload | ConvertTo-Json -Depth 8 -Compress
@@ -216,7 +247,12 @@ Function Start-AIRemediationWorkflow {
         # inside its argument (AR-17).
         $argv = @('-u', $enginePath, '--servername', $ServerNameResolved, '--analysistype', 'Full',
             '--remediationoutcomejson', $payloadJson)
-        if ($AIModelDirectory) { $argv += @('--modeldir', $AIModelDirectory) }
+        if ($trustNotChecked) {
+            if ($modelDirectoryGiven) { $argv += @('--modeldir', $AIModelDirectory) }
+        }
+        elseif ($modelDirectoryGiven -or [string]::Equals($trustStatus, 'Trusted', [System.StringComparison]::Ordinal)) {
+            $argv += @('--modeldir', $trustPath)
+        }
         if ($AIConfigPath) { $argv += @('--configpath', $AIConfigPath) }
         if ($RetrainExportPath) { $argv += @('--exportretrainpath', $RetrainExportPath) }
         if ($ConsumeRetrainQueue) { $argv += '--consumeexportqueue' }
@@ -355,12 +391,13 @@ Function Start-AIRemediationWorkflow {
     $overallStatus = "Started"
 
     try {
-        # Telemetry quotes the engine's arguments with ConvertTo-NativeArgumentString (AR-17) and checks
-        # the interpreter with Resolve-NativeExecutable (PR-117). This file is dot-sourced on its own as
-        # well as loaded by the module, so it loads both helpers itself, and a missing helper stops the
-        # workflow here, before any remediation action runs.
+        # Telemetry quotes the engine's arguments with ConvertTo-NativeArgumentString (AR-17), checks
+        # the interpreter with Resolve-NativeExecutable (PR-117) and the model directory with
+        # Test-ModelDirectoryTrust (PR-66). This file is dot-sourced on its own as well as loaded by the
+        # module, so it loads the helpers itself, and a missing helper stops the workflow here, before
+        # any remediation action runs.
         if ($EnableRemediationTelemetry) {
-            foreach ($helperName in 'ConvertTo-NativeArgumentString.ps1', 'Resolve-NativeExecutable.ps1') {
+            foreach ($helperName in 'ConvertTo-NativeArgumentString.ps1', 'Resolve-NativeExecutable.ps1', 'Test-ModelDirectoryTrust.ps1') {
                 $telemetryHelper = Join-Path $PSScriptRoot "..\utils\$helperName"
                 if (-not (Test-Path -LiteralPath $telemetryHelper -PathType Leaf)) {
                     Write-ActivityLog "Remediation telemetry needs '$telemetryHelper', which was not found." -Level "ERROR"
