@@ -18,7 +18,7 @@ SRC = REPO_ROOT / "src"
 # Distribution name -> import name, only where they differ.
 IMPORT_NAMES = {"scikit-learn": "sklearn"}
 
-# Extras entries the shipped code never imports.
+# Developer tools that extras_require may list without src/ importing them.
 DEV_TOOLS = frozenset({"pytest", "pytest-cov", "black", "flake8", "mypy"})
 
 _NAME = re.compile(r"[A-Za-z0-9._-]+")
@@ -103,8 +103,8 @@ def test_import_scan_reads_shipped_code() -> None:
     modules = _imported_modules()
     for name in ("numpy", "pandas", "sklearn", "jsonschema"):
         assert name in modules
-    # pytest is imported only under tests/; logging_config and model_trainer are
-    # first-party names that src/ imports only relatively.
+    # Absent as top-level names: pytest (a test dependency) and the first-party modules
+    # logging_config and model_trainer, which src/ imports relatively or as Python.common.logging_config.
     for name in ("pytest", "logging_config", "model_trainer"):
         assert name not in modules
 
