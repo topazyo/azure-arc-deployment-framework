@@ -1,11 +1,13 @@
-"""Every GitHub Actions reference is pinned to a full commit SHA (AR-122, PR-73).
+"""GitHub Actions references under .github are pinned to full commit SHAs (AR-122, PR-73).
 
 The workflows are read with a line scan, not a YAML parser, so the check adds no dependency.
-A loose detector finds every line that holds a ``uses`` key in any spelling; a strict pattern
-then accepts only ``uses: <ref> # <version tag>`` on one line. A ``uses`` line the strict
-pattern does not recognise is reported, so an unusual spelling fails the test instead of
-being skipped. Out of scope: a ``uses`` value supplied through a YAML anchor elsewhere in the
-file (the ``*alias`` line itself is reported as unrecognised).
+A loose detector finds lines that hold a ``uses`` key, bare or quoted, in any letter case,
+with a space before the colon or inside a flow mapping; a strict pattern then accepts only
+``uses: <ref> # <version tag>`` on one line. A detected line the strict pattern does not
+recognise is reported, so such a spelling fails the test instead of being skipped. Out of
+scope: a key spelled with YAML escapes or as an explicit ``? uses`` key, and a ``uses`` value
+supplied through a YAML anchor elsewhere in the file (the ``*alias`` line itself is reported
+as unrecognised).
 
 Accepted references:
 - ``owner/repo[/path]@<40 lowercase hex>`` followed by ``# v<major>[.<minor>[.<patch>]]``;
@@ -48,7 +50,7 @@ def yaml_files(github_dir: Path) -> list[Path]:
 
 
 def uses_lines(text: str) -> list[tuple[int, str]]:
-    """(line number, line) for every line that holds a ``uses`` key, skipping full-line comments."""
+    """(line number, line) for each line USES_KEY matches, skipping full-line comments."""
     found = []
     for number, line in enumerate(text.splitlines(), 1):
         if line.lstrip().startswith("#"):
@@ -91,7 +93,7 @@ def line_problem(line: str) -> str | None:
 
 
 def scan_text(text: str) -> list[tuple[int, str, str]]:
-    """(line number, line, problem) for every ``uses`` line that is not accepted."""
+    """(line number, line, problem) for each line uses_lines returns that line_problem does not accept."""
     problems = []
     for number, line in uses_lines(text):
         problem = line_problem(line)
