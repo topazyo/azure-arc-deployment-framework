@@ -148,6 +148,9 @@ Describe 'Get-PredictiveInsights: native argument passing' {
     }
 
     It 'passes a model directory with a trailing backslash and a config path with spaces exactly' {
+        # A model directory that exists is checked first and could be refused (PR-66); a missing one is
+        # passed as its full path, the same string here. This row needs C:\models to be absent.
+        Test-Path -LiteralPath 'C:\models\' | Should -BeFalse
         $r = Get-PredictiveInsights -ServerName 'SRV02' -AIModelDirectory 'C:\models\' -AIConfigPath 'C:\cfg dir\ai config.json' `
             -CorrelationId 'cid-g2' @common
         Format-Argv $r.argv | Should -BeExactly (Format-Argv @(

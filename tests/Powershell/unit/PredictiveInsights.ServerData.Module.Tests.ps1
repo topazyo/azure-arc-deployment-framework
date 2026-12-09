@@ -64,6 +64,9 @@ Describe 'Get-PredictiveInsights -ServerData: the argument Python receives' {
     }
 
     It 'sends --serverdatajson after --modeldir and --configpath' {
+        # A model directory that exists is checked first and could be refused (PR-66); a missing one is
+        # passed as its full path, the same string here. This row needs C:\m to be absent.
+        Test-Path -LiteralPath 'C:\m' | Should -BeFalse
         $r = Get-PredictiveInsights -ServerData @{ cpu_usage = 0.75 } -AIModelDirectory 'C:\m' -AIConfigPath 'C:\c.json' `
             -CorrelationId 'cid-s1b' @common
         Format-Argv $r.argv | Should -BeExactly (Format-Argv @(
@@ -317,13 +320,19 @@ Describe 'Get-PredictiveInsights -ServerData: the real engine' -Tag 'PythonEngin
     # Needs the packages in requirements.txt (CI's Pester job installs them). The record and
     # proof workflows install none, so they exclude this tag.
     BeforeAll {
-        $script:Models = Join-Path $TestDrive 'models'
-        New-Item -ItemType Directory -Path $script:Models -Force | Out-Null
+        # The model directory sits in a folder only the current user, SYSTEM and Administrators can write,
+        # so that it passes the PR-66 check on hosts whose TEMP grants Users write access (CI's sandbox).
+        . (Join-Path $script:RepoRoot 'tests\Powershell\_support\New-TrustedModelDirectory.ps1')
+        $script:Models = New-TrustedModelDirectory -Container (Join-Path $TestDrive 'trusted')
         $script:AIConfig = Join-Path $script:RepoRoot 'src\config\ai_config.json'
         $setup = Join-Path $script:RepoRoot 'tests\Python\helpers\setup_dummy_models_for_ps_integration.py'
         $setupLog = Join-Path $TestDrive 'setup-models.log'
         & $script:Python $setup $script:Models $script:AIConfig *> $setupLog
         if ($LASTEXITCODE -ne 0) { throw "Building the dummy models failed with exit code $LASTEXITCODE; see $setupLog." }
+        # Premise (PR-66): the model directory under TestDrive passes the ACL check on this host. The
+        # reason names the path and the principal when it does not.
+        $trust = InModuleScope $script:ModuleName -Parameters @{ Dir = $script:Models } { param($Dir) Test-ModelDirectoryTrust -Path $Dir }
+        if ($trust.Status -cne 'Trusted') { throw "PR-66 premise: the TestDrive model directory is $($trust.Status): $($trust.Reason)" }
     }
 
     It 'returns insights from the real engine for ServerData without server_name_id' {

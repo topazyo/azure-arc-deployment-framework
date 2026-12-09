@@ -183,8 +183,9 @@ Describe 'Resolve-NativeExecutable' {
 
 Describe 'Start-AIRemediationWorkflow: Python executable guard' {
     BeforeAll {
-        # The workflow must load the helper itself; nothing in this block defines it.
+        # The workflow must load the helpers itself; nothing in this block defines them.
         Get-Command -Name Resolve-NativeExecutable -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        Get-Command -Name Test-ModelDirectoryTrust -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         . (Join-Path $script:SrcRoot 'AI\Start-AIRemediationWorkflow.ps1')
 
         $script:EngineDir = Join-Path $TestDrive 'engine'

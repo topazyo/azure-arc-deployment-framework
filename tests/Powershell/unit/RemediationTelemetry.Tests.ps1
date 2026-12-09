@@ -144,6 +144,7 @@ Describe 'Start-AIRemediationWorkflow remediation telemetry' {
         It 'starts Python with -u and gives the engine each argument as one element' {
             Get-Command -Name ConvertTo-NativeArgumentString -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
             Get-Command -Name Resolve-NativeExecutable -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+            Get-Command -Name Test-ModelDirectoryTrust -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
             $pr52Output = 'said "done" in C:\temp\'
             $pr52Errors = "line one`r`nline two"
             $models = Join-Path $TestDrive 'models dir\'
@@ -340,13 +341,21 @@ Describe 'Start-AIRemediationWorkflow remediation telemetry' {
         # Needs the packages in requirements.txt (CI's Pester job installs them). The record and
         # proof workflows install none, so they exclude this tag.
         BeforeAll {
-            $script:Models = Join-Path $TestDrive 'real models'
-            New-Item -ItemType Directory -Path $script:Models -Force | Out-Null
+            # The model directory sits in a folder only the current user, SYSTEM and Administrators can write,
+            # so that it passes the PR-66 check on hosts whose TEMP grants Users write access (CI's sandbox).
+            . (Join-Path $script:RepoRoot 'tests\Powershell\_support\New-TrustedModelDirectory.ps1')
+            $script:Models = New-TrustedModelDirectory -Container (Join-Path $TestDrive 'trusted') -Leaf 'real models'
             $script:AIConfig = Join-Path $script:RepoRoot 'src\config\ai_config.json'
             $setup = Join-Path $script:RepoRoot 'tests\Python\helpers\setup_dummy_models_for_ps_integration.py'
             $setupLog = Join-Path $TestDrive 'setup-models.log'
             & $script:Python $setup $script:Models $script:AIConfig *> $setupLog
             if ($LASTEXITCODE -ne 0) { throw "Building the dummy models failed with exit code $LASTEXITCODE; see $setupLog." }
+            # Premise (PR-66): the model directory under TestDrive passes the ACL check on this host. The
+            # reason names the path and the principal when it does not. Dot-sourced here only, in this
+            # Context's scope; the argv rows check that the workflow loads the helper itself.
+            . (Join-Path $script:RepoRoot 'src\Powershell\utils\Test-ModelDirectoryTrust.ps1')
+            $trust = Test-ModelDirectoryTrust -Path $script:Models
+            if ($trust.Status -cne 'Trusted') { throw "PR-66 premise: the TestDrive model directory is $($trust.Status): $($trust.Reason)" }
         }
 
         It 'records the outcome through invoke_ai_engine.py' {
