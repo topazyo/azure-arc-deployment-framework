@@ -162,36 +162,20 @@ function Get-PredictiveInsights {
             $text
         }
 
-        # CreateProcess starts a .bat or .cmd file through cmd.exe, which does not parse the
-        # quoting that ConvertTo-NativeArgumentString applies, so a crafted argument could run
-        # a command. Refuse a batch file before it is started, even for the version probe, and
-        # return the file that was checked so that exactly that file is launched. Windows drops
-        # trailing dots and spaces from a file name ('python.bat.' starts python.bat), so the
-        # name is checked with them trimmed, both as given and as resolved.
+        # A batch file, a quoted name or a control character is refused before anything starts,
+        # even the version probe, and exactly the file that was checked is launched. The check is
+        # utils\Resolve-NativeExecutable.ps1, shared with Start-AIRemediationWorkflow (PR-117); a
+        # refusal is logged with the message it throws.
         function Resolve-PythonExecutable {
             param([Parameter(Mandatory)][AllowEmptyString()][string]$Name)
 
-            if ([string]::IsNullOrWhiteSpace($Name)) { return $Name }
-            # No Windows file name contains a quote. A quoted name hides its extension from the
-            # check below and from Get-Command, yet Start-Process still starts the file it names.
-            if ($Name.Contains('"')) {
-                Write-PredictiveInsightsLog -Message "Python executable '$Name' contains a double quote and is refused." `
-                    -Level Error -Component 'Get-PredictiveInsights'
-                throw "Python executable '$Name' contains a double quote, which no Windows file name can contain; pass the path of python.exe without quotes."
+            try {
+                Resolve-NativeExecutable -Name $Name
             }
-            $application = Get-Command -Name $Name -CommandType Application -ErrorAction SilentlyContinue |
-                Select-Object -First 1
-            $candidates = @($Name)
-            if ($application) { $candidates += $application.Source }
-            foreach ($candidate in $candidates) {
-                if ($candidate.TrimEnd('.', ' ') -match '\.(bat|cmd)\z') {
-                    Write-PredictiveInsightsLog -Message "Python executable '$candidate' is a batch file and is refused." `
-                        -Level Error -Component 'Get-PredictiveInsights'
-                    throw "Python executable '$candidate' is a batch file; cmd.exe does not honour the argument quoting, so pass the path of python.exe."
-                }
+            catch {
+                Write-PredictiveInsightsLog -Message $_.Exception.Message -Level Error -Component 'Get-PredictiveInsights'
+                throw
             }
-            if ($application) { return $application.Source }
-            return $Name
         }
 
         # -ServerData becomes the --serverdatajson payload (AR-18). The engine's schema requires
