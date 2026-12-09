@@ -279,7 +279,10 @@ PERMISSION_TEXTS = {
         "on: push\npermissions:\n  contents: read\njobs:\n  a:\n    permissions:\n      pull-requests: read\n",
         {"contents": "read"},
     ),
-    "two-keys": ("permissions:\n  contents: read\n  pull-requests: write\njobs:\n", {"contents": "read", "pull-requests": "write"}),
+    "two-keys": (
+        "permissions:\n  contents: read\n  pull-requests: write\njobs:\n",
+        {"contents": "read", "pull-requests": "write"},
+    ),
     "blank-line-then-extra-key": (
         "permissions:\n  contents: read\n\n  actions: write\njobs:\n",
         {"contents": "read", "actions": "write"},
