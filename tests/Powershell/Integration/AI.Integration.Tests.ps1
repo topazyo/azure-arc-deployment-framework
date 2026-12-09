@@ -228,7 +228,7 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
                 $script:IntegrationSkipReason = "Dummy models were not set up in $($Global:TempModelDir) (missing Python dependencies like pandas?). Skipping tests requiring real engine."
                 if (-not $script:UseMockIntegration) { return } else { $script:IntegrationSkipReason = $null }
             }
-            # Premise (PR-66): the model directory directly under TEMP passes the ACL check on this host, or
+            # Premise (PR-66): the model directory in its hardened container under TEMP passes the ACL check, or
             # the rows below that run the engine on it would be refused. The reason names the principal.
             if (Test-Path -LiteralPath $Global:TempModelDir -PathType Container) {
                 $trust = Test-ModelDirectoryTrust -Path $Global:TempModelDir
