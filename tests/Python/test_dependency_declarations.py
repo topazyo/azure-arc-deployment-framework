@@ -127,16 +127,22 @@ def test_requirement_name(spec: str, expected: str) -> None:
 @pytest.mark.parametrize(
     ("requirements", "allowed", "expected"),
     [
-        pytest.param(["not-a-real-dist>=1.0"], frozenset(), ["not-a-real-dist>=1.0"], id="unused"),
-        pytest.param(["scikit-learn>=0.24.0"], frozenset(), [], id="mapped"),
+        pytest.param(["not-a-real-dist>=1.0"], None, ["not-a-real-dist>=1.0"], id="unused"),
+        pytest.param(["scikit-learn>=0.24.0"], None, [], id="mapped"),
         pytest.param(["pytest>=6.0.0"], DEV_TOOLS, [], id="tool"),
-        pytest.param(["pytest>=6.0.0"], frozenset(), ["pytest>=6.0.0"], id="tool-not-runtime"),
+        pytest.param(["pytest>=6.0.0"], None, ["pytest>=6.0.0"], id="tool-not-runtime"),
         pytest.param(["not-a-real-dist>=1.0"], DEV_TOOLS, ["not-a-real-dist>=1.0"], id="extra-unused"),
         pytest.param(["numpy>=1.19.0"], DEV_TOOLS, [], id="extra-imported"),
     ],
 )
 def test_unused_requirements_controls(requirements, allowed, expected) -> None:
-    assert _unused(requirements, _imported_modules(), allowed) == expected
+    modules = _imported_modules()
+    if allowed is None:
+        # Runtime rows call _unused as test_declared_runtime_deps_are_imported does: no allowance.
+        result = _unused(requirements, modules)
+    else:
+        result = _unused(requirements, modules, allowed)
+    assert result == expected
 
 
 def test_extras_requirements_reads_every_group() -> None:
