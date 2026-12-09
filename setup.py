@@ -30,10 +30,6 @@ setup(
         "numpy>=1.19.0",
         "pandas>=1.3.0",
         "scikit-learn>=0.24.0",
-        "azure-mgmt-hybridcompute>=7.0.0",
-        "azure-mgmt-monitor>=3.0.0",
-        "azure-identity>=1.7.0",
-        "PyYAML>=5.4.1",
         "jsonschema==4.23.0",
     ],
     extras_require={
@@ -43,15 +39,7 @@ setup(
             'black>=21.5b2',
             'flake8>=3.9.0',
             'mypy>=0.910',
-            # Rate limiting for CLI operations; included in dev for security compliance
-            'ratelimit>=2.2.1',
         ],
-        'optional': [
-            'matplotlib>=3.4.0',
-            'seaborn>=0.11.0',
-            'jupyter>=1.0.0',
-            # Rate limiting library for potential future HTTP-based management endpoints
-            'ratelimit>=2.2.1',
-        ],
+        'optional': [],
     },
 )
