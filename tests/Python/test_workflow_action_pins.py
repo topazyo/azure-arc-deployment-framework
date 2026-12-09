@@ -2,7 +2,7 @@
 
 The workflows are read with a line scan, not a YAML parser, so the check adds no dependency.
 A loose detector finds lines that hold a ``uses`` key, bare or quoted, in any letter case,
-with a space before the colon or inside a flow mapping; a strict pattern then accepts only
+with a space before the colon or inside a flow mapping or sequence; a strict pattern then accepts only
 ``uses: <ref> # <version tag>`` on one line. A detected line the strict pattern does not
 recognise is reported, so such a spelling fails the test instead of being skipped. Out of
 scope: a key spelled with YAML escapes or as an explicit ``? uses`` key, and a ``uses`` value
@@ -11,7 +11,7 @@ as unrecognised).
 
 Accepted references:
 - ``owner/repo[/path]@<40 lowercase hex>`` followed by ``# v<major>[.<minor>[.<patch>]]``;
-- ``./.github/...`` local actions, whose files this scan also reads;
+- ``./.github/...`` local actions without a ``..`` segment, whose files this scan also reads;
 - ``docker://<image>@sha256:<64 lowercase hex>``.
 """
 from __future__ import annotations
@@ -25,8 +25,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 GITHUB_DIR = REPO_ROOT / ".github"
 WORKFLOW_FILES = sorted((GITHUB_DIR / "workflows").glob("*.y*ml"))
 
-# Any `uses` key: bare, quoted, capitalised, with a space before the colon, or inside a flow mapping.
-USES_KEY = re.compile(r"""(?:^|[\s{,])["']?uses["']?[ \t]*:""", re.IGNORECASE)
+# A `uses` key: bare, quoted, capitalised, with a space before the colon, or inside a flow mapping or sequence.
+USES_KEY = re.compile(r"""(?:^|[\s{\[,])["']?uses["']?[ \t]*:""", re.IGNORECASE)
 # The one accepted line form: optional list dash, `uses:`, one value, optional ` # comment`.
 USES_LINE = re.compile(
     r"""[ ]*(?:-[ ]+)?uses:[ ]+(?P<value>"[A-Za-z0-9_./:@-]+"|'[A-Za-z0-9_./:@-]+'|[A-Za-z0-9_./:@-]+)"""
@@ -75,7 +75,7 @@ def line_problem(line: str) -> str | None:
     ref = match.group("value")
     if ref[0] in "\"'":
         ref = ref[1:-1]
-    if ref.startswith("./.github/"):
+    if ref.startswith("./.github/") and ".." not in ref.split("/"):
         return None
     if ref.startswith("docker://"):
         if DOCKER_REF.fullmatch(ref):
@@ -188,7 +188,7 @@ ACCEPTED = {
     "owner-mixed-case": f"        uses: Azure/login@{SHA} # v2.3.0",
 }
 
-# Each rejected line is PLAIN with one change, and names the rule that must reject it.
+# Each rejected line names the rule that must reject it; the rows built from PLAIN change one thing.
 REJECTED = {
     "tag-only": (PLAIN.replace(f"@{SHA}", "@v6"), REF_PROBLEM),
     "short-sha": (PLAIN.replace(SHA, SHA[:7]), REF_PROBLEM),
@@ -200,6 +200,7 @@ REJECTED = {
     "double-at-path": (PLAIN.replace("actions/checkout@", "actions/checkout/x@v1@"), REF_PROBLEM),
     "no-owner": (PLAIN.replace("actions/checkout@", "checkout@"), REF_PROBLEM),
     "local-outside-github": ("        uses: ./tools/my-action", REF_PROBLEM),
+    "local-dotdot": ("        uses: ./.github/../tools/my-action", REF_PROBLEM),
     "no-comment": (PLAIN.replace(" # v6.1.0", ""), "missing"),
     "comment-not-version": (PLAIN.replace("# v6.1.0", "# main"), "not a version tag"),
     "comment-empty": (PLAIN.replace("# v6.1.0", "#"), "not a version tag"),
@@ -236,6 +237,7 @@ SCAN_FLAGGED = {
     "quoted-key": '      - "uses": actions/checkout@v6',
     "space-before-colon": "        uses : actions/checkout@v6",
     "flow-mapping": "      - {name: x, uses: actions/checkout@v6}",
+    "flow-sequence": "    steps: [uses: actions/checkout@v6]",
     "key-capitalised": "        Uses: actions/checkout@v6",
     "tab-after-colon": "        uses:\tactions/checkout@v6",
     "unpinned-with-comment": "      - uses: actions/checkout@v6 # v6.1.0",
@@ -293,6 +295,10 @@ PERMISSION_TEXTS = {
     ),
     "comment-line-only": ("permissions:\n  # least privilege\n  contents: read\njobs:\n", {"contents": "read"}),
     "contents-write": ("permissions:\n  contents: write\njobs:\n", {"contents": "write"}),
+    "quoted-key": (
+        'permissions:\n  contents: read\n  "actions": write\njobs:\n',
+        'unrecognised permissions line: "actions": write',
+    ),
     "job-level-only": ("jobs:\n  a:\n    permissions:\n      contents: read\n", None),
     "inline-read-all": ("permissions: read-all\njobs:\n", "read-all"),
     "inline-empty": ("permissions: {}\njobs:\n", "{}"),

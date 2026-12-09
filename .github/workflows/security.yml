@@ -18,9 +18,10 @@ jobs:
   secret-scan:
     name: Gitleaks Secret Scan
     runs-on: ubuntu-latest
-    # On pull requests gitleaks-action lists the PR's commits through the API with
-    # GITHUB_TOKEN; pull-requests: read covers that call. A job-level block replaces
-    # the top-level one, so contents: read is repeated here.
+    # On pull requests gitleaks-action lists the PR's commits, and on a finding its
+    # review comments, through the API with GITHUB_TOKEN; pull-requests: read covers
+    # those reads. A job-level block replaces the top-level one, so contents: read is
+    # repeated here.
     permissions:
       contents: read
       pull-requests: read
