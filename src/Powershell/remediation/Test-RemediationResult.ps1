@@ -1,7 +1,7 @@
 # Test-RemediationResult.ps1
 # This script executes defined validation steps to test the outcome of a remediation action.
 # TODO: Implement full EventLogQuery (requires WorkspaceID, Az module).
-# TODO: Enhance ScriptExecutionCheck/FunctionCall to handle parameters and more complex ExpectedResult evaluations.
+# Remediation policy (PR-49): ScriptExecutionCheck and FunctionCall steps are refused; they report Failed with ActualResult 'RefusedByPolicy' and run nothing.
 
 Function Test-RemediationResult {
     [CmdletBinding()]
@@ -41,28 +41,6 @@ Function Test-RemediationResult {
 
     Write-ActivityLog "Starting Test-RemediationResult script. Number of validation steps: $($ValidationSteps.Count)."
 
-    function Test-ExpectedOutcome {
-        param(
-            [string]$Expected,
-            [string]$Actual,
-            [System.Collections.IEnumerable]$StdOutput,
-            [System.Collections.IEnumerable]$Errors
-        )
-
-        if ([string]::IsNullOrWhiteSpace($Expected)) {
-            return ($null -eq $Errors -or ($Errors | Measure-Object).Count -eq 0)
-        }
-
-        switch -regex ($Expected) {
-            '^\$true$' { return ($StdOutput -contains $true) }
-            '^\$false$' { return ($StdOutput -contains $false) }
-            '^0$' { return (($null -eq $Errors -or ($Errors | Measure-Object).Count -eq 0)) }
-            '^Contains\s+"(.+)"$' { return (($Actual) -match $Matches[1]) }
-            '^Regex\s*:(.+)$' { return (($Actual) -match $Matches[1]) }
-            default { return ($Actual -eq $Expected) }
-        }
-    }
-
     if (-not $ValidationSteps -or $ValidationSteps.Count -eq 0) {
         Write-ActivityLog "No validation steps provided. Cannot perform test." -Level "WARNING"
         return @{ OverallValidationStatus = "SkippedNoSteps"; ValidationStepResults = @() }
@@ -89,11 +67,6 @@ Function Test-RemediationResult {
         $stepError = $null
 
         try {
-            $invocationParams = @{}
-            if ($step.PSObject.Properties['Parameters'] -and $step.Parameters -is [hashtable]) {
-                $invocationParams = $step.Parameters
-            }
-
             switch ($step.ValidationType) {
                 "ServiceStateCheck" {
                     $serviceName = $step.ValidationTarget
@@ -128,52 +101,18 @@ Function Test-RemediationResult {
                     $step.ActualResult = "NotImplemented_AzureContextRequired"
                 }
                 "ScriptExecutionCheck" {
-                    $scriptPath = $step.ValidationTarget
-                    $expectedResultStr = $step.ExpectedResult # e.g., "$true", "0", "Contains 'Success'"
-                    Write-ActivityLog "ScriptExecutionCheck: Path='$scriptPath', ExpectedResultString='$expectedResultStr'"
-
-                    if (Test-Path $scriptPath -PathType Leaf) {
-                        $scriptOutput = & $scriptPath @invocationParams *>&1 # Capture all streams
-                        $errorsInOutput = $scriptOutput | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] }
-                        $stdOutput = $scriptOutput | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }
-                        $stdOutputArray = @($stdOutput)
-                        $errorsArray = @($errorsInOutput)
-
-                        $step.ActualResult = $stdOutputArray -join [System.Environment]::NewLine
-                        if ($errorsInOutput) { $stepError = $errorsArray -join [System.Environment]::NewLine }
-
-                        $step.Status = if (Test-ExpectedOutcome -Expected $expectedResultStr -Actual $step.ActualResult -StdOutput $stdOutputArray -Errors $errorsArray) { "Success" } else { "Failed" }
-                        Write-ActivityLog "Script execution result: Status='$($step.Status)'. Output captured. Errors: '$stepError'"
-                    } else {
-                        $step.Status = "Failed"
-                        $step.ActualResult = "NotFound"
-                        $stepError = "Validation script not found: $scriptPath"
-                        Write-ActivityLog $stepError -Level "ERROR"
-                    }
+                    # Refused by remediation policy (PR-49): validation rules may not run scripts.
+                    $step.Status = "Failed"
+                    $step.ActualResult = "RefusedByPolicy"
+                    $stepError = "ScriptExecutionCheck validation steps are refused by remediation policy."
+                    Write-ActivityLog "Validation step '$($step.ValidationStepId)': $stepError" -Level "WARNING"
                 }
-                "FunctionCall" { # Similar to ScriptExecutionCheck
-                    $functionName = $step.ValidationTarget
-                    $expectedResultStr = $step.ExpectedResult
-                    Write-ActivityLog "FunctionCall: Name='$functionName', ExpectedResultString='$expectedResultStr'"
-                    $funcCmd = Get-Command -Name $functionName -CommandType Function -ErrorAction SilentlyContinue
-                    if ($funcCmd) {
-                        $funcOutput = & $functionName @invocationParams *>&1 # Add parameters if step defines them
-                        $errorsInOutput = $funcOutput | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] }
-                        $stdOutput = $funcOutput | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }
-                        $stdOutputArray = @($stdOutput)
-                        $errorsArray = @($errorsInOutput)
-
-                        $step.ActualResult = $stdOutputArray -join [System.Environment]::NewLine
-                        if ($errorsInOutput) { $stepError = $errorsArray -join [System.Environment]::NewLine }
-
-                        $step.Status = if (Test-ExpectedOutcome -Expected $expectedResultStr -Actual $step.ActualResult -StdOutput $stdOutputArray -Errors $errorsArray) { "Success" } else { "Failed" }
-                        Write-ActivityLog "Function call result: Status='$($step.Status)'. Output captured. Errors: '$stepError'"
-                    } else {
-                        $step.Status = "Failed"
-                        $step.ActualResult = "NotFound"
-                        $stepError = "Validation function not found: $functionName"
-                        Write-ActivityLog $stepError -Level "ERROR"
-                    }
+                "FunctionCall" {
+                    # Refused by remediation policy (PR-49): validation rules may not call functions.
+                    $step.Status = "Failed"
+                    $step.ActualResult = "RefusedByPolicy"
+                    $stepError = "FunctionCall validation steps are refused by remediation policy."
+                    Write-ActivityLog "Validation step '$($step.ValidationStepId)': $stepError" -Level "WARNING"
                 }
                 "ManualCheck" {
                     Write-ActivityLog "ManualCheck required for StepID '$($step.ValidationStepId)': $($step.Description)" -Level "INFO"

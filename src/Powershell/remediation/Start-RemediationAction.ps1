@@ -1,8 +1,8 @@
 # Start-RemediationAction.ps1
 # This script executes an approved remediation action.
-# Requires admin rights for registry/service changes. Use -BackupStateBeforeExecution with optional -BackupCompress/-BackupKeepUncompressed to capture state.
-# TODO: Implement actual call to Backup-OperationState.ps1 when available.
-# TODO: Enhance argument string conversion for executables if complex scenarios arise.
+# Requires admin rights for registry/service changes. Use -BackupStateBeforeExecution with -BackupItems (and optional -BackupCompress/-BackupKeepUncompressed) to capture state first.
+# Remediation policy (PR-49): 'Script' and 'Function' actions are refused; an 'Executable' action runs only when its RemediationActionId is listed in
+# actions\allowlist.json, and then only the listed System32 file with the listed arguments. A refused action returns Status 'Failed' with a PolicyRefusal code.
 
 Function Start-RemediationAction {
     [CmdletBinding(SupportsShouldProcess = $true)]
@@ -17,13 +17,19 @@ Function Start-RemediationAction {
         [string]$BackupPath, # Default will be constructed if not provided but backup is true
 
         [Parameter(Mandatory=$false)]
-        [string]$BackupScriptPath, # Optional override for Backup-OperationState.ps1
+        [object[]]$BackupItems, # Items for Backup-OperationState -ItemsToBackup; supplied by the caller, never by rule data
+
+        [Parameter(Mandatory=$false)]
+        [string]$BackupScriptPath, # Optional override for Backup-OperationState.ps1 (must define Backup-OperationState)
 
         [Parameter(Mandatory=$false)]
         [switch]$BackupCompress,
 
         [Parameter(Mandatory=$false)]
         [switch]$BackupKeepUncompressed,
+
+        [Parameter(Mandatory=$false)]
+        [string]$ActionAllowlistPath = (Join-Path $PSScriptRoot 'actions\allowlist.json'),
 
         [Parameter(Mandatory=$false)]
         [string]$LogPath = "C:\ProgramData\AzureArcFramework\Logs\StartRemediationAction_Activity.log"
@@ -57,23 +63,104 @@ Function Start-RemediationAction {
         }
     }
 
-    # --- Helper to convert Hashtable to ArgumentList string for executables ---
-    function ConvertTo-ArgumentListString {
-        param([hashtable]$Parameters)
-        $argList = [System.Collections.Generic.List[string]]::new()
-        foreach ($key in $Parameters.Keys) {
-            $value = $Parameters[$key]
-            # Basic quoting for values with spaces. More complex scenarios might need robust escaping.
-            $formattedValue = if ("$value".Contains(" ") -and -not ("$value".StartsWith('"') -and "$value".EndsWith('"'))) { "`"$value`"" } else { "$value" }
-
-            # Common conventions: -Key Value or /Key:Value. Using -Key Value here.
-            if ($key.Length -eq 1) { # Single char param often uses one dash
-                 $argList.Add("-$key $formattedValue")
-            } else { # Multi-char param often uses two dashes, or one, depending on exe. Sticking to one for simplicity.
-                 $argList.Add("-$key $formattedValue")
-            }
+    # --- Allowlist reader: the whole file is refused on any unexpected shape ---
+    function Test-ExactPropertyName {
+        param([object]$InputObject, [string[]]$Expected)
+        $names = @($InputObject.PSObject.Properties | ForEach-Object { $_.Name })
+        if ($names.Count -ne $Expected.Count) { return $false }
+        foreach ($name in $Expected) {
+            if (-not ($names -ccontains $name)) { return $false }
         }
-        return $argList -join " "
+        return $true
+    }
+
+    # ConvertFrom-Json on PowerShell 7 keeps the last of two identical keys, so keys are checked in the raw text:
+    # every object key must be a plain name, and no object may repeat a key, ignoring case.
+    function Test-JsonKeyUnique {
+        param([string]$Text)
+        $objects = [System.Collections.Generic.Stack[object]]::new()
+        $index = 0
+        while ($index -lt $Text.Length) {
+            $character = $Text[$index]
+            if ($character -eq [char]'"') {
+                $start = $index + 1
+                $index++
+                while ($index -lt $Text.Length -and $Text[$index] -ne [char]'"') {
+                    if ($Text[$index] -eq [char]'\') { $index++ }
+                    $index++
+                }
+                if ($index -ge $Text.Length) { return $false }
+                $token = $Text.Substring($start, $index - $start)
+                $index++
+                $next = $index
+                while ($next -lt $Text.Length -and [char]::IsWhiteSpace($Text[$next])) { $next++ }
+                if ($next -lt $Text.Length -and $Text[$next] -eq [char]':' -and $objects.Count -gt 0) {
+                    if ($token -cnotmatch '^[A-Za-z0-9_-]{1,64}\z') { return $false }
+                    if (-not $objects.Peek().Add($token)) { return $false }
+                }
+                continue
+            }
+            if ($character -eq [char]'{') {
+                $objects.Push([System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase))
+            } elseif ($character -eq [char]'}') {
+                if ($objects.Count -eq 0) { return $false }
+                [void]$objects.Pop()
+            }
+            $index++
+        }
+        return $true
+    }
+
+    function Read-RemediationAllowlist {
+        param([string]$Path)
+        $invalid = [PSCustomObject]@{ Valid = $false; Executables = $null }
+        try {
+            if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $invalid }
+            $text = [System.IO.File]::ReadAllText($Path)
+            if ([string]::IsNullOrWhiteSpace($text)) { return $invalid }
+            if (-not (Test-JsonKeyUnique -Text $text)) { return $invalid }
+            $document = ConvertFrom-Json -InputObject $text -ErrorAction Stop
+            if ($document -isnot [System.Management.Automation.PSCustomObject]) { return $invalid }
+            if (-not (Test-ExactPropertyName -InputObject $document -Expected @('schemaVersion', 'executables'))) { return $invalid }
+            $version = $document.schemaVersion
+            if (-not (($version -is [int] -or $version -is [long]) -and $version -eq 1)) { return $invalid }
+            $executables = $document.executables
+            if ($executables -isnot [System.Management.Automation.PSCustomObject]) { return $invalid }
+
+            $map = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
+            foreach ($property in $executables.PSObject.Properties) {
+                $entry = $property.Value
+                if ($entry -isnot [System.Management.Automation.PSCustomObject]) { return $invalid }
+                if (-not (Test-ExactPropertyName -InputObject $entry -Expected @('file', 'arguments'))) { return $invalid }
+                $file = $entry.file
+                if ($file -isnot [string] -or $file -cnotmatch '^[A-Za-z0-9_-]{1,64}\.exe\z') { return $invalid }
+                $arguments = $entry.arguments
+                if ($arguments -isnot [array] -or $arguments.Count -gt 16) { return $invalid }
+                foreach ($argument in $arguments) {
+                    if ($argument -isnot [string] -or $argument -cnotmatch '^[A-Za-z0-9/:_.=-]{1,64}\z') { return $invalid }
+                }
+                if ($map.ContainsKey($property.Name)) { return $invalid }
+                $map[$property.Name] = [PSCustomObject]@{ File = $file; Arguments = [string[]]@($arguments) }
+            }
+            return [PSCustomObject]@{ Valid = $true; Executables = $map }
+        }
+        catch {
+            return $invalid
+        }
+    }
+
+    function Test-ReparsePointOnPath {
+        param([string]$FullPath)
+        $current = $FullPath
+        while (-not [string]::IsNullOrEmpty($current)) {
+            if ([System.IO.Directory]::Exists($current) -or [System.IO.File]::Exists($current)) {
+                if ([System.IO.File]::GetAttributes($current) -band [System.IO.FileAttributes]::ReparsePoint) { return $true }
+            }
+            $parent = [System.IO.Path]::GetDirectoryName($current)
+            if ([string]::Equals($parent, $current, [System.StringComparison]::OrdinalIgnoreCase)) { break }
+            $current = $parent
+        }
+        return $false
     }
 
     Write-ActivityLog "Starting Start-RemediationAction script for Action ID: '$($ApprovedAction.RemediationActionId)', Title: '$($ApprovedAction.Title)'."
@@ -96,121 +183,142 @@ Function Start-RemediationAction {
     $backupAttempted = $false
     $backupSucceeded = $false
     $actualBackupPath = $null
-    $resolvedParameters = @{}
-    if ($ApprovedAction.PSObject.Properties['ResolvedParameters'] -and $ApprovedAction.ResolvedParameters -is [hashtable]) {
-        $resolvedParameters = $ApprovedAction.ResolvedParameters
-    }
+    $policyRefusal = $null
 
-    # Resolve backup script path relative to remediation folder if not provided
+    $actionId = $ApprovedAction.RemediationActionId
+    $typeProperty = $ApprovedAction.PSObject.Properties['ImplementationType']
+    $implementationType = if ($typeProperty) { $typeProperty.Value } else { $null }
+    $targetProperty = $ApprovedAction.PSObject.Properties['TargetScriptPath']
+    $ruleTarget = if ($targetProperty -and $null -ne $targetProperty.Value) { [string]$targetProperty.Value } else { '' }
+
+    # Default backup script: beside this file's folder, not the caller's.
     if (-not $BackupScriptPath) {
-        $callerPath = $MyInvocation.PSCommandPath
-        if (-not $callerPath) { $callerPath = $MyInvocation.MyCommand.Path }
-        $resolvedRoot = if (-not [string]::IsNullOrWhiteSpace($callerPath)) { Split-Path -Parent $callerPath } elseif ($PSCommandPath) { Split-Path -Parent $PSCommandPath } elseif ($PSScriptRoot) { $PSScriptRoot } else { Get-Location }
-        $BackupScriptPath = Join-Path $resolvedRoot "..\utils\Backup-OperationState.ps1"
+        $BackupScriptPath = Join-Path $PSScriptRoot '..\utils\Backup-OperationState.ps1'
     }
 
-    # --- Backup State (Conceptual for V1) ---
-    if ($BackupStateBeforeExecution) {
-        $backupAttempted = $true
-        if ([string]::IsNullOrWhiteSpace($BackupPath)) {
-            $timestampForPath = Get-Date -Format "yyyyMMddHHmmss"
-            $actualBackupPath = "C:\ProgramData\AzureArcFramework\Backups\$($ApprovedAction.RemediationActionId)_$timestampForPath"
-        } else {
-            $actualBackupPath = $BackupPath
-        }
-        if (Test-Path $BackupScriptPath -PathType Leaf) {
-            try {
-                Write-ActivityLog "Initiating backup using '$BackupScriptPath' to '$actualBackupPath' for action '$($ApprovedAction.RemediationActionId)'."
-                $backupParams = @{ OperationName = "Before_$($ApprovedAction.RemediationActionId)"; BackupPath = $actualBackupPath; ErrorAction = 'Stop' }
-                $backupCmd = Get-Command -Path $BackupScriptPath -ErrorAction SilentlyContinue
-                if ($backupCmd -and $backupCmd.Parameters.ContainsKey('Compress') -and $BackupCompress) { $backupParams.Compress = $true }
-                if ($backupCmd -and $backupCmd.Parameters.ContainsKey('KeepUncompressed') -and $BackupKeepUncompressed) { $backupParams.KeepUncompressed = $true }
-                & $BackupScriptPath @backupParams
-                $backupSucceeded = $true
-                Write-ActivityLog "Backup completed for action '$($ApprovedAction.RemediationActionId)' to '$actualBackupPath'."
-            } catch {
-                Write-ActivityLog "Backup script failed for '$($ApprovedAction.RemediationActionId)'. Error: $($_.Exception.Message)" -Level "ERROR"
-            }
-        } else {
-            Write-ActivityLog "Backup-OperationState.ps1 not found at '$BackupScriptPath'. Proceeding without backup." -Level "WARNING"
-        }
-    }
-
-    if (-not $backupSucceeded -and $backupAttempted -and $actualBackupPath -and (Test-Path $actualBackupPath -ErrorAction SilentlyContinue)) {
-        $backupSucceeded = $true
-    }
-
-    # --- Execute Action based on ImplementationType ---
     if ($PSCmdlet.ShouldProcess($ApprovedAction.Title, "Execute Remediation (Type: $($ApprovedAction.ImplementationType))")) {
-        Write-ActivityLog "Executing action: '$($ApprovedAction.Title)' (Type: $($ApprovedAction.ImplementationType))."
         try {
-            switch ($ApprovedAction.ImplementationType) {
-                "Script" {
-                    if (-not (Test-Path $ApprovedAction.TargetScriptPath -PathType Leaf)) {
-                        throw "Target script not found: $($ApprovedAction.TargetScriptPath)"
-                    }
-                    Write-ActivityLog "Executing script: '$($ApprovedAction.TargetScriptPath)' with params: $($ApprovedAction.ResolvedParameters | Out-String)"
-                    # Using try/catch for the script execution itself to capture its specific errors
-                    $scriptOutput = . $ApprovedAction.TargetScriptPath @resolvedParameters *>&1 # Merge all streams
-
-                    $scriptOutput | ForEach-Object {
-                        if ($_ -is [System.Management.Automation.ErrorRecord]) {
-                            $actionErrors.Add($_.ToString())
-                            # Also add to $Error austomatic variable if needed, but $actionErrors captures it
+            # --- 1. Policy check: decide what may run before anything runs ---
+            $launch = $null
+            if ($implementationType -isnot [string]) {
+                $policyRefusal = 'ImplementationTypeInvalid'
+            } else {
+                switch -CaseSensitive -Exact ($implementationType) {
+                    'Script' { $policyRefusal = 'ScriptDisabled' }
+                    'Function' { $policyRefusal = 'FunctionDisabled' }
+                    'Manual' { }
+                    'Executable' {
+                        $allowlist = Read-RemediationAllowlist -Path $ActionAllowlistPath
+                        $entry = $null
+                        if (-not $allowlist.Valid) {
+                            $policyRefusal = 'AllowlistInvalid'
+                        } elseif ($actionId -isnot [string] -or -not $allowlist.Executables.TryGetValue($actionId, [ref]$entry)) {
+                            $policyRefusal = 'ExecutableNotAllowlisted'
                         } else {
-                            $actionOutput.Add($_.ToString())
+                            $fullPath = [System.IO.Path]::Combine([System.Environment]::SystemDirectory, $entry.File)
+                            if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
+                                $policyRefusal = 'ExecutableMissing'
+                            } elseif (-not ([string]::Equals($ruleTarget, $entry.File, [System.StringComparison]::OrdinalIgnoreCase) -or
+                                            [string]::Equals($ruleTarget, $fullPath, [System.StringComparison]::OrdinalIgnoreCase))) {
+                                $policyRefusal = 'ExecutableTargetMismatch'
+                            } else {
+                                $launch = [PSCustomObject]@{ FilePath = $fullPath; Arguments = $entry.Arguments }
+                            }
                         }
                     }
-                    # $LASTEXITCODE applies to external executables, not directly to PS scripts unless they explicitly set it.
-                    # Success is determined by absence of errors for scripts/functions.
-                    $actionStatus = if ($actionErrors.Count -gt 0) { "SuccessWithErrors" } else { "Success" }
+                    default { throw "Unsupported ImplementationType: '$implementationType'" }
                 }
-                "Function" {
-                    $functionCmd = Get-Command -Name $ApprovedAction.TargetFunction -CommandType Function -ErrorAction SilentlyContinue
-                    if (-not $functionCmd) {
-                        throw "Target function not found or not a Function: '$($ApprovedAction.TargetFunction)'"
-                    }
-                    Write-ActivityLog "Executing function: '$($ApprovedAction.TargetFunction)' with params: $($ApprovedAction.ResolvedParameters | Out-String)"
-                    $funcOutput = . $ApprovedAction.TargetFunction @resolvedParameters *>&1
+            }
 
-                    $funcOutput | ForEach-Object {
-                        if ($_ -is [System.Management.Automation.ErrorRecord]) {
-                            $actionErrors.Add($_.ToString())
-                        } else {
-                            $actionOutput.Add($_.ToString())
-                        }
-                    }
-                    $actionStatus = if ($actionErrors.Count -gt 0) { "SuccessWithErrors" } else { "Success" }
-                }
-                "Executable" {
-                    if (-not (Test-Path $ApprovedAction.TargetScriptPath -PathType Leaf)) {
-                        throw "Target executable not found: $($ApprovedAction.TargetScriptPath)"
-                    }
-                    $argString = ConvertTo-ArgumentListString -Parameters $resolvedParameters
-                    Write-ActivityLog "Executing executable: '$($ApprovedAction.TargetScriptPath)' with args: '$argString'"
-
-                    # For executables, capturing stdout/stderr directly while using -Wait -PassThru is tricky.
-                    # Standard approach is to redirect to temp files or use $process.StandardOutput.
-                    # For simplicity, we'll focus on ExitCode here. Stdout/stderr capture would be an enhancement.
-                    $process = Start-Process -FilePath $ApprovedAction.TargetScriptPath -ArgumentList $argString -Wait -PassThru -ErrorAction Stop
-                    $actionExitCode = $process.ExitCode
-                    $actionOutput.Add("Executable started. Exit Code: $actionExitCode.") # Basic output
-                    if ($actionExitCode -ne 0) {
-                        $actionStatus = "Failed"
-                        $actionErrors.Add("Executable exited with code: $actionExitCode.")
-                        Write-ActivityLog "Executable failed with ExitCode: $actionExitCode" -Level "ERROR"
+            # --- 2. Backup: fail closed, before the action ---
+            if (-not $policyRefusal -and $BackupStateBeforeExecution) {
+                $backupAttempted = $true
+                if ([string]::IsNullOrWhiteSpace($BackupPath)) {
+                    if ($actionId -is [string] -and $actionId -cmatch '^[A-Za-z0-9_-]{1,64}\z') {
+                        $actualBackupPath = "C:\ProgramData\AzureArcFramework\Backups\$($actionId)_$(Get-Date -Format 'yyyyMMddHHmmss')"
                     } else {
-                        $actionStatus = "Success"
+                        $policyRefusal = 'BackupPathInvalid'
+                    }
+                } else {
+                    $actualBackupPath = $BackupPath
+                }
+
+                $items = @($BackupItems | Where-Object { $null -ne $_ })
+                if (-not $policyRefusal -and $items.Count -eq 0) { $policyRefusal = 'BackupItemsMissing' }
+
+                if (-not $policyRefusal) {
+                    $actualBackupPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($actualBackupPath)
+                    if (Test-ReparsePointOnPath -FullPath $actualBackupPath) { $policyRefusal = 'BackupTargetReparsePoint' }
+                }
+                if (-not $policyRefusal) {
+                    try {
+                        [void][System.IO.Directory]::CreateDirectory($actualBackupPath)
+                        $writeProbe = [System.IO.Path]::Combine($actualBackupPath, ".write-probe-$([guid]::NewGuid().ToString('N'))")
+                        [System.IO.File]::WriteAllText($writeProbe, '')
+                        [System.IO.File]::Delete($writeProbe)
+                    } catch {
+                        $policyRefusal = 'BackupTargetNotWritable'
                     }
                 }
-                "Manual" {
-                    Write-ActivityLog "Action requires manual execution: $($ApprovedAction.Description)" -Level "INFO"
-                    $actionStatus = "ManualActionRequired"
-                    $actionOutput.Add("Manual intervention required as per description.")
+                if (-not $policyRefusal -and -not (Test-Path -LiteralPath $BackupScriptPath -PathType Leaf)) { $policyRefusal = 'BackupScriptMissing' }
+
+                if (-not $policyRefusal) {
+                    $resolvedBackupScript = (Resolve-Path -LiteralPath $BackupScriptPath).ProviderPath
+                    $backupParams = @{ OperationId = "Before_$actionId"; BackupPathBase = $actualBackupPath; ItemsToBackup = $items; LogPath = $LogPath; ErrorAction = 'Stop' }
+                    if ($BackupCompress) { $backupParams.Compress = $true }
+                    if ($BackupKeepUncompressed) { $backupParams.KeepUncompressed = $true }
+                    Write-ActivityLog "Initiating backup of $($items.Count) item(s) to '$actualBackupPath' for action '$actionId'."
+                    $backupOutput = $null
+                    try {
+                        $backupOutput = @(& {
+                            param($ScriptFile, $Parameters)
+                            . $ScriptFile
+                            $backupCommand = Get-Command -Name 'Backup-OperationState' -CommandType Function -ErrorAction SilentlyContinue
+                            if (-not $backupCommand -or -not [string]::Equals([string]$backupCommand.ScriptBlock.File, $ScriptFile, [System.StringComparison]::OrdinalIgnoreCase)) {
+                                throw [System.InvalidOperationException]::new('BackupScriptInvalid')
+                            }
+                            Backup-OperationState @Parameters
+                        } $resolvedBackupScript $backupParams)
+                    } catch {
+                        $policyRefusal = if ($_.Exception -is [System.InvalidOperationException] -and $_.Exception.Message -ceq 'BackupScriptInvalid') { 'BackupScriptInvalid' } else { 'BackupFailed' }
+                    }
+                    if (-not $policyRefusal) {
+                        $summary = if ($backupOutput.Count -eq 1) { $backupOutput[0] } else { $null }
+                        $statusProperty = if ($summary -is [System.Management.Automation.PSCustomObject]) { $summary.PSObject.Properties['Status'] } else { $null }
+                        if ($statusProperty -and [string]::Equals([string]$statusProperty.Value, 'Success', [System.StringComparison]::Ordinal)) {
+                            $backupSucceeded = $true
+                            Write-ActivityLog "Backup completed for action '$actionId' to '$actualBackupPath'."
+                        } else {
+                            $policyRefusal = 'BackupFailed'
+                        }
+                    }
                 }
-                default {
-                    throw "Unsupported ImplementationType: '$($ApprovedAction.ImplementationType)'"
+            }
+
+            # --- 3. Execute only what the policy allowed ---
+            if ($policyRefusal) {
+                Write-ActivityLog "Remediation action refused by policy: $policyRefusal." -Level "WARNING"
+                $actionStatus = "Failed"
+                $actionErrors.Add("Refused by remediation policy: $policyRefusal.")
+            } elseif ($launch) {
+                $startParams = @{ FilePath = $launch.FilePath; Wait = $true; PassThru = $true; ErrorAction = 'Stop' }
+                if (@($launch.Arguments).Count -gt 0) { $startParams.ArgumentList = $launch.Arguments }
+                Write-ActivityLog "Executing allowlisted executable '$($launch.FilePath)' with $(@($launch.Arguments).Count) argument(s)."
+                $process = Start-Process @startParams
+                if ($null -eq $process) { throw "Executable launch returned no process object." }
+                $actionExitCode = $process.ExitCode
+                $actionOutput.Add("Executable started. Exit Code: $actionExitCode.") # Basic output
+                if ($actionExitCode -ne 0) {
+                    $actionStatus = "Failed"
+                    $actionErrors.Add("Executable exited with code: $actionExitCode.")
+                    Write-ActivityLog "Executable failed with ExitCode: $actionExitCode" -Level "ERROR"
+                } else {
+                    $actionStatus = "Success"
                 }
+            } else {
+                Write-ActivityLog "Action requires manual execution: $($ApprovedAction.Description)" -Level "INFO"
+                $actionStatus = "ManualActionRequired"
+                $actionOutput.Add("Manual intervention required as per description.")
             }
             Write-ActivityLog "Action '$($ApprovedAction.Title)' execution finished. Status: $actionStatus."
         } catch {
@@ -243,6 +351,7 @@ Function Start-RemediationAction {
         BackupPathUsed        = $actualBackupPath
         BackupCompressRequested = [bool]$BackupCompress
         BackupKeepUncompressedRequested = [bool]$BackupKeepUncompressed
+        PolicyRefusal         = $policyRefusal
     }
 
     Write-ActivityLog "Start-RemediationAction script finished. Final Status: $actionStatus for Action ID '$($ApprovedAction.RemediationActionId)'."

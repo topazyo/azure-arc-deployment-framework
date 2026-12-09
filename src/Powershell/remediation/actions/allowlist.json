@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "executables": {
+    "REM_RunDiskCleanup": {
+      "file": "cleanmgr.exe",
+      "arguments": ["/sagerun:1"]
+    }
+  }
+}
