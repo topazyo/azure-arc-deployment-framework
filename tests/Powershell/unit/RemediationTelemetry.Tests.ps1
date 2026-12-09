@@ -143,6 +143,7 @@ Describe 'Start-AIRemediationWorkflow remediation telemetry' {
     Context 'argv' {
         It 'starts Python with -u and gives the engine each argument as one element' {
             Get-Command -Name ConvertTo-NativeArgumentString -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+            Get-Command -Name Resolve-NativeExecutable -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
             $pr52Output = 'said "done" in C:\temp\'
             $pr52Errors = "line one`r`nline two"
             $models = Join-Path $TestDrive 'models dir\'

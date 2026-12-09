@@ -13,8 +13,9 @@ Describe "Get-PredictiveInsights AI Function" {
     BeforeAll {
         # Source the function. Assumes test file is in tests/Powershell/unit/
         . "$PSScriptRoot/../../../src/Powershell/AI/Get-PredictiveInsights.ps1"
-        # The module loads utils/ itself; dot-sourced, the argument helper must be loaded here.
+        # The module loads utils/ itself; dot-sourced, the argument and executable helpers must be loaded here.
         . "$PSScriptRoot/../../../src/Powershell/utils/ConvertTo-NativeArgumentString.ps1"
+        . "$PSScriptRoot/../../../src/Powershell/utils/Resolve-NativeExecutable.ps1"
     }
 
     BeforeEach {

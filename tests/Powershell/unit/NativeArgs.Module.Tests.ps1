@@ -283,4 +283,115 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
             $FilePath -ceq $script:Python -and $ArgumentList.Count -eq 1 -and $ArgumentList[0] -clike '* "--servername" "SRV08" *'
         }
     }
+
+    # PR-117: the check now lives in utils\Resolve-NativeExecutable.ps1, shared with Start-AIRemediationWorkflow.
+    It 'logs the refusal once' {
+        Mock Write-Log -ModuleName $script:ModuleName { }
+        $exe = Join-Path $script:BinDir 'python.bat'
+        { Get-PredictiveInsights -ServerName 'SRV12' -PythonExecutable $exe -ScriptPath $script:Echo } |
+            Should -Throw -ExpectedMessage "Python executable '*python.bat' is a batch file*"
+        Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Message -like '*is a batch file*' }
+        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+
+    It 'refuses a Python executable that ends in <Case>' -ForEach @(
+        @{ Case = 'a TAB'; Tail = "`t" }
+        @{ Case = 'an LF'; Tail = "`n" }
+        @{ Case = 'a CR LF'; Tail = "`r`n" }
+    ) {
+        $exe = (Join-Path $script:BinDir 'python.bat') + $Tail
+        { Get-PredictiveInsights -ServerName 'SRV13' -PythonExecutable $exe -ScriptPath $script:Echo } |
+            Should -Throw -ExpectedMessage 'Python executable contains a control character*'
+        Test-Path -LiteralPath $script:Marker | Should -BeFalse
+        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+
+    It 'still refuses a batch file with ARC_AI_FORCE_MOCKS=1 and ARC_AI_FORCE_PYTHON_FAIL=1 set (smoke: no code reads them)' {
+        $savedHooks = @{}
+        foreach ($hook in 'ARC_AI_FORCE_MOCKS', 'ARC_AI_FORCE_PYTHON_FAIL') {
+            $savedHooks[$hook] = [Environment]::GetEnvironmentVariable($hook, 'Process')
+        }
+        try {
+            foreach ($hook in $savedHooks.Keys) { [Environment]::SetEnvironmentVariable($hook, '1', 'Process') }
+            $env:ARC_AI_FORCE_MOCKS | Should -BeExactly '1'
+            $env:ARC_AI_FORCE_PYTHON_FAIL | Should -BeExactly '1'
+            $exe = Join-Path $script:BinDir 'python.bat'
+            { Get-PredictiveInsights -ServerName 'SRV14' -PythonExecutable $exe -ScriptPath $script:Echo } |
+                Should -Throw -ExpectedMessage "Python executable '*python.bat' is a batch file*"
+            Test-Path -LiteralPath $script:Marker | Should -BeFalse
+            Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        }
+        finally {
+            foreach ($hook in $savedHooks.Keys) { [Environment]::SetEnvironmentVariable($hook, $savedHooks[$hook], 'Process') }
+        }
+    }
+
+    It 'refuses a wildcard that matches a batch file' {
+        $exe = Join-Path $script:BinDir 'python.?at'
+        { Get-PredictiveInsights -ServerName 'SRV15' -PythonExecutable $exe -ScriptPath $script:Echo } |
+            Should -Throw -ExpectedMessage "Python executable '*python.bat' is a batch file*"
+        Test-Path -LiteralPath $script:Marker | Should -BeFalse
+        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+
+    It 'refuses the default python when PATH lists python.bat first' {
+        $env:PATH = "$script:BinDir;$env:PATH"
+        Get-Command -Name python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source |
+            Should -BeExactly (Join-Path $script:BinDir 'python.bat')
+        { Get-PredictiveInsights -ServerName 'SRV16' -ScriptPath $script:Echo } |
+            Should -Throw -ExpectedMessage "Python executable '*python.bat' is a batch file*"
+        Test-Path -LiteralPath $script:Marker | Should -BeFalse
+        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+
+    It 'refuses a batch file whose name ends in U+2002 as a batch file' {
+        # Start-Process runs it while Get-Command resolves nothing (PR-117 probe 6); before PR-117 this
+        # call ended as "Python executable not found." because the version probe failed first.
+        $exe = (Join-Path $script:BinDir 'python.bat') + [string][char]0x2002
+        { Get-PredictiveInsights -ServerName 'SRV17' -PythonExecutable $exe -ScriptPath $script:Echo } |
+            Should -Throw -ExpectedMessage "Python executable '*' is a batch file*"
+        Test-Path -LiteralPath $script:Marker | Should -BeFalse
+        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+
+    # -ErrorAction SilentlyContinue silences a throw that no try encloses; Pester runs every It inside a try,
+    # so these rows call Get-PredictiveInsights from a child pwsh that has none (PR-117 probe 9: before the fix
+    # the batch file ran with the payload, and then with '--version').
+    It 'starts no batch file when the refusal is silenced by -ErrorAction SilentlyContinue (<Case>)' -ForEach @(
+        @{ Case = 'a .bat path'; UseDefault = $false }
+        @{ Case = 'the default python, with python3.bat on PATH'; UseDefault = $true }
+    ) {
+        $childScript = Join-Path $TestDrive 'silenced-refusal.ps1'
+        Set-Content -LiteralPath $childScript -Encoding ascii -Value @'
+param([string]$Psd1, [string]$Exe, [string]$Echo, [string]$PathValue)
+if ($PathValue) { $env:PATH = $PathValue }
+Import-Module $Psd1 -Force
+if ($Exe) {
+    $null = Get-PredictiveInsights -ServerName 'SRV19' -PythonExecutable $Exe -ScriptPath $Echo -TimeoutSeconds 20 -MaxRetries 0 -ErrorAction SilentlyContinue
+} else {
+    $null = Get-PredictiveInsights -ServerName 'SRV19' -ScriptPath $Echo -TimeoutSeconds 20 -MaxRetries 0 -ErrorAction SilentlyContinue
+}
+'child-done'
+'@
+        $childArgs = @{
+            Psd1      = Join-Path $script:SrcRoot 'AzureArcFramework.psd1'
+            Exe       = if ($UseDefault) { '' } else { Join-Path $script:BinDir 'python.bat' }
+            Echo      = $script:Echo
+            PathValue = if ($UseDefault) { $script:FallbackDir } else { '' }
+        }
+        # Not Get-Process: in the full-suite record (PR-117) '& (Get-Process -Id $PID).Path' named no command,
+        # consistent with a global Get-Process stub such as Core.Coverage.Tests.ps1's (by reading).
+        $pwshPath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        Test-Path -LiteralPath $pwshPath -PathType Leaf | Should -BeTrue
+        $output = & $pwshPath -NoProfile -NonInteractive -File $childScript -Psd1 $childArgs.Psd1 -Exe $childArgs.Exe -Echo $childArgs.Echo -PathValue $childArgs.PathValue 2>&1
+        @($output | Where-Object { "$_" -ceq 'child-done' }).Count | Should -Be 1
+        Test-Path -LiteralPath $script:Marker | Should -BeFalse
+    }
+
+    It 'still reports a name that does not resolve as not found' {
+        Get-Command -Name 'pr117-no-such-python' -CommandType Application -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        { Get-PredictiveInsights -ServerName 'SRV18' -PythonExecutable 'pr117-no-such-python' -ScriptPath $script:Echo } |
+            Should -Throw -ExpectedMessage 'Python executable not found.'
+        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
 }

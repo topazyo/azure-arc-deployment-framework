@@ -112,8 +112,9 @@ Describe "Get-PredictiveInsights - Python Integration Tests" {
             Write-Error "Get-PredictiveInsights.ps1 not found at $($Global:GetPredictiveInsightsFunctionPath)"
         } else {
             . $Global:GetPredictiveInsightsFunctionPath # Source the function AFTER it has been modified to include new params
-            # The module loads utils/ itself; dot-sourced, the argument helper must be loaded here.
+            # The module loads utils/ itself; dot-sourced, the argument and executable helpers must be loaded here.
             . (Join-Path (Split-Path -Parent $Global:GetPredictiveInsightsFunctionPath) '..\utils\ConvertTo-NativeArgumentString.ps1')
+            . (Join-Path (Split-Path -Parent $Global:GetPredictiveInsightsFunctionPath) '..\utils\Resolve-NativeExecutable.ps1')
         }
 
         if (-not (Test-Path $Global:ConfigFilePath)) {

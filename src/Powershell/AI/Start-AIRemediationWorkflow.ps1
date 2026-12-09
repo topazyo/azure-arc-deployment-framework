@@ -26,6 +26,11 @@ Path to remediation rules used to resolve actions.
 .PARAMETER EnableRemediationTelemetry
 Enables export of workflow telemetry for learning and audit scenarios.
 
+.PARAMETER PythonExecutable
+Python executable that runs invoke_ai_engine.py for remediation telemetry (default 'python'). A name that resolves to a
+.bat or .cmd file, or that contains a double quote or a control character, is refused: the workflow logs a warning and
+skips that telemetry call.
+
 .PARAMETER RetrainExportPath
 Optional export path for pending retrain requests.
 
@@ -186,6 +191,14 @@ Function Start-AIRemediationWorkflow {
 
         $pythonPath = $PythonExecutable
         if (-not $pythonPath) { $pythonPath = "python" }
+        # A batch-file interpreter would hand the payload to cmd.exe, which does not honour the argument
+        # quoting (PR-51, PR-117): refuse it before anything starts, and launch exactly the resolved file.
+        try {
+            $pythonPath = Resolve-NativeExecutable -Name $pythonPath
+        } catch {
+            Write-ActivityLog "Remediation telemetry skipped; $($_.Exception.Message)" -Level "WARNING"
+            return $null
+        }
 
         $payloadJson = $null
         try {
@@ -342,16 +355,19 @@ Function Start-AIRemediationWorkflow {
     $overallStatus = "Started"
 
     try {
-        # Telemetry quotes the engine's arguments with ConvertTo-NativeArgumentString (AR-17). This file
-        # is dot-sourced on its own as well as loaded by the module, so it loads the helper itself, and a
-        # missing helper stops the workflow here, before any remediation action runs.
+        # Telemetry quotes the engine's arguments with ConvertTo-NativeArgumentString (AR-17) and checks
+        # the interpreter with Resolve-NativeExecutable (PR-117). This file is dot-sourced on its own as
+        # well as loaded by the module, so it loads both helpers itself, and a missing helper stops the
+        # workflow here, before any remediation action runs.
         if ($EnableRemediationTelemetry) {
-            $nativeArgumentHelper = Join-Path $PSScriptRoot '..\utils\ConvertTo-NativeArgumentString.ps1'
-            if (-not (Test-Path -LiteralPath $nativeArgumentHelper -PathType Leaf)) {
-                Write-ActivityLog "Remediation telemetry needs '$nativeArgumentHelper', which was not found." -Level "ERROR"
-                throw "Dependency script missing."
+            foreach ($helperName in 'ConvertTo-NativeArgumentString.ps1', 'Resolve-NativeExecutable.ps1') {
+                $telemetryHelper = Join-Path $PSScriptRoot "..\utils\$helperName"
+                if (-not (Test-Path -LiteralPath $telemetryHelper -PathType Leaf)) {
+                    Write-ActivityLog "Remediation telemetry needs '$telemetryHelper', which was not found." -Level "ERROR"
+                    throw "Dependency script missing."
+                }
+                . $telemetryHelper
             }
-            . $nativeArgumentHelper
         }
 
         # --- Step 1: Load AI Model (if specified) ---
