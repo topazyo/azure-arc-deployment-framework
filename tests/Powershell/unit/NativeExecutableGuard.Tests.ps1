@@ -145,10 +145,13 @@ Describe 'Resolve-NativeExecutable' {
         @{ Case = 'a trailing CR LF'; Leaf = 'python.bat'; Tail = @(0x0D, 0x0A) }
         @{ Case = 'a trailing U+0085'; Leaf = 'python.bat'; Tail = @(0x85) }
         @{ Case = 'a trailing U+009F'; Leaf = 'python.bat'; Tail = @(0x9F) }
-        @{ Case = 'U+0001 inside'; Leaf = "pyt$([char]1)hon.exe"; Tail = @() }
+        @{ Case = 'U+0001 inside'; Leaf = 'pyt{0}hon.exe'; Tail = @() }
         @{ Case = 'only a TAB'; Leaf = ''; Tail = @(0x09) }
     ) {
-        $exe = if ($Leaf) { Get-GuardName -Folder 'bin' -Leaf $Leaf -Tail $Tail } else { Get-GuardName -Leaf '' -Tail $Tail }
+        # Data values stay printable: Pester writes them into its XML report when the block's setup
+        # fails, and XML refuses U+0001 (the whole report is then lost). {0} becomes U+0001 here.
+        $leafText = $Leaf -f [string][char]1
+        $exe = if ($leafText) { Get-GuardName -Folder 'bin' -Leaf $leafText -Tail $Tail } else { Get-GuardName -Leaf '' -Tail $Tail }
         $thrown = { Resolve-NativeExecutable -Name $exe } |
             Should -Throw -ExpectedMessage 'Python executable contains a control character*' -PassThru
         $thrown.Exception.Message | Should -Not -Match '[\x00-\x1F\x7F-\x9F]'
