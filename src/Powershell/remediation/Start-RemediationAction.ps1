@@ -74,15 +74,19 @@ Function Start-RemediationAction {
         return $true
     }
 
-    # ConvertFrom-Json on PowerShell 7 keeps the last of two identical keys, so keys are checked in the raw text:
-    # every object key must be a plain name, and no object may repeat a key, ignoring case.
+    # ConvertFrom-Json keeps the last of two identical keys and also accepts unquoted or single-quoted keys,
+    # comments and NaN, so the raw text is checked first: every object key must be a double-quoted plain name,
+    # no object may repeat a key (ignoring case), and outside double-quoted strings only JSON punctuation,
+    # whitespace and numbers may appear (the allowlist has no true, false or null values).
     function Test-JsonKeyUnique {
         param([string]$Text)
         $objects = [System.Collections.Generic.Stack[object]]::new()
+        $outside = [System.Text.StringBuilder]::new()
         $index = 0
         while ($index -lt $Text.Length) {
             $character = $Text[$index]
             if ($character -eq [char]'"') {
+                [void]$outside.Append(' ')
                 $start = $index + 1
                 $index++
                 while ($index -lt $Text.Length -and $Text[$index] -ne [char]'"') {
@@ -100,6 +104,7 @@ Function Start-RemediationAction {
                 }
                 continue
             }
+            [void]$outside.Append($character)
             if ($character -eq [char]'{') {
                 $objects.Push([System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase))
             } elseif ($character -eq [char]'}') {
@@ -108,15 +113,18 @@ Function Start-RemediationAction {
             }
             $index++
         }
-        return $true
+        return ($outside.ToString() -cmatch '^(?:\s|[{}\[\]:,]|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)*\z')
     }
 
     function Read-RemediationAllowlist {
         param([string]$Path)
         $invalid = [PSCustomObject]@{ Valid = $false; Executables = $null }
         try {
-            if ([string]::IsNullOrWhiteSpace($Path) -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $invalid }
-            $text = [System.IO.File]::ReadAllText($Path)
+            if ([string]::IsNullOrWhiteSpace($Path)) { return $invalid }
+            # Resolve once against the PowerShell location, so the check and the read name the same file.
+            $allowlistFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+            if (-not (Test-Path -LiteralPath $allowlistFile -PathType Leaf)) { return $invalid }
+            $text = [System.IO.File]::ReadAllText($allowlistFile)
             if ([string]::IsNullOrWhiteSpace($text)) { return $invalid }
             if (-not (Test-JsonKeyUnique -Text $text)) { return $invalid }
             $document = ConvertFrom-Json -InputObject $text -ErrorAction Stop
@@ -247,8 +255,15 @@ Function Start-RemediationAction {
                 if (-not $policyRefusal -and $items.Count -eq 0) { $policyRefusal = 'BackupItemsMissing' }
 
                 if (-not $policyRefusal) {
-                    $actualBackupPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($actualBackupPath)
-                    if (Test-ReparsePointOnPath -FullPath $actualBackupPath) { $policyRefusal = 'BackupTargetReparsePoint' }
+                    # The target must resolve to a rooted file system path; any failure here refuses the action.
+                    try {
+                        $targetProvider = $null
+                        $targetDrive = $null
+                        $resolvedTarget = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($actualBackupPath, [ref]$targetProvider, [ref]$targetDrive)
+                        if ($targetProvider.Name -cne 'FileSystem' -or -not [System.IO.Path]::IsPathRooted($resolvedTarget)) { throw 'Backup target is not a file system path.' }
+                        $actualBackupPath = $resolvedTarget
+                        if (Test-ReparsePointOnPath -FullPath $actualBackupPath) { $policyRefusal = 'BackupTargetReparsePoint' }
+                    } catch { $policyRefusal = 'BackupTargetNotWritable' }
                 }
                 if (-not $policyRefusal) {
                     try {

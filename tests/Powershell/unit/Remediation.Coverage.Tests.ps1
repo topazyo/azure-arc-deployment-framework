@@ -645,8 +645,8 @@ Describe 'Start-RemediationAction.ps1 Coverage' {
     }
 
     It 'refuses a Function action whose function exists (PR-49)' {
-        $script:RemActionCalls = 0
-        function global:Test-RemAction { param() $script:RemActionCalls++; 'done' }
+        $global:RemActionCalls = 0
+        function global:Test-RemAction { param() $global:RemActionCalls++; 'done' }
         $action = [PSCustomObject]@{
             RemediationActionId    = 'REM_Func'
             Title                  = 'Test Function Action'
@@ -658,7 +658,8 @@ Describe 'Start-RemediationAction.ps1 Coverage' {
         Remove-Item Function:global:Test-RemAction -ErrorAction SilentlyContinue
         $result.Status | Should -Be 'Failed'
         $result.PolicyRefusal | Should -BeExactly 'FunctionDisabled'
-        $script:RemActionCalls | Should -Be 0
+        $global:RemActionCalls | Should -Be 0
+        Remove-Variable -Name RemActionCalls -Scope Global -ErrorAction SilentlyContinue
     }
 
     It 'refuses a Function action whose function is missing (PR-49)' {
@@ -794,8 +795,8 @@ Describe 'Test-RemediationResult.ps1 additional branch coverage' {
     }
 
     It 'refuses a FunctionCall whose function exists, without calling it (PR-49)' {
-        $script:DummyCalls = 0
-        Set-Item 'Function:global:Get-TestRemediationDummy' -Value { $script:DummyCalls++; $true }
+        $global:DummyCalls = 0
+        Set-Item 'Function:global:Get-TestRemediationDummy' -Value { $global:DummyCalls++; $true }
         $steps = @([PSCustomObject]@{
             ValidationStepId = 'VS-FC2'
             ValidationType   = 'FunctionCall'
@@ -806,7 +807,8 @@ Describe 'Test-RemediationResult.ps1 additional branch coverage' {
         $result = Test-RemediationResult -ValidationSteps $steps -LogPath "$TestDrive\t.log"
         Remove-Item 'Function:global:Get-TestRemediationDummy' -ErrorAction SilentlyContinue
         $result.ValidationStepResults[0].ActualResult | Should -BeExactly 'RefusedByPolicy'
-        $script:DummyCalls | Should -Be 0
+        $global:DummyCalls | Should -Be 0
+        Remove-Variable -Name DummyCalls -Scope Global -ErrorAction SilentlyContinue
     }
 
     It 'returns Failed overall when one step fails and rest succeed' {

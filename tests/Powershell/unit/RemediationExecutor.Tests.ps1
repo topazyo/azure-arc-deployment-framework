@@ -262,6 +262,12 @@ Describe 'Start-RemediationAction: the allowlist file' {
         @{ Label = 'an escaped entry key'; Json = '{"schemaVersion":1,"executables":{"' + [char]92 + 'u0052EM_T":{"file":"whoami.exe","arguments":[]}}}' }
         @{ Label = 'an entry key with a space'; Json = '{"schemaVersion":1,"executables":{"REM T":{"file":"whoami.exe","arguments":[]}}}' }
         @{ Label = 'a case-only duplicate entry key'; Json = '{"schemaVersion":1,"executables":{"REM_T":{"file":"whoami.exe","arguments":[]},"rem_t":{"file":"whoami.exe","arguments":[]}}}' }
+        # ConvertFrom-Json accepts the following on both editions or on PowerShell 7 (probe 6); the raw-text check refuses them.
+        @{ Label = 'an unquoted duplicate entry key'; Json = '{"schemaVersion":1,"executables":{"REM_T":{"file":"whoami.exe","arguments":[]},REM_T:{"file":"whoami.exe","arguments":["/user"]}}}' }
+        @{ Label = 'a single-quoted key'; Json = '{"schemaVersion":1,"executables":{''REM_T'':{"file":"whoami.exe","arguments":[]}}}' }
+        @{ Label = 'a line comment'; Json = "{`"schemaVersion`":1, // note`n`"executables`":{`"REM_T`":{`"file`":`"whoami.exe`",`"arguments`":[]}}}" }
+        @{ Label = 'a block comment'; Json = '{"schemaVersion":1, /* note */ "executables":{"REM_T":{"file":"whoami.exe","arguments":[]}}}' }
+        @{ Label = 'a NaN value'; Json = '{"schemaVersion":NaN,"executables":{"REM_T":{"file":"whoami.exe","arguments":[]}}}' }
     ) {
         $allow = New-TestFile -Name 'allow-shape.json' -Content $Json
         $result = Start-RemediationAction -ApprovedAction (New-TestAction) -ActionAllowlistPath $allow -LogPath $script:Log -Confirm:$false
@@ -274,6 +280,20 @@ Describe 'Start-RemediationAction: the allowlist file' {
         $result = Start-RemediationAction -ApprovedAction (New-TestAction) -ActionAllowlistPath (Join-Path $TestDrive 'no-such-allow.json') -LogPath $script:Log -Confirm:$false
         $result.PolicyRefusal | Should -BeExactly 'AllowlistInvalid'
         Should -Invoke Start-Process -Times 0 -Exactly
+    }
+
+    It 'reads a relative allowlist path from the PowerShell location' {
+        New-TestFile -Name 'allow-relative.json' -Content $script:WhoAllow | Out-Null
+        # Premise: the process directory is not the PowerShell location, so a read that ignored the location would miss the file.
+        [System.Environment]::CurrentDirectory | Should -Not -Be ([System.IO.Path]::GetFullPath($TestDrive))
+        Push-Location $TestDrive
+        try {
+            $result = Start-RemediationAction -ApprovedAction (New-TestAction) -ActionAllowlistPath 'allow-relative.json' -LogPath $script:Log -Confirm:$false
+        } finally {
+            Pop-Location
+        }
+        $result.Status | Should -BeExactly 'Success'
+        Should -Invoke Start-Process -Times 1 -Exactly
     }
 
     It 'refuses an entry file spelled <Label>' -ForEach @(
@@ -398,10 +418,21 @@ Describe 'Start-RemediationAction: backup before the action' {
         @{ Label = 'sits under a file'; Case = 'under-file' }
         @{ Label = 'is a file'; Case = 'is-file' }
         @{ Label = 'denies writing'; Case = 'deny' }
+        @{ Label = 'is on a drive that does not exist'; Case = 'no-drive' }
+        @{ Label = 'is not a file system path'; Case = 'registry' }
     ) {
         $target = Join-Path $TestDrive "bk-$Case"
         $denyRule = $null
+        # A planted path check could create a relative folder under the process directory; keep that inside TestDrive.
+        $savedDirectory = [System.Environment]::CurrentDirectory
+        [System.Environment]::CurrentDirectory = $TestDrive
         switch ($Case) {
+            'no-drive' {
+                $used = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpperInvariant() }) + @(Get-PSDrive | ForEach-Object { $_.Name.ToUpperInvariant() })
+                $letter = @([char[]]'QRSTUVWXYZ' | Where-Object { $used -notcontains [string]$_ })[0]
+                $target = "${letter}:\pr49-backup"
+            }
+            'registry' { $target = 'HKCU:\Software\pr49-backup-target' }
             'under-file' { $target = Join-Path (New-TestFile -Name 'plain.txt' -Content 'x') 'sub' }
             'is-file' { $target = New-TestFile -Name 'bk-file.txt' -Content 'x' }
             'deny' {
@@ -418,12 +449,14 @@ Describe 'Start-RemediationAction: backup before the action' {
         try {
             $result = Start-RemediationAction -ApprovedAction (New-TestAction) -BackupStateBeforeExecution $true -BackupItems $script:Items -BackupPath $target -BackupScriptPath $script:Stub -ActionAllowlistPath $script:Allow -LogPath $script:Log -Confirm:$false
         } finally {
+            [System.Environment]::CurrentDirectory = $savedDirectory
             if ($denyRule) {
                 $acl = Get-Acl -LiteralPath $target
                 [void]$acl.RemoveAccessRule($denyRule)
                 Set-Acl -LiteralPath $target -AclObject $acl
             }
         }
+        if ($Case -eq 'registry') { Test-Path -LiteralPath 'HKCU:\Software\pr49-backup-target' | Should -BeFalse }
         $result.PolicyRefusal | Should -BeExactly 'BackupTargetNotWritable'
         $result.BackupSuccessful | Should -BeFalse
         $global:Pr49BackupCalls | Should -Be 0
