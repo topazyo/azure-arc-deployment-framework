@@ -379,7 +379,10 @@ if ($Exe) {
             Echo      = $script:Echo
             PathValue = if ($UseDefault) { $script:FallbackDir } else { '' }
         }
-        $pwshPath = (Get-Process -Id $PID).Path
+        # Not Get-Process: in the full-suite record (PR-117) '& (Get-Process -Id $PID).Path' named no command,
+        # consistent with a global Get-Process stub such as Core.Coverage.Tests.ps1's (by reading).
+        $pwshPath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        Test-Path -LiteralPath $pwshPath -PathType Leaf | Should -BeTrue
         $output = & $pwshPath -NoProfile -NonInteractive -File $childScript -Psd1 $childArgs.Psd1 -Exe $childArgs.Exe -Echo $childArgs.Echo -PathValue $childArgs.PathValue 2>&1
         @($output | Where-Object { "$_" -ceq 'child-done' }).Count | Should -Be 1
         Test-Path -LiteralPath $script:Marker | Should -BeFalse
