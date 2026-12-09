@@ -71,8 +71,13 @@ Describe 'Start-RemediationAction: refused implementation types' {
         Test-Path -LiteralPath $global:Pr49Sentinel | Should -BeFalse
     }
 
-    It 'never executes a type spelled <Spelling>' -ForEach @(
-        @{ Spelling = 'script' }, @{ Spelling = 'FUNCTION' }, @{ Spelling = 'Executable ' }, @{ Spelling = 'executable' }, @{ Spelling = 'Bogus' }
+    # Label, not Spelling, names the row: a test name ending in a space does not round-trip through the proof tooling.
+    It 'never executes a type spelled <Label>' -ForEach @(
+        @{ Label = 'script'; Spelling = 'script' }
+        @{ Label = 'FUNCTION'; Spelling = 'FUNCTION' }
+        @{ Label = 'Executable with a trailing space'; Spelling = 'Executable ' }
+        @{ Label = 'executable'; Spelling = 'executable' }
+        @{ Label = 'Bogus'; Spelling = 'Bogus' }
     ) {
         Mock Start-Process { [PSCustomObject]@{ ExitCode = 0 } }
         $allow = New-TestFile -Name 'allow.json' -Content $script:WhoAllow
