@@ -598,7 +598,7 @@ def test_dead_doc_commands_controls(name: str, tmp_path: Path, monkeypatch: pyte
     doc = tmp_path / "doc.md"
     doc.write_text(text, encoding="utf-8")
     entries = {entry: "control" for entry in names}
-    monkeypatch.setitem(ALLOWLIST["doc_commands"], str(doc), entries)
+    monkeypatch.setitem(ALLOWLIST["doc_commands"], str(doc), dict(entries))
     assert dead_doc_commands({str(doc): rules}) == [f"{doc}: {entry}" for entry in expected]
     assert ALLOWLIST["doc_commands"][str(doc)] == entries
 
