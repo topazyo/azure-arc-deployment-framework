@@ -1,36 +1,21 @@
 # Azure Arc Deployment Framework
 
-Enterprise-grade automation framework for Azure Arc agent deployment, management, and monitoring, built from real-world experience with 5000+ server deployments. Features AI-driven insights, advanced troubleshooting, and comprehensive monitoring capabilities.
+Automation framework for Azure Arc agent deployment and troubleshooting: a PowerShell module that checks prerequisites, builds the Arc onboarding command and runs diagnostics, and a Python engine that scores deployment risk from models you train.
 
 ## Features
 
 ### Core Capabilities
-- Comprehensive prerequisite validation and remediation
-- Automated deployment with intelligent rollback
+- Prerequisite checks (`Test-ArcPrerequisites`), including the operating system, TLS 1.2 settings, endpoint connectivity on port 443 and free disk space; remediation is limited to restarting the Arc or AMA agent service (`Start-ArcRemediation`)
+- Onboarding command generation: `New-ArcDeployment` returns the `azcmagent connect` command to run on the server. Agent installation and rollback are not implemented: the backup, install and rollback helpers that `Deploy-ArcAgent` calls are stubs that throw 'not implemented', so a deployment run returns Status `Failed`.
 - Advanced logging and diagnostics
-- Multi-stage deployment orchestration
-- Wave-based deployment automation
+- Configuration drift detection, run by `Start-ArcTroubleshooter` (optional baseline file: `-DriftBaselinePath`)
 
 ### AI/ML Features
 - Predictive failure analysis using PredictiveAnalyticsEngine
 - Pattern recognition via PatternAnalyzer (temporal, behavioral, failure patterns)
-- Anomaly detection with TelemetryProcessor
-- Automated root cause analysis via RootCauseAnalyzer
-- Self-learning remediation with ArcRemediationLearner
-
-### Monitoring & Management
-- Real-time health monitoring
-- Performance analytics
-- Security compliance checking
-- Configuration drift detection
-- Automated maintenance
-
-### Security
-- Certificate management
-- TLS configuration
-- Network security validation
-- Compliance enforcement
-- Security baseline management
+- Anomaly detection with ArcPredictor's `anomaly_detection` model, an IsolationForest that ArcModelTrainer trains
+- TelemetryProcessor and RootCauseAnalyzer are library classes: the engine that `Get-PredictiveInsights` runs does not call them
+- Remediation outcome recording with ArcRemediationLearner: the outcome passed with `--remediationoutcomejson` is counted in memory for that engine run only; the counts are not saved, so nothing is learned across runs. `invoke_ai_engine.py --exportretrainpath` writes pending retrain requests to a JSON file for an offline retrain.
 
 ## Quickstart
 
@@ -40,7 +25,7 @@ Enterprise-grade automation framework for Azure Arc agent deployment, management
    cd azure-arc-deployment-framework
    ```
 
-2. Set up the dev environment (creates venv, installs dependencies, adds PS profile entries):
+2. Set up the dev environment (creates venv, installs dependencies, adds PS profile entries). It also installs a git pre-commit hook that runs the Pester suite on every commit; on a workstation, delete `.git/hooks/pre-commit` after this step (see the caution in step 3):
    ```powershell
    pwsh -File scripts/Initialize-DevEnvironment.ps1 -CreateVirtualEnv -InstallDependencies
    ```
@@ -50,14 +35,18 @@ Enterprise-grade automation framework for Azure Arc agent deployment, management
    python -m pytest tests/Python
    ```
    ```powershell
-   pwsh -Command "Invoke-Pester -Path ./tests/PowerShell -CI"
+   pwsh -Command "Invoke-Pester -Path ./tests/Powershell -CI"
    ```
+   > **Caution:** run the Pester suite only on CI or on a disposable VM, and on a VM from a non-elevated session; never on your workstation or a production host. The tests dot-source framework scripts, which runs them, and load commands that change the host, such as `Start-ArcRemediation`, which can restart services; a run writes logs under `C:\ProgramData\AzureArcFramework\Logs`. CI runs the suite on a throwaway runner, redirects TEMP into a sandbox and checks the host afterwards (`tests/Powershell/_support/Enable-HostMutationGuard.ps1`); that guard does not make a local run safe. The pre-commit hook from step 2 runs this suite on every commit.
 
-4. Deploy to a test server:
+4. Build the onboarding command for a test server. Run these in PowerShell 7 (`pwsh`) from the repository root, after `Connect-AzAccount`, with the `Az.Accounts` and `Az.Resources` modules installed (`Initialize-ArcDeployment` needs both):
    ```powershell
-   Initialize-ArcDeployment -SubscriptionId "your-subscription-id" -ResourceGroupName "your-arc-rg" -Location "eastus"
-   New-ArcDeployment -ServerName "TESTSERVER" -DeployAMA
+   Import-Module ./src/Powershell/AzureArcFramework.psd1
+   Initialize-ArcDeployment -SubscriptionId "your-subscription-id" -ResourceGroupName "your-arc-rg" -Location "eastus" -TenantId "your-tenant-id" -WhatIf
+   $result = New-ArcDeployment -ServerName "TESTSERVER" -ResourceGroupName "your-arc-rg" -SubscriptionId "your-subscription-id" -Location "eastus" -TenantId "your-tenant-id"
+   $result.OnboardingCommand
    ```
+   With `-WhatIf`, `Initialize-ArcDeployment` does not create the resource group. `New-ArcDeployment` does not connect the server: it returns an object whose `OnboardingCommand` property is the `azcmagent connect` command to run on that server. It asks for confirmation before its last step; whether you answer Yes or No, it returns the same object, because it never runs the command.
 
 ## Prerequisites
 
@@ -93,28 +82,22 @@ git clone https://github.com/topazyo/azure-arc-deployment-framework.git
 ```powershell
 # Install PowerShell dependencies
 Install-Module -Name Az.Accounts -Force
+Install-Module -Name Az.Resources -Force
 Install-Module -Name Az.ConnectedMachine -Force
 Install-Module -Name Az.Monitor -Force
 
 # Install Python dependencies
 pip install -r requirements.txt
 
-# Import the module
-Import-Module AzureArcFramework
+# Import the module from the repository root
+Import-Module -Name ./src/Powershell/AzureArcFramework.psd1
 ```
 
 ## Configuration
 
-### Required Environment Variables
-| Variable | Required | Default | Description | Where Used |
-|----------|----------|---------|-------------|------------|
-| ARC_WORKSPACE_ID | Yes | N/A | Azure Monitor workspace ID | PowerShell cmdlets for monitoring |
-| ARC_WORKSPACE_KEY | Yes | N/A | Azure Monitor workspace key | PowerShell cmdlets for monitoring |
-
 ### Optional Environment Variables
 | Variable | Required | Default | Description | Where Used |
 |----------|----------|---------|-------------|------------|
-| ARC_PREREQ_TESTDATA | No | off | Set to '1' for mock data in tests | Test scripts |
 | PYTHONPATH | No | N/A | Add src/Python for AI scripts | Python AI components |
 
 ### Config Files
@@ -129,27 +112,26 @@ Do not commit secrets (e.g., workspace keys) to repo; use secure storage or env 
 ### Common Commands
 - **Build docs**: `pwsh -File scripts/Build-Documentation.ps1`
 - **Run Python tests**: `python -m pytest tests/Python`
-- **Run PowerShell tests**: `pwsh -Command "Invoke-Pester -Path ./tests/PowerShell -CI"`
+- **Run PowerShell tests** (CI or a disposable VM only; see the caution in Quickstart step 3): `pwsh -Command "Invoke-Pester -Path ./tests/Powershell -CI"`
 - **Lint Python**: `python -m flake8 src/Python`
-- **Lint PowerShell**: `pwsh -Command "Invoke-ScriptAnalyzer -Path ./src/PowerShell -Recurse"`
+- **Lint PowerShell**: `pwsh -Command "Invoke-ScriptAnalyzer -Path ./src/Powershell -Recurse"`
 
 ### Typical Workflows
-- **Deployment**: Use `Initialize-ArcDeployment` then `New-ArcDeployment` for single/bulk servers.
+- **Deployment**: `Initialize-ArcDeployment` prepares the resource group, then `New-ArcDeployment` returns the onboarding command for a server (Quickstart step 4).
 - **AI Insights**: Run `Get-PredictiveInsights -ServerName "SERVER01"` (requires Python and ai_config.json).
 - **Troubleshooting**: `Start-ArcTroubleshooter -ServerName "SERVER01"` for diagnostics.
-- **Monitoring**: `Get-ArcHealthStatus -ServerName "SERVER01" -Detailed`.
 
 ## Project Layout
 ```
 azure-arc-deployment-framework/
 ├── src/
-│   ├── PowerShell/        # Core cmdlets (e.g., deployment, monitoring)
+│   ├── Powershell/        # Core cmdlets (e.g., deployment, monitoring)
 │   ├── Python/           # AI/ML components (e.g., predictive analytics)
 │   └── config/           # Config files (ai_config.json, etc.)
 ├── docs/                # Documentation (AI-Components.md, Usage.md)
 ├── tests/              # Test suites (Python via pytest, PowerShell via Pester)
 ├── scripts/           # Utilities (e.g., Initialize-DevEnvironment.ps1)
-├── examples/           # Sample scripts
+├── examples/           # Sample scripts, outdated: they call commands the module does not export
 ├── build/              # Build artifacts
 ├── Diagnostics/        # Diagnostic logs
 ├── .pytest_cache/      # Python test cache
