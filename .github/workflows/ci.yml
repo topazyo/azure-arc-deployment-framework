@@ -60,11 +60,11 @@ jobs:
           name: python-test-results-${{ matrix.python-version }}
           path: test-results-python.xml
 
-  # The single 'Python Lint & Test' check (the name a required status check uses):
-  # green only when the matrix job's result is 'success'. 'if: always()' makes it run,
-  # and so fail, when a leg fails, the matrix is skipped or the run is cancelled.
-  # Without it this job would be skipped, and GitHub's docs say a job skipped by its
-  # condition reports Success, even as a required check.
+  # The single 'Python Lint & Test' check (the name plan step O-1 makes a required check):
+  # green only when the matrix job's result is 'success'. 'if: always()' on the job and
+  # on its step makes it run, and so fail, when a leg fails, the matrix is skipped or the
+  # run is cancelled. Without it this job would be skipped, and GitHub's docs say a job
+  # skipped by its condition reports Success, even as a required check.
   python-lint-test:
     name: Python Lint & Test
     needs: python-lint-test-matrix
@@ -72,6 +72,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Require every Python leg to succeed
+        if: ${{ always() }}
         env:
           LEGS_RESULT: ${{ needs.python-lint-test-matrix.result }}
         run: |
