@@ -5,17 +5,17 @@ Automation framework for Azure Arc agent deployment and troubleshooting: a Power
 ## Features
 
 ### Core Capabilities
-- Prerequisite checks (`Test-ArcPrerequisites`), including the operating system, TLS 1.2 settings, endpoint connectivity on port 443 and free disk space; remediation is limited to restarting the Arc or AMA agent service (`Start-ArcRemediation`)
-- Onboarding command generation: `New-ArcDeployment` returns the `azcmagent connect` command to run on the server. Agent installation and rollback are not implemented: the backup, install and rollback helpers that `Deploy-ArcAgent` calls are stubs that throw 'not implemented', so a deployment run returns Status `Failed`.
-- Advanced logging and diagnostics
-- Configuration drift detection, run by `Start-ArcTroubleshooter` (optional baseline file: `-DriftBaselinePath`)
+- Prerequisite checks (`Test-ArcPrerequisites`), including the operating system, TLS 1.2 settings, endpoint connectivity on port 443 and free disk space; the exported remediation command, `Start-ArcRemediation`, only restarts the Arc or AMA agent service
+- Onboarding command generation: `New-ArcDeployment` returns the `azcmagent connect` command to run on the server. Agent installation and rollback are not implemented: the backup, install and rollback helpers that `Deploy-ArcAgent` calls are stubs that throw 'not implemented', so a deployment run fails.
+- Logging (`Write-Log`) and diagnostics (`Start-ArcDiagnostics`). In diagnostics, log collection, the AMA connectivity and data collection rule checks, and the `-DetailedScan` analysis are not implemented and report `NotImplemented`.
+- Configuration drift detection, run by `Start-ArcTroubleshooter` on the local machine only (optional baseline file: `-DriftBaselinePath`)
 
 ### AI/ML Features
 - Predictive failure analysis using PredictiveAnalyticsEngine
 - Pattern recognition via PatternAnalyzer (temporal, behavioral, failure patterns)
 - Anomaly detection with ArcPredictor's `anomaly_detection` model, an IsolationForest that ArcModelTrainer trains
 - TelemetryProcessor and RootCauseAnalyzer are library classes: the engine that `Get-PredictiveInsights` runs does not call them
-- Remediation outcome recording with ArcRemediationLearner: the outcome passed with `--remediationoutcomejson` is counted in memory for that engine run only; the counts are not saved, so nothing is learned across runs. `invoke_ai_engine.py --exportretrainpath` writes pending retrain requests to a JSON file for an offline retrain.
+- Remediation outcome recording with ArcRemediationLearner: the outcome passed with `--remediationoutcomejson` is counted in memory for that engine run only; the counts are not saved, so nothing is learned across runs.
 
 ## Quickstart
 
@@ -34,10 +34,11 @@ Automation framework for Azure Arc agent deployment and troubleshooting: a Power
    ```bash
    python -m pytest tests/Python
    ```
+   > **Caution:** run the Pester suite only on CI or on a disposable VM, and on a VM from a non-elevated session; never on your workstation or a production host. The tests dot-source framework scripts, which runs them, and load commands that change the host, such as `Start-ArcRemediation`, which can restart services; a run writes logs under `C:\ProgramData\AzureArcFramework\Logs`. CI runs the suite on a throwaway runner, redirects TEMP into a sandbox (`tests/Powershell/_support/Enable-HostMutationGuard.ps1`) and checks the host afterwards (`tests/Powershell/_support/Assert-TestHostClean.ps1`); neither makes a local run safe. The pre-commit hook from step 2 runs this suite on every commit.
+
    ```powershell
    pwsh -Command "Invoke-Pester -Path ./tests/Powershell -CI"
    ```
-   > **Caution:** run the Pester suite only on CI or on a disposable VM, and on a VM from a non-elevated session; never on your workstation or a production host. The tests dot-source framework scripts, which runs them, and load commands that change the host, such as `Start-ArcRemediation`, which can restart services; a run writes logs under `C:\ProgramData\AzureArcFramework\Logs`. CI runs the suite on a throwaway runner, redirects TEMP into a sandbox and checks the host afterwards (`tests/Powershell/_support/Enable-HostMutationGuard.ps1`); that guard does not make a local run safe. The pre-commit hook from step 2 runs this suite on every commit.
 
 4. Build the onboarding command for a test server. Run these in PowerShell 7 (`pwsh`) from the repository root, after `Connect-AzAccount`, with the `Az.Accounts` and `Az.Resources` modules installed (`Initialize-ArcDeployment` needs both):
    ```powershell
