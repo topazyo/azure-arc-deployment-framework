@@ -467,83 +467,100 @@ Describe 'Start-AIRemediationWorkflow.ps1 Coverage' {
 
     Context 'With wrapper scripts for deep workflow coverage' {
         BeforeAll {
-            # Create wrapper scripts in TestDrive so dot-source executes real code paths
+            # Stage doubles in TestDrive: each file defines the stage's function and nothing else, which is the
+            # only kind of file the workflow loads (PR-50); the workflow then calls the stage by name.
 
             Set-Content -Path "$TestDrive\ConvertTo-AIFeatures.ps1" -Value @'
-param($InputData, [string]$LogPath, $FeatureDefinition)
-@([PSCustomObject]@{ cpu = 0.9; memory = 0.5; error_count = 3 })
+function ConvertTo-AIFeatures {
+    param($InputData, [string]$LogPath, $FeatureDefinition)
+    @([PSCustomObject]@{ cpu = 0.9; memory = 0.5; error_count = 3 })
+}
 '@
 
             Set-Content -Path "$TestDrive\Get-AIRecommendations.ps1" -Value @'
-param($InputFeatures, [string]$LogPath, $RecommendationRulesPath)
-@([PSCustomObject]@{
-    InputItem = $InputFeatures[0]
-    Recommendations = @(
-        [PSCustomObject]@{
-            Title            = 'Restart Service'
-            RecommendationId = 'REC_SVC003'
-            Severity         = 'High'
-            Confidence       = 0.9
-            Description      = 'Restart the failing service'
-        }
-    )
-})
+function Get-AIRecommendations {
+    param($InputFeatures, [string]$LogPath, $RecommendationRulesPath)
+    @([PSCustomObject]@{
+        InputItem = $InputFeatures[0]
+        Recommendations = @(
+            [PSCustomObject]@{
+                Title            = 'Restart Service'
+                RecommendationId = 'REC_SVC003'
+                Severity         = 'High'
+                Confidence       = 0.9
+                Description      = 'Restart the failing service'
+            }
+        )
+    })
+}
 '@
 
             Set-Content -Path "$TestDrive\Find-IssuePatterns.ps1" -Value @'
-param($InputData, [string]$LogPath, $IssuePatternDefinitionsPath)
-@([PSCustomObject]@{
-    MatchedIssueId          = 'ServiceRestartLoop'
-    PatternSeverity         = 'High'
-    SuggestedRemediationId  = 'REM_RestartService_Generic'
-    MatchedIssueDescription = 'Service restart loop detected'
-})
+function Find-IssuePatterns {
+    param($InputData, [string]$LogPath, $IssuePatternDefinitionsPath)
+    @([PSCustomObject]@{
+        MatchedIssueId          = 'ServiceRestartLoop'
+        PatternSeverity         = 'High'
+        SuggestedRemediationId  = 'REM_RestartService_Generic'
+        MatchedIssueDescription = 'Service restart loop detected'
+    })
+}
 '@
 
             Set-Content -Path "$TestDrive\Get-RemediationAction.ps1" -Value @'
-param($InputObject, [string]$LogPath, $RemediationRulesPath, [int]$MaxActionsPerInput)
-$ctx = if ($InputObject -is [array]) { $InputObject[0] } else { $InputObject }
-@([PSCustomObject]@{
-    InputContext   = $ctx
-    SuggestedActions = @([PSCustomObject]@{
-        RemediationActionId = 'REM_RestartService_Generic'
-        Title               = 'Restart Service'
-        Description         = 'Restart the failing service'
-        ImplementationType  = 'Manual'
-        TargetScriptPath    = $null
-        TargetFunction      = $null
-        ResolvedParameters  = @{}
-        ConfirmationRequired = $true
-        Impact              = 'High'
-        SuccessCriteria     = 'Service is running'
+function Get-RemediationAction {
+    param($InputObject, [string]$LogPath, $RemediationRulesPath, [int]$MaxActionsPerInput)
+    $ctx = if ($InputObject -is [array]) { $InputObject[0] } else { $InputObject }
+    @([PSCustomObject]@{
+        InputContext   = $ctx
+        SuggestedActions = @([PSCustomObject]@{
+            RemediationActionId = 'REM_RestartService_Generic'
+            Title               = 'Restart Service'
+            Description         = 'Restart the failing service'
+            ImplementationType  = 'Manual'
+            TargetScriptPath    = $null
+            TargetFunction      = $null
+            ResolvedParameters  = @{}
+            ConfirmationRequired = $true
+            Impact              = 'High'
+            SuccessCriteria     = 'Service is running'
+        })
+        Timestamp = (Get-Date -Format o)
     })
-    Timestamp = (Get-Date -Format o)
-})
+}
 '@
 
             Set-Content -Path "$TestDrive\Start-RemediationAction.ps1" -Value @'
-param($ApprovedAction, [string]$LogPath)
-[PSCustomObject]@{
-    RemediationActionId = $ApprovedAction.RemediationActionId
-    Status  = 'Succeeded'
-    Output  = 'Service restarted successfully'
-    Errors  = @()
+function Start-RemediationAction {
+    param($ApprovedAction, [string]$LogPath)
+    [PSCustomObject]@{
+        RemediationActionId = $ApprovedAction.RemediationActionId
+        Status  = 'Succeeded'
+        Output  = 'Service restarted successfully'
+        Errors  = @()
+    }
 }
 '@
 
             Set-Content -Path "$TestDrive\Get-ValidationStep.ps1" -Value @'
-param($RemediationAction, $ValidationRulesPath, [string]$LogPath)
-@([PSCustomObject]@{ StepId = 'VS-001'; ValidationScript = 'Test-ServiceRunning'; Parameters = @{} })
+function Get-ValidationStep {
+    param($RemediationAction, $ValidationRulesPath, [string]$LogPath)
+    @([PSCustomObject]@{ StepId = 'VS-001'; ValidationScript = 'Test-ServiceRunning'; Parameters = @{} })
+}
 '@
 
             Set-Content -Path "$TestDrive\Test-RemediationResult.ps1" -Value @'
-param($ValidationSteps, $RemediationActionResult, [string]$LogPath)
-[PSCustomObject]@{ OverallValidationStatus = 'Passed'; Success = $true; Details = @() }
+function Test-RemediationResult {
+    param($ValidationSteps, $RemediationActionResult, [string]$LogPath)
+    [PSCustomObject]@{ OverallValidationStatus = 'Passed'; Success = $true; Details = @() }
+}
 '@
 
             Set-Content -Path "$TestDrive\Get-AIPredictions.ps1" -Value @'
-param($InputFeatures, $ModelObject, [string]$ModelType, [string]$LogPath)
-@([PSCustomObject]@{ Prediction = 'Anomaly'; Probability = 0.92; Status = 'Success' })
+function Get-AIPredictions {
+    param($InputFeatures, $ModelObject, [string]$ModelType, [string]$LogPath)
+    @([PSCustomObject]@{ Prediction = 'Anomaly'; Probability = 0.92; Status = 'Success' })
+}
 '@
         }
 
@@ -644,8 +661,10 @@ param($InputFeatures, $ModelObject, [string]$ModelType, [string]$LogPath)
             # Use empty validation step wrapper so no validation reports are created
             $emptyValPath = "$TestDrive\Get-ValidationStep-empty.ps1"
             Set-Content -Path $emptyValPath -Value @'
-param($RemediationAction, $ValidationRulesPath, [string]$LogPath)
-@()
+function Get-ValidationStep {
+    param($RemediationAction, $ValidationRulesPath, [string]$LogPath)
+    @()
+}
 '@
 
             $inputData = @([PSCustomObject]@{ ServerName = 'WRAP-VAL'; cpu_usage = 0.6 })
@@ -677,59 +696,82 @@ Describe 'Start-AIRemediationWorkflow.ps1 deeper branch coverage' {
         . (Join-Path $script:SrcRoot 'AI\Start-AIRemediationWorkflow.ps1')
 
         Set-Content -Path "$TestDrive\ConvertTo-AIFeatures-ok.ps1" -Value @'
-param($InputData, [string]$LogPath, $FeatureDefinition)
-@([PSCustomObject]@{ cpu = 0.4; memory = 0.2; error_count = 0 })
+function ConvertTo-AIFeatures {
+    param($InputData, [string]$LogPath, $FeatureDefinition)
+    @([PSCustomObject]@{ cpu = 0.4; memory = 0.2; error_count = 0 })
+}
 '@
 
         Set-Content -Path "$TestDrive\ConvertTo-AIFeatures-fail.ps1" -Value @'
-param($InputData, [string]$LogPath, $FeatureDefinition)
-throw 'feature conversion failed'
+function ConvertTo-AIFeatures {
+    param($InputData, [string]$LogPath, $FeatureDefinition)
+    throw 'feature conversion failed'
+}
+'@
+
+        Set-Content -Path "$TestDrive\Find-IssuePatterns-empty.ps1" -Value @'
+function Find-IssuePatterns {
+    param($InputData, [string]$LogPath, $IssuePatternDefinitionsPath)
+    @()
+}
 '@
 
         Set-Content -Path "$TestDrive\Get-AIRecommendations-empty.ps1" -Value @'
-param($InputFeatures, [string]$LogPath, $RecommendationRulesPath)
-@()
+function Get-AIRecommendations {
+    param($InputFeatures, [string]$LogPath, $RecommendationRulesPath)
+    @()
+}
 '@
 
         Set-Content -Path "$TestDrive\Get-AIRecommendations-one.ps1" -Value @'
-param($InputFeatures, [string]$LogPath, $RecommendationRulesPath)
-@([PSCustomObject]@{
-    InputItem = $InputFeatures[0]
-    Recommendations = @(
-        [PSCustomObject]@{
-            Title            = 'Restart Service'
-            RecommendationId = 'REC_SVC003'
-            Severity         = 'High'
-            Confidence       = 0.95
-            Description      = 'Restart the failing service'
-        }
-    )
-})
+function Get-AIRecommendations {
+    param($InputFeatures, [string]$LogPath, $RecommendationRulesPath)
+    @([PSCustomObject]@{
+        InputItem = $InputFeatures[0]
+        Recommendations = @(
+            [PSCustomObject]@{
+                Title            = 'Restart Service'
+                RecommendationId = 'REC_SVC003'
+                Severity         = 'High'
+                Confidence       = 0.95
+                Description      = 'Restart the failing service'
+            }
+        )
+    })
+}
 '@
 
         Set-Content -Path "$TestDrive\Find-IssuePatterns-one.ps1" -Value @'
-param($InputData, [string]$LogPath, $IssuePatternDefinitionsPath)
-@([PSCustomObject]@{
-    MatchedIssueId          = 'ServiceRestartLoop'
-    PatternSeverity         = 'High'
-    SuggestedRemediationId  = 'REM_RestartService_Generic'
-    MatchedIssueDescription = 'Service restart loop detected'
-})
+function Find-IssuePatterns {
+    param($InputData, [string]$LogPath, $IssuePatternDefinitionsPath)
+    @([PSCustomObject]@{
+        MatchedIssueId          = 'ServiceRestartLoop'
+        PatternSeverity         = 'High'
+        SuggestedRemediationId  = 'REM_RestartService_Generic'
+        MatchedIssueDescription = 'Service restart loop detected'
+    })
+}
 '@
 
         Set-Content -Path "$TestDrive\Get-ValidationStep-one.ps1" -Value @'
-param($RemediationAction, $ValidationRulesPath, [string]$LogPath)
-@([PSCustomObject]@{ StepId = 'VS-001'; ValidationScript = 'Test-ServiceRunning'; Parameters = @{} })
+function Get-ValidationStep {
+    param($RemediationAction, $ValidationRulesPath, [string]$LogPath)
+    @([PSCustomObject]@{ StepId = 'VS-001'; ValidationScript = 'Test-ServiceRunning'; Parameters = @{} })
+}
 '@
 
         Set-Content -Path "$TestDrive\Test-RemediationResult-fail.ps1" -Value @'
-param($ValidationSteps, $RemediationActionResult, [string]$LogPath)
-[PSCustomObject]@{ OverallValidationStatus = 'Failed'; Success = $false; Details = @('validation failed') }
+function Test-RemediationResult {
+    param($ValidationSteps, $RemediationActionResult, [string]$LogPath)
+    [PSCustomObject]@{ OverallValidationStatus = 'Failed'; Success = $false; Details = @('validation failed') }
+}
 '@
 
         Set-Content -Path "$TestDrive\Start-RemediationAction-ok.ps1" -Value @'
-param($ApprovedAction, [string]$LogPath)
-[PSCustomObject]@{ RemediationActionId = $ApprovedAction.RemediationActionId; Status = 'Succeeded'; Output = 'ok'; Errors = @() }
+function Start-RemediationAction {
+    param($ApprovedAction, [string]$LogPath)
+    [PSCustomObject]@{ RemediationActionId = $ApprovedAction.RemediationActionId; Status = 'Succeeded'; Output = 'ok'; Errors = @() }
+}
 '@
     }
 
@@ -748,7 +790,7 @@ param($ApprovedAction, [string]$LogPath)
             -RemediationMode          'Automatic' `
             -ConvertToAIFeaturesPath  "$TestDrive\ConvertTo-AIFeatures-ok.ps1" `
             -GetAIRecommendationsPath "$TestDrive\Get-AIRecommendations-empty.ps1" `
-            -FindIssuePatternsPath    "$TestDrive\Get-AIRecommendations-empty.ps1" `
+            -FindIssuePatternsPath    "$TestDrive\Find-IssuePatterns-empty.ps1" `
             -LogPath                  "$TestDrive\wf_none.log"
 
         $result.OverallStatus | Should -Be 'CompletedNoRemediation'
@@ -781,7 +823,7 @@ param($ApprovedAction, [string]$LogPath)
             -RemediationMode            'Automatic' `
             -ConvertToAIFeaturesPath    "$TestDrive\ConvertTo-AIFeatures-ok.ps1" `
             -GetAIRecommendationsPath   "$TestDrive\Get-AIRecommendations-one.ps1" `
-            -FindIssuePatternsPath      "$TestDrive\Get-AIRecommendations-empty.ps1" `
+            -FindIssuePatternsPath      "$TestDrive\Find-IssuePatterns-empty.ps1" `
             -StartRemediationActionPath "$TestDrive\Start-RemediationAction-missing.ps1" `
             -LogPath                    "$TestDrive\wf_missing_dep.log"
 
@@ -933,7 +975,7 @@ param($ApprovedAction, [string]$LogPath)
             -RemediationMode            'Automatic' `
             -ConvertToAIFeaturesPath    "$TestDrive\ConvertTo-AIFeatures-ok.ps1" `
             -GetAIRecommendationsPath   "$TestDrive\Get-AIRecommendations-one.ps1" `
-            -FindIssuePatternsPath      "$TestDrive\Get-AIRecommendations-empty.ps1" `
+            -FindIssuePatternsPath      "$TestDrive\Find-IssuePatterns-empty.ps1" `
             -StartRemediationActionPath "$TestDrive\Start-RemediationAction-ok.ps1" `
             -GetValidationStepPath      "$TestDrive\Get-ValidationStep-one.ps1" `
             -TestRemediationResultPath  "$TestDrive\Test-RemediationResult-fail.ps1" `
