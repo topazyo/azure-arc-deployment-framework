@@ -12,9 +12,16 @@ permissions:
   contents: read
 
 jobs:
-  python-lint-test:
-    name: Python Lint & Test
+  # One leg per supported Python version: the setup.py floor (python_requires) up to
+  # the newest version the project claims. fail-fast is off, so a failing leg does not
+  # cancel the others.
+  python-lint-test-matrix:
+    name: Python ${{ matrix.python-version }} Lint & Test
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12', '3.13']
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -22,7 +29,15 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.11'
+          python-version: ${{ matrix.python-version }}
+
+      - name: Check the interpreter matches the matrix version
+        env:
+          WANT: ${{ matrix.python-version }}
+        run: |
+          got="$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "matrix version $WANT, interpreter $got"
+          test "$got" = "$WANT"
 
       - name: Install dependencies
         run: |
@@ -42,8 +57,27 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: python-test-results
+          name: python-test-results-${{ matrix.python-version }}
           path: test-results-python.xml
+
+  # The single 'Python Lint & Test' check (the name a required status check uses):
+  # green only when the matrix job's result is 'success'. 'if: always()' makes it run,
+  # and so fail, when a leg fails, the matrix is skipped or the run is cancelled.
+  # Without it this job would be skipped, and GitHub's docs say a job skipped by its
+  # condition reports Success, even as a required check.
+  python-lint-test:
+    name: Python Lint & Test
+    needs: python-lint-test-matrix
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every Python leg to succeed
+        env:
+          LEGS_RESULT: ${{ needs.python-lint-test-matrix.result }}
+        run: |
+          echo "Python matrix result: $LEGS_RESULT"
+          echo "Python matrix result: $LEGS_RESULT" >> "$GITHUB_STEP_SUMMARY"
+          test "$LEGS_RESULT" = "success"
 
   powershell-lint-test:
     name: PowerShell Lint & Test

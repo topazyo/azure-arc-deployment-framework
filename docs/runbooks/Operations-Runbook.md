@@ -27,7 +27,7 @@ This runbook is the operator-facing entry point for common deployment, validatio
 
 - Windows Server 2012 R2 or later
 - PowerShell 5.1 or higher
-- Python 3.8 or higher for AI workflows
+- Python 3.11 or higher for AI workflows
 - .NET Framework 4.7.2 or higher
 - Outbound connectivity to required Azure endpoints
 

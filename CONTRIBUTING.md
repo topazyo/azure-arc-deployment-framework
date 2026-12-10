@@ -14,7 +14,7 @@
 
 ### Prerequisites
 - PowerShell 5.1 or higher
-- Python 3.8 or higher
+- Python 3.11 or higher
 - Az PowerShell modules
 - Git
 - Visual Studio Code (recommended)
