@@ -30,7 +30,7 @@ Describe 'Start-RemediationAction.ps1' {
         $result.Output | Should -Match 'Execution skipped'
     }
 
-    It 'executes a function action and captures output' {
+    It 'refuses a function action without running it (PR-49)' {
         function Invoke-RemediationProbe {
             param([string]$Name)
             return "Hello $Name"
@@ -46,18 +46,21 @@ Describe 'Start-RemediationAction.ps1' {
 
         $result = Start-RemediationAction -ApprovedAction $approvedAction -LogPath (Join-Path $TestDrive 'start-remediation-func.log')
 
-        $result.Status | Should -Be 'Success'
-        $result.Output | Should -Match 'Hello Arc'
-        $result.Errors | Should -BeNullOrEmpty
+        $result.Status | Should -Be 'Failed'
+        $result.PolicyRefusal | Should -BeExactly 'FunctionDisabled'
+        $result.Output | Should -Not -Match 'Hello Arc'
     }
 
-    It 'runs backup script when backup is enabled' {
+    It 'runs the backup for the caller''s items when backup is enabled' {
         $backupScript = Join-Path $TestDrive 'Backup-OperationState.ps1'
-        @"
-param([string]$OperationName,[string]$BackupPath)
-if (-not (Test-Path $BackupPath)) { New-Item -ItemType Directory -Path $BackupPath -Force | Out-Null }
-Set-Content -Path (Join-Path $BackupPath 'backup.marker') -Value $OperationName
-"@ | Set-Content -Path $backupScript -Encoding ASCII
+        @'
+function Backup-OperationState {
+    [CmdletBinding()]
+    param([string]$OperationId, [string]$BackupPathBase, [object[]]$ItemsToBackup, [string]$LogPath, [switch]$Compress, [switch]$KeepUncompressed)
+    Set-Content -LiteralPath (Join-Path $BackupPathBase 'backup.marker') -Value "$OperationId;$(@($ItemsToBackup).Count)"
+    [PSCustomObject]@{ Status = 'Success' }
+}
+'@ | Set-Content -Path $backupScript -Encoding ASCII
 
         $approvedAction = [PSCustomObject]@{
             RemediationActionId = 'REM_Backup'
@@ -68,19 +71,26 @@ Set-Content -Path (Join-Path $BackupPath 'backup.marker') -Value $OperationName
         }
 
         $backupTarget = Join-Path $TestDrive 'backup-target'
-        $result = Start-RemediationAction -ApprovedAction $approvedAction -BackupStateBeforeExecution:$true -BackupScriptPath $backupScript -BackupPath $backupTarget -LogPath (Join-Path $TestDrive 'start-remediation-backup.log')
+        $items = @(@{ Type = 'File'; Path = $backupScript })
+        $result = Start-RemediationAction -ApprovedAction $approvedAction -BackupStateBeforeExecution:$true -BackupItems $items -BackupScriptPath $backupScript -BackupPath $backupTarget -LogPath (Join-Path $TestDrive 'start-remediation-backup.log')
 
+        $result.Status | Should -Be 'ManualActionRequired'
         $result.BackupPerformed | Should -BeTrue
+        $result.BackupSuccessful | Should -BeTrue
         $result.BackupPathUsed | Should -Be $backupTarget
+        Get-Content -LiteralPath (Join-Path $backupTarget 'backup.marker') | Should -Be 'Before_REM_Backup;1'
     }
 
-    It 'passes compress flags to backup script when available' {
+    It 'passes compress flags to the backup function' {
         $backupScript = Join-Path $TestDrive 'Backup-OperationState.ps1'
-        @"
-param([string]$OperationName,[string]$BackupPath,[switch]$Compress,[switch]$KeepUncompressed)
-if (-not (Test-Path $BackupPath)) { New-Item -ItemType Directory -Path $BackupPath -Force | Out-Null }
-Set-Content -Path (Join-Path $BackupPath 'flags.txt') -Value "Compress=$Compress;Keep=$KeepUncompressed"
-"@ | Set-Content -Path $backupScript -Encoding ASCII
+        @'
+function Backup-OperationState {
+    [CmdletBinding()]
+    param([string]$OperationId, [string]$BackupPathBase, [object[]]$ItemsToBackup, [string]$LogPath, [switch]$Compress, [switch]$KeepUncompressed)
+    Set-Content -LiteralPath (Join-Path $BackupPathBase 'flags.txt') -Value "Compress=$Compress;Keep=$KeepUncompressed"
+    [PSCustomObject]@{ Status = 'Success' }
+}
+'@ | Set-Content -Path $backupScript -Encoding ASCII
 
         $approvedAction = [PSCustomObject]@{
             RemediationActionId = 'REM_BackupFlags'
@@ -91,14 +101,16 @@ Set-Content -Path (Join-Path $BackupPath 'flags.txt') -Value "Compress=$Compress
         }
 
         $backupTarget = Join-Path $TestDrive 'backup-flags'
-        $result = Start-RemediationAction -ApprovedAction $approvedAction -BackupStateBeforeExecution:$true -BackupScriptPath $backupScript -BackupPath $backupTarget -BackupCompress -BackupKeepUncompressed -LogPath (Join-Path $TestDrive 'start-remediation-backupflags.log')
+        $items = @(@{ Type = 'File'; Path = $backupScript })
+        $result = Start-RemediationAction -ApprovedAction $approvedAction -BackupStateBeforeExecution:$true -BackupItems $items -BackupScriptPath $backupScript -BackupPath $backupTarget -BackupCompress -BackupKeepUncompressed -LogPath (Join-Path $TestDrive 'start-remediation-backupflags.log')
 
         $result.BackupPerformed | Should -BeTrue
         $result.BackupCompressRequested | Should -BeTrue
         $result.BackupKeepUncompressedRequested | Should -BeTrue
+        Get-Content -LiteralPath (Join-Path $backupTarget 'flags.txt') | Should -Be 'Compress=True;Keep=True'
     }
 
-    It 'captures exit code when executable fails' {
+    It 'refuses an executable that is not on the allowlist (PR-49)' {
         $exePath = Join-Path $TestDrive 'fail.cmd'
         "@echo off`nexit 5" | Set-Content -Path $exePath -Encoding ASCII
 
@@ -113,8 +125,8 @@ Set-Content -Path (Join-Path $BackupPath 'flags.txt') -Value "Compress=$Compress
         $result = Start-RemediationAction -ApprovedAction $approvedAction -LogPath (Join-Path $TestDrive 'start-remediation-exe.log')
 
         $result.Status | Should -Be 'Failed'
-        $result.ExitCode | Should -Be 5
-        $result.Errors | Should -Match 'code: 5'
+        $result.PolicyRefusal | Should -BeExactly 'ExecutableNotAllowlisted'
+        $result.ExitCode | Should -BeNullOrEmpty
     }
 }
 
@@ -128,9 +140,11 @@ Describe 'Test-RemediationResult.ps1' {
     }
 
 
-    It 'returns success when function validation matches expected result' {
+    It 'refuses a function validation step without calling it (PR-49)' {
+        $script:ValidationProbeCalls = 0
         function Invoke-ValidationProbe {
             param([bool]$Flag)
+            $script:ValidationProbeCalls++
             return $Flag
         }
 
@@ -147,11 +161,13 @@ Describe 'Test-RemediationResult.ps1' {
 
         $result = Test-RemediationResult -ValidationSteps $steps -LogPath (Join-Path $TestDrive 'test-remediation-success.log')
 
-        $result.OverallValidationStatus | Should -Be 'Success'
-        $result.ValidationStepResults[0].Status | Should -Be 'Success'
+        $result.OverallValidationStatus | Should -Be 'Failed'
+        $result.ValidationStepResults[0].Status | Should -Be 'Failed'
+        $result.ValidationStepResults[0].ActualResult | Should -Be 'RefusedByPolicy'
+        $script:ValidationProbeCalls | Should -Be 0
     }
 
-    It 'flags failure when validation target is missing' {
+    It 'refuses a script validation step (PR-49)' {
         $missingScriptPath = Join-Path $TestDrive 'missing-validation.ps1'
         $steps = @(
             [PSCustomObject]@{
@@ -168,7 +184,7 @@ Describe 'Test-RemediationResult.ps1' {
 
         $result.OverallValidationStatus | Should -Be 'Failed'
         $result.ValidationStepResults[0].Status | Should -Be 'Failed'
-        $result.ValidationStepResults[0].ActualResult | Should -Be 'NotFound'
+        $result.ValidationStepResults[0].ActualResult | Should -Be 'RefusedByPolicy'
     }
 
     It 'marks manual checks as requiring confirmation' {
@@ -209,23 +225,22 @@ Describe 'Test-RemediationResult.ps1' {
         $result.ValidationStepResults[0].ActualResult | Should -Be 'UnsupportedValidationType'
     }
 
-    It 'flags function exceptions as execution errors' {
-        function Invoke-ValidationFailure {
-            throw 'boom'
-        }
+    It 'flags a check that throws as an execution error' {
+        Mock Get-Service { throw [System.InvalidOperationException]::new('boom') }
 
         $steps = @(
             [PSCustomObject]@{
                 ValidationStepId = 'VAL_FUNC_FAIL'
-                ValidationType = 'FunctionCall'
-                ValidationTarget = 'Invoke-ValidationFailure'
-                ExpectedResult = '$true'
+                ValidationType = 'ServiceStateCheck'
+                ValidationTarget = 'himds'
+                ExpectedResult = 'Running'
                 Parameters = @{}
-                Description = 'Function throws'
+                Description = 'Service query throws'
             }
         )
 
         $result = Test-RemediationResult -ValidationSteps $steps -LogPath (Join-Path $TestDrive 'test-remediation-func-fail.log')
+        Should -Invoke Get-Service -Times 1 -Exactly
 
         $result.OverallValidationStatus | Should -Be 'Failed'
         $result.ValidationStepResults[0].Status | Should -Be 'FailedExecutionError'

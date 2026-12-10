@@ -29,7 +29,8 @@ This page summarizes the sample JSON fixtures used in tests to illustrate how to
   - Top-level `validationRules` array.
   - Each entry targets a remediation action via `AppliesToRemediationActionId`.
   - `MergeBehavior` controls how steps combine with generated validation (e.g., `Replace`, `AppendDerived`).
-  - `Steps` is an array of validation steps; each includes `ValidationStepId`, `Description`, `ValidationType`, `ValidationTarget`, and `ExpectedResult`. Optional `Parameters` can hold script/function arguments.
+  - `Steps` is an array of validation steps; each includes `ValidationStepId`, `Description`, `ValidationType`, `ValidationTarget`, and `ExpectedResult`.
+  - `ScriptExecutionCheck` and `FunctionCall` steps, such as `VR_Simple` below, are refused by remediation policy: `Test-RemediationResult` runs nothing for them and reports the step `Failed` with `ActualResult` `RefusedByPolicy`, so the overall validation result is `Failed`.
 
 Example excerpt:
 ```json
