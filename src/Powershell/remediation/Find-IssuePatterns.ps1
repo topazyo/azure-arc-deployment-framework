@@ -165,6 +165,11 @@ Function Find-IssuePatterns {
 
     $foundIssues = [System.Collections.ArrayList]::new()
 
+    # A pattern is a hashtable (built-in) or a PSCustomObject (JSON) and may omit Description, Severity and
+    # SuggestedRemediationId. Under the module's Set-StrictMode -Version Latest a dot-read of a missing field throws, so
+    # these are read by name: $null when absent, otherwise the stored value (the comma keeps an array an array).
+    $patternField = { param($p, $n) if ($p -is [System.Collections.IDictionary]) { if ($p.Contains($n)) { , $p[$n] } else { $null } } elseif ($p.PSObject.Properties[$n]) { , $p.PSObject.Properties[$n].Value } else { $null } }
+
     foreach ($item in $InputData) {
         if ($MaxIssuesToFind -gt 0 -and $foundIssues.Count -ge $MaxIssuesToFind) {
             Write-ActivityLog "Reached MaxIssuesToFind ($MaxIssuesToFind). Stopping further processing of input items."
@@ -249,13 +254,13 @@ Function Find-IssuePatterns {
             } # End foreach signature
 
             if ($allSignaturesMatch) {
-                Write-ActivityLog "Item matched all signatures for pattern '$($pattern.IssueId)' (Description: $($pattern.Description))." -Level "INFO"
+                Write-ActivityLog "Item matched all signatures for pattern '$($pattern.IssueId)' (Description: $(& $patternField $pattern 'Description'))." -Level "INFO"
                 $foundIssues.Add([PSCustomObject]@{
                     MatchedIssueId          = $pattern.IssueId
-                    MatchedIssueDescription = $pattern.Description
+                    MatchedIssueDescription = & $patternField $pattern 'Description'
                     MatchedItem             = $item
-                    PatternSeverity         = $pattern.Severity # Will be null if not defined in pattern
-                    SuggestedRemediationId  = $pattern.SuggestedRemediationId # Will be null if not defined
+                    PatternSeverity         = & $patternField $pattern 'Severity'
+                    SuggestedRemediationId  = & $patternField $pattern 'SuggestedRemediationId'
                     Timestamp               = (Get-Date -Format o)
                 }) | Out-Null
 

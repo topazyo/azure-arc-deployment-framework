@@ -300,8 +300,15 @@ function Test-RemediationResult {
     [pscustomobject]@{ OverallValidationStatus = 'Failed'; ValidationStepResults = $ValidationSteps }
 }
 '@
-        # Validation stage paths that do not exist: those rows run without validation.
-        $script:MissingDir = Join-Path $TestDrive 'no-validation'
+        # A validation stage that passes: the workflow runs an action only when its validation stages load (AGENTS gate 9).
+        $script:PassValidationDouble = Join-Path $script:StageDir 'pass\Test-RemediationResult.ps1'
+        New-Item -ItemType Directory -Path (Split-Path $script:PassValidationDouble) -Force | Out-Null
+        Set-Content -LiteralPath $script:PassValidationDouble -Encoding ASCII -Value @'
+function Test-RemediationResult {
+    param([object[]]$ValidationSteps, [pscustomobject]$RemediationActionResult, [string]$LogPath)
+    [pscustomobject]@{ OverallValidationStatus = 'Passed'; ValidationStepResults = $ValidationSteps }
+}
+'@
 
         function script:New-WorkflowRecommendations {
             param([string[]]$Ids)
@@ -321,7 +328,7 @@ function Test-RemediationResult {
     It 'runs automatic remediation flow with mocks and returns summary' {
         New-WorkflowRecommendations -Ids 'REC_SVC001'
         $input = @([PSCustomObject]@{ Name = 'srv1'; Message = 'Service terminated unexpectedly' })
-        $result = Start-AIRemediationWorkflow -InputData $input -RemediationMode 'Automatic' -LogPath (Join-Path $TestDrive 'workflow.log') -ConvertToAIFeaturesPath $script:ConvertDouble -GetAIRecommendationsPath $script:RecoDouble -StartRemediationActionPath $script:StartDouble -GetValidationStepPath (Join-Path $script:MissingDir 'Get-ValidationStep.ps1') -TestRemediationResultPath (Join-Path $script:MissingDir 'Test-RemediationResult.ps1')
+        $result = Start-AIRemediationWorkflow -InputData $input -RemediationMode 'Automatic' -LogPath (Join-Path $TestDrive 'workflow.log') -ConvertToAIFeaturesPath $script:ConvertDouble -GetAIRecommendationsPath $script:RecoDouble -StartRemediationActionPath $script:StartDouble -GetValidationStepPath $script:GetValidationDouble -TestRemediationResultPath $script:PassValidationDouble
 
         $result.OverallStatus | Should -Be 'Completed'
         $result.InputItemCount | Should -Be 1
@@ -334,7 +341,7 @@ function Test-RemediationResult {
     It 'surfaces remediation failures in overall status' {
         New-WorkflowRecommendations -Ids 'REC_OK', 'REC_FAIL'
         $input = @([PSCustomObject]@{ Name = 'srv1'; Message = 'Service terminated unexpectedly' })
-        $result = Start-AIRemediationWorkflow -InputData $input -RemediationMode 'Automatic' -LogPath (Join-Path $TestDrive 'workflow-fail.log') -ConvertToAIFeaturesPath $script:ConvertDouble -GetAIRecommendationsPath $script:RecoDouble -StartRemediationActionPath $script:StartDouble -GetValidationStepPath (Join-Path $script:MissingDir 'Get-ValidationStep.ps1') -TestRemediationResultPath (Join-Path $script:MissingDir 'Test-RemediationResult.ps1')
+        $result = Start-AIRemediationWorkflow -InputData $input -RemediationMode 'Automatic' -LogPath (Join-Path $TestDrive 'workflow-fail.log') -ConvertToAIFeaturesPath $script:ConvertDouble -GetAIRecommendationsPath $script:RecoDouble -StartRemediationActionPath $script:StartDouble -GetValidationStepPath $script:GetValidationDouble -TestRemediationResultPath $script:PassValidationDouble
 
         $result.OverallStatus | Should -Be 'CompletedWithFailures'
         $result.RemediationResults.Count | Should -Be 2

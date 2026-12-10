@@ -197,7 +197,8 @@ Function Start-RemediationAction {
 
     $actionId = $ApprovedAction.RemediationActionId
     $typeProperty = $ApprovedAction.PSObject.Properties['ImplementationType']
-    $implementationType = if ($typeProperty) { $typeProperty.Value } else { $null }
+    # The comma keeps a one-element array an array (an if-expression unwraps it), so the check below refuses it.
+    $implementationType = if ($typeProperty) { , $typeProperty.Value } else { $null }
     $targetProperty = $ApprovedAction.PSObject.Properties['TargetScriptPath']
     $ruleTarget = if ($targetProperty -and $null -ne $targetProperty.Value) { [string]$targetProperty.Value } else { '' }
 

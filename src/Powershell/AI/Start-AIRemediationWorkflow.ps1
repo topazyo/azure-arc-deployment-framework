@@ -8,12 +8,20 @@ remediation actions, optionally executes actions, and validates results using th
 configured rule packs. The workflow supports Assisted and Automatic modes and can
 export remediation telemetry for later retraining flows.
 
-Each stage runs from its own file: the file beside this one, or the -...Path override. A stage file must hold
-only one function definition, the stage's function, and no param, begin, process, dynamicparam or clean block,
-using or #requires statement; any other file is not loaded and the stage is treated as missing. An alias with
-the stage's name still takes precedence over the loaded function.
+Each stage runs from its own file: ConvertTo-AIFeatures and Get-AIRecommendations from this file's folder, the other
+five stages from ..\remediation (both under -ScriptRootOverride when it is given), or each stage's -...Path override.
+A stage file is loaded only when its path is a .ps1 file without wildcard characters and the file holds one function
+definition, the stage's function, and no param, begin, process, dynamicparam or clean block, no trap, using or
+#requires statement and no parse error. It is then dot-sourced by its path, so execution policy applies to it as to
+any script. Any other file is not loaded, and the stage is treated as missing. These checks are about the file's
+shape, not its trust: the stage's function runs whatever it holds, so pass only -...Path and -ScriptRootOverride
+values you trust. An alias with the stage's name still takes precedence over the loaded function.
 
-Actions and validation run on this computer; -ServerName and the input's Name or ServerName only label telemetry.
+An action runs only when its validation stages (Get-ValidationStep and Test-RemediationResult) are loaded;
+otherwise it is recorded as FailedDependencyMissing and not run.
+
+Actions and validation run on this computer. The resolved server name (-ServerName, else the first input item's Name
+or ServerName) is passed only to the telemetry engine (--servername and the payload's server_name), not to any stage.
 
 .PARAMETER InputData
 Diagnostics or telemetry records to analyze.
@@ -313,6 +321,11 @@ Function Start-AIRemediationWorkflow {
         return [string]::Equals([string]$Status, 'Success', [System.StringComparison]::OrdinalIgnoreCase)
     }
 
+    # Recommendations, executor results and action plans come from rule files and stage files and may omit optional
+    # fields. Under the module's Set-StrictMode -Version Latest a dot-read of a missing field throws, so these are read
+    # by name: $null when absent, otherwise the stored value (the comma keeps an array an array).
+    $readField = { param($o, $n) if ($null -eq $o) { $null } elseif ($o -is [System.Collections.IDictionary]) { if ($o.Contains($n)) { , $o[$n] } else { $null } } elseif ($o.PSObject.Properties[$n]) { , $o.PSObject.Properties[$n].Value } else { $null } }
+
     $workflowStartTime = Get-Date
     Write-ActivityLog "Starting AI Remediation Workflow at $workflowStartTime. Mode: $RemediationMode. InputData count: $($InputData.Count)."
 
@@ -329,12 +342,13 @@ Function Start-AIRemediationWorkflow {
     # --- Stage file paths: under this file's folder (or -ScriptRootOverride), or each stage's -...Path override ---
     $workflowScriptRoot = if (-not [string]::IsNullOrWhiteSpace($ScriptRootOverride)) { $ScriptRootOverride } else { $PSScriptRoot }
 
-    # Each stage runs from its own file: the file beside this one, or its -...Path override. The file is parsed first
-    # and loaded only when it holds exactly one statement, the stage's function, with no param, begin, process,
-    # dynamicparam or clean block, no using or #requires statement and no parse error; nothing else in it can run.
-    # The checked AST is what gets dot-sourced (not the path, which a wildcard could resolve to another file), into
-    # this function's scope, so a same-named function elsewhere in the session is not used. A stage is loaded once
-    # per run. This script block is dot-sourced, so it runs in this scope; it returns $true when the stage is loaded.
+    # Each stage runs from its own file (see the help's DESCRIPTION for the folders). A file is loaded only when its
+    # path is a .ps1 file without wildcard characters (on Windows PowerShell 5.1 a dot-source of a '[x]' path runs a
+    # file in 'x' instead), and its parsed text holds one statement, the stage's function, with no param, begin,
+    # process, dynamicparam or clean block, no trap, using or #requires statement and no parse error. The file is then
+    # dot-sourced by its path, so execution policy (AllSigned, RemoteSigned) applies as to any script, into this
+    # function's scope, so a same-named function elsewhere in the session is not used. A stage is loaded once per run.
+    # This script block is dot-sourced, so it runs in this scope; it returns $true when the stage is loaded.
     $loadedStageFiles = @{}
     $importWorkflowStage = {
         param([string]$stageCommandName, [string]$stageFilePath)
@@ -342,14 +356,22 @@ Function Start-AIRemediationWorkflow {
         $stageLoaded = $false
         $stageAst = $null
         $stageErrors = $null
+        $stageRefusal = $null
         try {
             $stageFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($stageFilePath)
             if ([System.IO.File]::Exists($stageFull)) {
-                $stageTokens = $null
-                $stageAst = [System.Management.Automation.Language.Parser]::ParseFile($stageFull, [ref]$stageTokens, [ref]$stageErrors)
+                if ([System.Management.Automation.WildcardPattern]::ContainsWildcardCharacters($stageFull)) {
+                    $stageRefusal = 'its path holds wildcard characters'
+                } elseif (-not [string]::Equals([System.IO.Path]::GetExtension($stageFull), '.ps1', [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $stageRefusal = 'it is not a .ps1 file'
+                } else {
+                    $stageTokens = $null
+                    $stageAst = [System.Management.Automation.Language.Parser]::ParseFile($stageFull, [ref]$stageTokens, [ref]$stageErrors)
+                }
             }
         } catch {
             $stageAst = $null
+            $stageRefusal = "it could not be read: $($_.Exception.Message)"
         }
         if ($null -ne $stageAst) {
             $stageStatements = @(if ($stageAst.EndBlock) { $stageAst.EndBlock.Statements })
@@ -362,17 +384,22 @@ Function Start-AIRemediationWorkflow {
                 ($null -eq $stageClean -or $null -eq $stageClean.Value) -and
                 (@($stageAst.UsingStatements).Count -eq 0) -and
                 ($null -eq $stageAst.ScriptRequirements) -and
+                ($null -eq $stageAst.EndBlock -or $null -eq $stageAst.EndBlock.Traps -or $stageAst.EndBlock.Traps.Count -eq 0) -and
                 ($stageStatements.Count -eq 1) -and
                 ($stageStatements[0] -is [System.Management.Automation.Language.FunctionDefinitionAst]) -and
                 [string]::Equals($stageStatements[0].Name, $stageCommandName, [System.StringComparison]::OrdinalIgnoreCase)
             if ($stageShapeOk) {
-                $stageScript = $stageAst.GetScriptBlock()
-                $null = . $stageScript
-                $stageLoaded = $true
+                try {
+                    $null = . $stageFull
+                    $stageLoaded = $true
+                } catch {
+                    $stageRefusal = "loading it failed: $($_.Exception.Message)"
+                }
             } else {
-                Write-ActivityLog "Stage file '$stageFilePath' was not loaded: it must hold only the function $stageCommandName." -Level "ERROR"
+                $stageRefusal = "it must hold only the function $stageCommandName"
             }
         }
+        if ($stageRefusal) { Write-ActivityLog "Stage file '$stageFilePath' was not loaded: $stageRefusal" -Level "ERROR" }
         $loadedStageFiles[$stageCommandName] = $stageLoaded
         $stageLoaded
     }
@@ -560,6 +587,14 @@ Function Start-AIRemediationWorkflow {
                 $recommendationList = @($recoPackage.Recommendations)
                 foreach ($recAction in $recommendationList) {
                     if (-not $recAction) { continue }
+                    # A rule's ThenRecommend item may omit any of these fields; read each by name once.
+                    $recAction = [PSCustomObject]@{
+                        RecommendationId = & $readField $recAction 'RecommendationId'
+                        Title            = & $readField $recAction 'Title'
+                        Description      = & $readField $recAction 'Description'
+                        Severity         = & $readField $recAction 'Severity'
+                        Confidence       = & $readField $recAction 'Confidence'
+                    }
                     Write-ActivityLog "Considering Recommendation: '$($recAction.Title)' (ID: $($recAction.RecommendationId), Severity: $($recAction.Severity), Confidence: $($recAction.Confidence))"
 
                     $attemptAction = $false
@@ -586,6 +621,8 @@ Function Start-AIRemediationWorkflow {
                     if ($attemptAction) {
                         Write-ActivityLog "Attempting to execute action for recommendation: '$($recAction.Title)' (ID: $($recAction.RecommendationId))"
                         if (-not (. $importWorkflowStage 'Start-RemediationAction' $PathStartRemediationAction)) { Write-ActivityLog "Start-RemediationAction.ps1 not found at $PathStartRemediationAction" -Level "ERROR"; $remediationsAttempted.Add([PSCustomObject]@{ RecommendationTitle = $recAction.Title; RecommendationId = $recAction.RecommendationId; Status = "FailedDependencyMissing" }) | Out-Null; continue }
+                        # AGENTS gate 9: an action runs only when its validation can run (fail closed).
+                        if (-not ((. $importWorkflowStage 'Get-ValidationStep' $PathGetValidationStep) -and (. $importWorkflowStage 'Test-RemediationResult' $PathTestRemediationResult))) { Write-ActivityLog "Validation stages not loaded ($PathGetValidationStep, $PathTestRemediationResult); action for '$($recAction.RecommendationId)' not run." -Level "ERROR"; $remediationsAttempted.Add([PSCustomObject]@{ RecommendationTitle = $recAction.Title; RecommendationId = $recAction.RecommendationId; Status = "FailedDependencyMissing" }) | Out-Null; continue } # recommendation path
                         $actionPlan = Convert-RecommendationToAction -Recommendation $recAction
                         if (-not $actionPlan) {
                             $remediationsAttempted.Add([PSCustomObject]@{ RecommendationTitle = $recAction.Title; RecommendationId = $recAction.RecommendationId; Status = "FailedMapping" }) | Out-Null
@@ -636,8 +673,8 @@ Function Start-AIRemediationWorkflow {
                                     confidence = $recAction.Confidence
                                     implementation_type = $actionPlan.ImplementationType
                                     validation_status = if ($validationReport) { $validationReport.OverallValidationStatus } else { $null }
-                                    output = $actionResult.Output
-                                    errors = $actionResult.Errors
+                                    output = & $readField $actionResult 'Output' # recommendation path
+                                    errors = & $readField $actionResult 'Errors' # recommendation path
                                 }
                             }
 
@@ -656,7 +693,9 @@ Function Start-AIRemediationWorkflow {
             foreach ($plan in $patternDerivedActions) {
                 $patternContext = $plan.InputContext
                 $sourceId = if ($patternContext.MatchedIssueId) { $patternContext.MatchedIssueId } elseif ($patternContext.IssueId) { $patternContext.IssueId } else { "Pattern" }
-                foreach ($actionPlan in $plan.SuggestedActions) {
+                $planActions = & $readField $plan 'SuggestedActions'
+                foreach ($actionPlan in $planActions) {
+                    if ($null -eq $actionPlan) { continue }
                     $attemptAction = $false
                     $titleForLog = if ($actionPlan.Title) { $actionPlan.Title } else { $actionPlan.RemediationActionId }
 
@@ -674,6 +713,8 @@ Function Start-AIRemediationWorkflow {
 
                     if (-not $attemptAction) { continue }
                     if (-not (. $importWorkflowStage 'Start-RemediationAction' $PathStartRemediationAction)) { $remediationsAttempted.Add([PSCustomObject]@{ RecommendationTitle = $titleForLog; RecommendationId = $sourceId; Status = "FailedDependencyMissing" }) | Out-Null; continue }
+                    # AGENTS gate 9: an action runs only when its validation can run (fail closed).
+                    if (-not ((. $importWorkflowStage 'Get-ValidationStep' $PathGetValidationStep) -and (. $importWorkflowStage 'Test-RemediationResult' $PathTestRemediationResult))) { Write-ActivityLog "Validation stages not loaded ($PathGetValidationStep, $PathTestRemediationResult); action for pattern '$sourceId' not run." -Level "ERROR"; $remediationsAttempted.Add([PSCustomObject]@{ RecommendationTitle = $titleForLog; RecommendationId = $sourceId; Status = "FailedDependencyMissing" }) | Out-Null; continue } # pattern path
 
                     $validationReport = $null
                     $actionResult = $null
@@ -712,8 +753,8 @@ Function Start-AIRemediationWorkflow {
                                 severity = $actionPlan.Impact
                                 implementation_type = $actionPlan.ImplementationType
                                 validation_status = if ($validationReport) { $validationReport.OverallValidationStatus } else { $null }
-                                output = $actionResult.Output
-                                errors = $actionResult.Errors
+                                output = & $readField $actionResult 'Output' # pattern path
+                                errors = & $readField $actionResult 'Errors' # pattern path
                             }
                         }
                         $telemetryResponse = Invoke-RemediationOutcomeTelemetry -Payload $telemetryPayload -ServerNameResolved $serverNameResolved
@@ -807,7 +848,7 @@ Function Start-AIRemediationWorkflow {
             FeaturesGeneratedCount = if($features){$features.Count}else{0}
             PatternMatchesCount    = if($patternMatches){$patternMatches.Count}else{0}
             PatternsDetected       = [int]@($patternMatches).Count
-            ActionsResolved        = [int](@($patternDerivedActions | ForEach-Object { @($_.SuggestedActions) }).Count + $totalRecommendedActions)
+            ActionsResolved        = [int](@($patternDerivedActions | ForEach-Object { $planActions = & $readField $_ 'SuggestedActions'; if ($null -ne $planActions) { $planActions } }).Count + $totalRecommendedActions)
             ActionsExecuted        = [int]@($remediationResults).Count
             PredictionsMadeCount   = if($predictions){$predictions.Count}else{0}
             PredictionsHighConfidenceCount = if($highConfidencePredictions){$highConfidencePredictions.Count}else{0}

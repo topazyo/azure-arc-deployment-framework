@@ -888,6 +888,9 @@ function Test-ModelDirectoryTrust {
             FindIssuePatternsPath      = Join-Path $script:StubDir 'Find-IssuePatterns-one.ps1'
             GetRemediationActionPath   = Join-Path $script:StubDir 'Get-RemediationAction-missing.ps1'
             StartRemediationActionPath = Join-Path $script:StubDir 'Start-RemediationAction-ok.ps1'
+            # The copy has no ..\remediation folder; an action runs only when its validation stages load (gate 9).
+            GetValidationStepPath      = Join-Path $script:SrcRoot 'remediation\Get-ValidationStep.ps1'
+            TestRemediationResultPath  = Join-Path $script:SrcRoot 'remediation\Test-RemediationResult.ps1'
             AIEngineScriptPath         = $script:SawEngine
             PythonExecutable           = $script:Python
             EnableRemediationTelemetry = $true

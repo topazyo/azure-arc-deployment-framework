@@ -245,6 +245,12 @@ Function Get-RemediationAction {
 
     $allSuggestedActions = [System.Collections.ArrayList]::new()
 
+    # A rule is a hashtable (built-in) or a PSCustomObject (JSON), and may omit any field this function reads by name.
+    # Under the module's Set-StrictMode -Version Latest a dot-read of a missing field throws, so each is read by name:
+    # $null when absent, otherwise the stored value. The comma keeps a JSON array an array (a one-element array is not
+    # unwrapped to its item), so the executor's type checks see what the rule holds.
+    $ruleField = { param($r, $n) if ($r -is [System.Collections.IDictionary]) { if ($r.Contains($n)) { , $r[$n] } else { $null } } elseif ($r.PSObject.Properties[$n]) { , $r.PSObject.Properties[$n].Value } else { $null } }
+
     foreach ($item in $InputObject) {
         $lookupId = $null
         $inputContextForParameterResolution = $item # The whole item is the context
@@ -268,7 +274,7 @@ Function Get-RemediationAction {
         Write-ActivityLog "Processing input item with LookupID: '$lookupId'." -Level "DEBUG"
 
         $actionsForThisItem = [System.Collections.ArrayList]::new()
-        $matchingRules = $remediationRules | Where-Object { $_.AppliesToId -eq $lookupId -or $_.RemediationActionId -eq $lookupId }
+        $matchingRules = $remediationRules | Where-Object { (& $ruleField $_ 'AppliesToId') -eq $lookupId -or (& $ruleField $_ 'RemediationActionId') -eq $lookupId }
 
 
         foreach ($rule in $matchingRules) {
@@ -301,21 +307,18 @@ Function Get-RemediationAction {
                 }
             }
 
-            # A rule is a hashtable (built-in) or a PSCustomObject (JSON), and may omit any of these fields. Under the module's
-            # Set-StrictMode -Version Latest a dot-read of a missing field throws, so each is read by name and is $null when absent.
-            $ruleField = { param($n) if ($rule -is [System.Collections.IDictionary]) { if ($rule.Contains($n)) { $rule[$n] } else { $null } } elseif ($rule.PSObject.Properties[$n]) { $rule.PSObject.Properties[$n].Value } else { $null } }
             $action = [PSCustomObject]@{
-                RemediationActionId = & $ruleField 'RemediationActionId'
-                Title = & $ruleField 'Title'
-                Description = & $ruleField 'Description'
-                ImplementationType = & $ruleField 'ImplementationType'
-                TargetScriptPath = & $ruleField 'TargetScriptPath'
-                TargetFunction = & $ruleField 'TargetFunction'
+                RemediationActionId = & $ruleField $rule 'RemediationActionId'
+                Title = & $ruleField $rule 'Title'
+                Description = & $ruleField $rule 'Description'
+                ImplementationType = & $ruleField $rule 'ImplementationType'
+                TargetScriptPath = & $ruleField $rule 'TargetScriptPath'
+                TargetFunction = & $ruleField $rule 'TargetFunction'
                 ResolvedParameters = $resolvedParameters
                 ConfirmationRequired = if($rule.PSObject.Properties['ConfirmationRequired']) { $rule.ConfirmationRequired } else { $true }
-                Impact = & $ruleField 'Impact'
-                SuccessCriteria = & $ruleField 'SuccessCriteria'
-                RollbackScript = & $ruleField 'RollbackScript' # May need parameter resolution too
+                Impact = & $ruleField $rule 'Impact'
+                SuccessCriteria = & $ruleField $rule 'SuccessCriteria'
+                RollbackScript = & $ruleField $rule 'RollbackScript' # May need parameter resolution too
             }
             $actionsForThisItem.Add($action) | Out-Null
         }

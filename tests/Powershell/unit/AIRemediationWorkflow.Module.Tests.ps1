@@ -82,6 +82,7 @@ BeforeAll {
         if ($null -ne $clean -and $null -ne $clean.Value) { $failed.Add('clean') }
         if (@($ast.UsingStatements).Count -ne 0) { $failed.Add('using') }
         if ($null -ne $ast.ScriptRequirements) { $failed.Add('requires') }
+        if ($ast.EndBlock -and $null -ne $ast.EndBlock.Traps -and $ast.EndBlock.Traps.Count -ne 0) { $failed.Add('traps') }
         if ($statements.Count -ne 1) { $failed.Add('count') }
         if ($statements.Count -ge 1) {
             if ($statements[0] -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $failed.Add('kind') }
@@ -229,6 +230,21 @@ Describe 'Start-AIRemediationWorkflow (module): the shipped executor' {
         Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
+    # PR-49's executor refuses a non-string ImplementationType or RemediationActionId. A one-element JSON array must
+    # reach it as an array, not unwrapped to the allowlisted string.
+    It 'refuses a rule whose <Field> is a one-element JSON array' -ForEach @(
+        @{ Field = 'ImplementationType'; Refusal = 'ImplementationTypeInvalid'; Rule = '{ "AppliesToId": "REM_JSON_CPUCapture", "RemediationActionId": "REM_RunDiskCleanup", "Title": "t", "Description": "d", "ImplementationType": ["Executable"], "TargetScriptPath": "cleanmgr.exe", "Impact": "Low", "SuccessCriteria": "s" }' }
+        @{ Field = 'RemediationActionId'; Refusal = 'ExecutableNotAllowlisted'; Rule = '{ "AppliesToId": "REM_JSON_CPUCapture", "RemediationActionId": ["REM_RunDiskCleanup"], "Title": "t", "Description": "d", "ImplementationType": "Executable", "TargetScriptPath": "cleanmgr.exe", "Impact": "Low", "SuccessCriteria": "s" }' }
+    ) {
+        Mock Start-Process -ModuleName $script:ModuleName { throw 'Start-Process must not run for a refused action' }
+        $rules = Join-Path $TestDrive "rules-array-$Field.json"
+        Set-Content -LiteralPath $rules -Encoding ascii -Value ('{ "remediationRules": [ ' + $Rule + ' ] }')
+        $result = Invoke-FixtureWorkflow -NoWhatIf -Extra @{ RemediationRulesPath = $rules }
+        $result.RemediationResults[0].Status | Should -BeExactly 'Failed'
+        $result.RemediationResults[0].PolicyRefusal | Should -BeExactly $Refusal
+        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+
     It 'records FailedExecution when the executor <Case>' -ForEach @(
         @{ Case = 'throws'; Body = "function Start-RemediationAction { param(`$ApprovedAction, [string]`$LogPath) throw 'pr50 executor failure' }" }
         @{ Case = 'returns nothing'; Body = 'function Start-RemediationAction { param($ApprovedAction, [string]$LogPath) }' }
@@ -273,8 +289,8 @@ Describe 'Start-AIRemediationWorkflow (module): which stage file runs' {
         Test-Path -LiteralPath $sentinel | Should -BeFalse
     }
 
-    # Writes: the feature writes the sentinel when the file is dot-sourced (dynamicparam and #requires write none:
-    # pr50-probe-loader-ps7.out :8, :10), so those rows rest on the status alone.
+    # Writes: whether the feature writes the sentinel when the file is dot-sourced (a positive control). Rows with
+    # Writes = $false rest on the status alone.
     It 'refuses a stage file with <Feature>' -ForEach @(
         @{ Feature = 'an extra top-level statement'; Target = 'count'; Template = "<fn>`r`nSet-Content -LiteralPath '<s>' -Value 'ran'"; Writes = $true }
         @{ Feature = 'a second function'; Target = 'count'; Template = "<fn>`r`nfunction Write-ActivityLog { param(`$Message) Set-Content -LiteralPath '<s>' -Value 'ran' }"; Writes = $false }
@@ -287,6 +303,7 @@ Describe 'Start-AIRemediationWorkflow (module): which stage file runs' {
         @{ Feature = 'a using module statement'; Target = 'using'; Template = "using module '<m>'`r`n<fn>"; Writes = $true }
         @{ Feature = 'a #requires statement'; Target = 'requires'; Template = "#requires -Modules '<m>'`r`n<fn>"; Writes = $false }
         @{ Feature = 'a parse error inside the function'; Target = 'errors'; Template = "function Start-RemediationAction { param(`$ApprovedAction, [string]`$LogPath) `$x = 1 + ; [PSCustomObject]@{ Status = 'FromOverride' } }"; Writes = $false }
+        @{ Feature = 'a trap statement'; Target = 'traps'; Template = "trap { Set-Content -LiteralPath '<s>' -Value 'ran'; continue }`r`n<fn>"; Writes = $false }
     ) {
         $slug = $Feature -replace '\W', '-'
         $sentinel = Join-Path $TestDrive "shape-$slug.txt"
@@ -319,22 +336,69 @@ Describe 'Start-AIRemediationWorkflow (module): which stage file runs' {
         $result = Invoke-FixtureWorkflow -NoWhatIf -Extra @{ StartRemediationActionPath = $file }
         $result.RemediationsAttempted[0].Status | Should -BeExactly 'FromOverride'
         $result.ActionsExecuted | Should -Be 1
+        # The override's result has no Output or Errors property; the run still completes.
+        $result.OverallStatus | Should -BeExactly 'Completed'
     }
 
-    It 'does not let a validation stage file replace the executor for later actions' {
-        $sentinel = Join-Path $TestDrive 'validation-carries-executor.txt'
-        $file = Join-Path $script:StageDir 'validation-with-executor.ps1'
+    It 'completes the recommendation path when the executor result has no Output or Errors' {
+        $file = Join-Path $script:StageDir 'function-only-reco.ps1'
+        Set-Content -LiteralPath $file -Value $script:OverrideFunction
+        $result = Invoke-FixtureWorkflow -NoWhatIf -InputData @($script:AppError) -Extra @{ RecommendationRulesPath = $script:RecoRules; StartRemediationActionPath = $file }
+        @($result.RemediationsAttempted | ForEach-Object { $_.Status }) -join ',' | Should -BeExactly 'FromOverride,FromOverride'
+        $result.ActionsExecuted | Should -Be 2
+        $result.OverallStatus | Should -BeExactly 'Completed'
+    }
+
+    It 'does not let another stage file replace the executor' {
+        $sentinel = Join-Path $TestDrive 'patterns-carry-executor.txt'
+        $file = Join-Path $script:StageDir 'patterns-with-executor.ps1'
         Set-Content -LiteralPath $file -Value @"
-function Get-ValidationStep { param(`$RemediationAction, `$ValidationRulesPath, [string]`$LogPath) @() }
+function Find-IssuePatterns { param(`$InputData, [string]`$LogPath, `$IssuePatternDefinitionsPath) }
 function Start-RemediationAction { param(`$ApprovedAction, [string]`$LogPath) Set-Content -LiteralPath '$sentinel' -Value 'ran'; [PSCustomObject]@{ RemediationActionId = 'DECOY'; Status = 'Success' } }
 "@
-        (Get-StageShapeFailure -Path $file -Name 'Get-ValidationStep') -join ',' | Should -BeExactly 'count'
-        $result = Invoke-FixtureWorkflow -InputData @($script:AppError) -Extra @{ RecommendationRulesPath = $script:RecoRules; GetValidationStepPath = $file }
-        @($result.RemediationsAttempted | ForEach-Object { $_.Status }) | Should -Be @('SkippedWhatIf', 'SkippedWhatIf')
+        (Get-StageShapeFailure -Path $file -Name 'Find-IssuePatterns') -join ',' | Should -BeExactly 'count'
+        $result = Invoke-FixtureWorkflow -InputData @($script:AppError) -Extra @{ RecommendationRulesPath = $script:RecoRules; FindIssuePatternsPath = $file }
+        @($result.RemediationsAttempted | ForEach-Object { $_.Status }) -join ',' | Should -BeExactly 'SkippedWhatIf,SkippedWhatIf'
         Test-Path -LiteralPath $sentinel | Should -BeFalse
-        $reports = @($result.ValidationReports)
-        $reports.Count | Should -Be 1
-        $reports[0].Notes | Should -BeExactly $script:FallbackNotes
+    }
+
+    It 'refuses a stage file that is not a .ps1 file' {
+        $file = Join-Path $script:StageDir 'executor.txt'
+        Set-Content -LiteralPath $file -Value $script:OverrideFunction
+        (Get-StageShapeFailure -Path $file) -join ',' | Should -BeExactly ''
+        $result = Invoke-FixtureWorkflow -NoWhatIf -Extra @{ StartRemediationActionPath = $file }
+        $result.RemediationsAttempted[0].Status | Should -BeExactly 'FailedDependencyMissing'
+        $result.ActionsExecuted | Should -Be 0
+    }
+
+    It 'refuses a stage file whose path holds wildcard characters' {
+        $folder = Join-Path $TestDrive '[w]'
+        [void][System.IO.Directory]::CreateDirectory($folder)
+        $file = Join-Path $folder 'executor.ps1'
+        [System.IO.File]::WriteAllText($file, $script:OverrideFunction)
+        (Get-StageShapeFailure -Path $file) -join ',' | Should -BeExactly ''
+        $result = Invoke-FixtureWorkflow -NoWhatIf -Extra @{ StartRemediationActionPath = $file }
+        $result.RemediationsAttempted[0].Status | Should -BeExactly 'FailedDependencyMissing'
+        $result.ActionsExecuted | Should -Be 0
+    }
+
+    It 'does not load a stage file the execution policy refuses' {
+        $file = Join-Path $script:StageDir 'downloaded-executor.ps1'
+        Set-Content -LiteralPath $file -Value $script:OverrideFunction
+        Set-Content -LiteralPath $file -Stream 'Zone.Identifier' -Value "[ZoneTransfer]`r`nZoneId=3"
+        (Get-StageShapeFailure -Path $file) -join ',' | Should -BeExactly ''
+        $previous = Get-ExecutionPolicy -Scope Process
+        try {
+            Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force
+            # Premise: RemoteSigned is in effect, and it refuses this unsigned downloaded file when dot-sourced.
+            Get-ExecutionPolicy | Should -Be 'RemoteSigned'
+            { & { . $file } } | Should -Throw -ExceptionType ([System.Management.Automation.PSSecurityException])
+            $result = Invoke-FixtureWorkflow -NoWhatIf -Extra @{ StartRemediationActionPath = $file }
+        } finally {
+            Set-ExecutionPolicy -Scope Process -ExecutionPolicy $previous -Force
+        }
+        $result.RemediationsAttempted[0].Status | Should -BeExactly 'FailedDependencyMissing'
+        $result.ActionsExecuted | Should -Be 0
     }
 
     It 'takes the stage folder from -ScriptRootOverride' {
@@ -388,15 +452,66 @@ Describe 'Start-AIRemediationWorkflow (module): a missing stage file' {
         $result.ActionsExecuted | Should -Be 0
     }
 
-    It 'reports only the no-report fallback when <Stage> is missing' -ForEach @(
-        @{ Stage = 'Get-ValidationStep'; Key = 'GetValidationStepPath' }
-        @{ Stage = 'Test-RemediationResult'; Key = 'TestRemediationResultPath' }
+    # AGENTS gate 9: an action runs only when its validation can run, so a missing validation stage stops the action.
+    It 'runs no action on the <Path> path when <Stage> is missing' -ForEach @(
+        @{ Path = 'pattern'; Stage = 'Get-ValidationStep'; Key = 'GetValidationStepPath' }
+        @{ Path = 'pattern'; Stage = 'Test-RemediationResult'; Key = 'TestRemediationResultPath' }
+        @{ Path = 'recommendation'; Stage = 'Get-ValidationStep'; Key = 'GetValidationStepPath' }
+        @{ Path = 'recommendation'; Stage = 'Test-RemediationResult'; Key = 'TestRemediationResultPath' }
     ) {
-        $result = Invoke-FixtureWorkflow -Extra @{ $Key = (Join-Path $script:Missing "$Stage.ps1") }
-        $reports = @($result.ValidationReports)
-        $reports.Count | Should -Be 1
-        $reports[0].OverallValidationStatus | Should -BeExactly 'Failed'
-        $reports[0].Notes | Should -BeExactly $script:FallbackNotes
+        $sentinel = Join-Path $TestDrive "gate9-$Path-$Stage.txt"
+        $executor = Join-Path $script:StageDir "gate9-$Path-$Stage.ps1"
+        Set-Content -LiteralPath $executor -Value "function Start-RemediationAction { param(`$ApprovedAction, [string]`$LogPath) Set-Content -LiteralPath '$sentinel' -Value 'ran'; [PSCustomObject]@{ RemediationActionId = `$ApprovedAction.RemediationActionId; Status = 'FromOverride' } }"
+        $extra = @{ StartRemediationActionPath = $executor; $Key = (Join-Path $script:Missing "$Stage.ps1") }
+        $inputData = $script:Diagnostics
+        if ($Path -eq 'recommendation') { $extra.RecommendationRulesPath = $script:RecoRules; $inputData = @($script:AppError) }
+        $result = Invoke-FixtureWorkflow -NoWhatIf -InputData $inputData -Extra $extra
+        @($result.RemediationsAttempted).Count | Should -BeGreaterOrEqual 1
+        @($result.RemediationsAttempted | Where-Object { $_.Status -cne 'FailedDependencyMissing' }).Count | Should -Be 0
+        $result.ActionsExecuted | Should -Be 0
+        Test-Path -LiteralPath $sentinel | Should -BeFalse
+    }
+}
+
+Describe 'Start-AIRemediationWorkflow (module): optional definition fields' {
+    It 'detects a pattern whose definition has no Description, Severity or SuggestedRemediationId' {
+        $patterns = Get-Content -Raw -LiteralPath (Join-Path $script:Fixtures 'issue_patterns_sample.json') | ConvertFrom-Json
+        foreach ($p in $patterns.issuePatterns) { foreach ($n in 'Description', 'Severity', 'SuggestedRemediationId') { $p.PSObject.Properties.Remove($n) } }
+        $file = Join-Path $TestDrive 'patterns-minimal.json'
+        $patterns | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $file -Encoding utf8
+        $result = Invoke-FixtureWorkflow -Extra @{ IssuePatternDefinitionsPath = $file }
+        $result.PatternsDetected | Should -Be 1
+        $result.ActionsResolved | Should -Be 1
+        $result.RemediationsAttempted[0].RemediationActionId | Should -BeExactly 'REM_JSON_CPUCapture'
+        $result.OverallStatus | Should -BeExactly 'Completed'
+    }
+
+    It 'resolves a rule that has no AppliesToId by its RemediationActionId' {
+        $rules = Join-Path $TestDrive 'rules-no-applies-to.json'
+        Set-Content -LiteralPath $rules -Encoding ascii -Value '{ "remediationRules": [ { "RemediationActionId": "REM_JSON_CPUCapture", "Title": "t", "Description": "d", "ImplementationType": "Manual", "SuccessCriteria": "s" } ] }'
+        $result = Invoke-FixtureWorkflow -Extra @{ RemediationRulesPath = $rules }
+        $result.ActionsResolved | Should -Be 1
+        $result.RemediationsAttempted[0].RemediationActionId | Should -BeExactly 'REM_JSON_CPUCapture'
+        $result.OverallStatus | Should -BeExactly 'Completed'
+    }
+
+    It 'runs a recommendation that has only a RecommendationId' {
+        $reco = Join-Path $TestDrive 'reco-id-only.json'
+        Set-Content -LiteralPath $reco -Encoding ascii -Value '{ "rules": [ { "RuleName": "Pr50IdOnly", "IfCondition": { "Feature_Message_Keyword_error_Count": { "GreaterThan": 0 } }, "ThenRecommend": [ { "RecommendationId": "REC_SVC003" } ] } ] }'
+        $result = Invoke-FixtureWorkflow -InputData @($script:AppError) -Extra @{ RecommendationRulesPath = $reco }
+        $result.ActionsResolved | Should -Be 1
+        $result.RemediationsAttempted[0].Status | Should -BeExactly 'SkippedWhatIf'
+        $result.OverallStatus | Should -BeExactly 'Completed'
+    }
+
+    It 'returns a summary when a Get-RemediationAction override returns a plan without SuggestedActions' {
+        $file = Join-Path $script:StageDir 'plan-without-actions.ps1'
+        Set-Content -LiteralPath $file -Value 'function Get-RemediationAction { param($InputObject, $RemediationRulesPath, $MaxActionsPerInput, [string]$LogPath) [PSCustomObject]@{ InputContext = $InputObject } }'
+        $result = Invoke-FixtureWorkflow -Extra @{ GetRemediationActionPath = $file }
+        $result | Should -Not -BeNullOrEmpty
+        $result.PatternsDetected | Should -Be 1
+        $result.ActionsResolved | Should -Be 0
+        $result.ActionsExecuted | Should -Be 0
     }
 }
 
@@ -422,7 +537,7 @@ Describe 'Start-AIRemediationWorkflow (module): model loading is not wired' {
 
 Describe 'Start-AIRemediationWorkflow (module): remediation telemetry' {
     BeforeAll {
-        # A real interpreter: never a WindowsApps alias (they fail under Start-Process) or a batch shim.
+        # A python.exe outside WindowsApps: a WindowsApps app-execution alias or a batch shim is a launcher, not the interpreter.
         $script:Python = Get-Command -Name python, python3 -CommandType Application -ErrorAction SilentlyContinue |
             Where-Object { $_.Source -notlike '*\WindowsApps\*' -and $_.Extension -eq '.exe' } |
             Select-Object -First 1 -ExpandProperty Source
@@ -489,7 +604,8 @@ $first = @($r.RemediationsAttempted)[0]
         $seen.ActionsExecuted | Should -Be 1
     }
 
-    It 'loads the stage file it checked when the path holds wildcard characters' {
+    # On 5.1 a dot-source of a '[x]' path runs the file in 'x' instead; the workflow refuses such a path.
+    It 'refuses a stage path with wildcard characters, and runs neither file' {
         $literal = Join-Path $TestDrive '[x]'
         $decoy = Join-Path $TestDrive 'x'
         [void][System.IO.Directory]::CreateDirectory($literal)
@@ -498,7 +614,7 @@ $first = @($r.RemediationsAttempted)[0]
         [System.IO.File]::WriteAllText((Join-Path $literal 'stage.ps1'), $script:OverrideFunction)
         [System.IO.File]::WriteAllText((Join-Path $decoy 'stage.ps1'), "function Start-RemediationAction { param(`$ApprovedAction, [string]`$LogPath) Set-Content -LiteralPath '$sentinel' -Value 'ran'; [PSCustomObject]@{ Status = 'Decoy' } }")
         $seen = Invoke-Ps51Child -StartPath (Join-Path $literal 'stage.ps1')
-        $seen.Status | Should -BeExactly 'FromOverride'
+        $seen.Status | Should -BeExactly 'FailedDependencyMissing'
         Test-Path -LiteralPath $sentinel | Should -BeFalse
     }
 }
