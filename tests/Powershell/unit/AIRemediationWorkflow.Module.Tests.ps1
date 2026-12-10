@@ -512,6 +512,7 @@ Describe 'Start-AIRemediationWorkflow (module): optional definition fields' {
         $result.PatternsDetected | Should -Be 1
         $result.ActionsResolved | Should -Be 0
         $result.ActionsExecuted | Should -Be 0
+        $result.OverallStatus | Should -BeExactly 'CompletedNoRemediation'
     }
 }
 
