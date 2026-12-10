@@ -197,28 +197,37 @@ Describe 'Start-AIRemediationWorkflow: Python executable guard' {
         )
         $script:StubDir = Join-Path $TestDrive 'stubs'
         New-Item -ItemType Directory -Path $script:StubDir -Force | Out-Null
+        # Stage doubles define the stage's function and nothing else: the workflow loads only such files (PR-50).
         Set-Content -Path (Join-Path $script:StubDir 'ConvertTo-AIFeatures-ok.ps1') -Value @'
-param($InputData, [string]$LogPath, $FeatureDefinition)
-@([PSCustomObject]@{ cpu = 0.4; memory = 0.2; error_count = 0 })
+function ConvertTo-AIFeatures {
+    param($InputData, [string]$LogPath, $FeatureDefinition)
+    @([PSCustomObject]@{ cpu = 0.4; memory = 0.2; error_count = 0 })
+}
 '@
-        Set-Content -Path (Join-Path $script:StubDir 'Empty-List.ps1') -Value @'
-param($InputFeatures, $InputData, [string]$LogPath, $RecommendationRulesPath, $IssuePatternDefinitionsPath)
-@()
+        Set-Content -Path (Join-Path $script:StubDir 'Get-AIRecommendations-empty.ps1') -Value @'
+function Get-AIRecommendations {
+    param($InputFeatures, [string]$LogPath, $RecommendationRulesPath)
+    @()
+}
 '@
         Set-Content -Path (Join-Path $script:StubDir 'Find-IssuePatterns-one.ps1') -Value @'
-param($InputData, [string]$LogPath, $IssuePatternDefinitionsPath)
-@([PSCustomObject]@{
-    MatchedIssueId          = 'ServiceRestartLoop'
-    PatternSeverity         = 'High'
-    SuggestedRemediationId  = 'REM_RestartService_Generic'
-    MatchedIssueDescription = 'Service restart loop detected'
-})
+function Find-IssuePatterns {
+    param($InputData, [string]$LogPath, $IssuePatternDefinitionsPath)
+    @([PSCustomObject]@{
+        MatchedIssueId          = 'ServiceRestartLoop'
+        PatternSeverity         = 'High'
+        SuggestedRemediationId  = 'REM_RestartService_Generic'
+        MatchedIssueDescription = 'Service restart loop detected'
+    })
+}
 '@
         $script:ActionRan = Join-Path $script:StubDir 'action-ran.txt'
         Set-Content -Path (Join-Path $script:StubDir 'Start-RemediationAction-ok.ps1') -Value @'
-param($ApprovedAction, [string]$LogPath)
-Set-Content -LiteralPath (Join-Path $PSScriptRoot 'action-ran.txt') -Value 'ran'
-[PSCustomObject]@{ RemediationActionId = $ApprovedAction.RemediationActionId; Status = 'Success'; Output = 'ok'; Errors = '' }
+function Start-RemediationAction {
+    param($ApprovedAction, [string]$LogPath)
+    Set-Content -LiteralPath (Join-Path $PSScriptRoot 'action-ran.txt') -Value 'ran'
+    [PSCustomObject]@{ RemediationActionId = $ApprovedAction.RemediationActionId; Status = 'Success'; Output = 'ok'; Errors = '' }
+}
 '@
 
         # -PythonExecutable is passed only when $Exe is given; -Empty passes ''.
@@ -230,7 +239,7 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot 'action-ran.txt') -Value 'ran'
                 RemediationMode            = 'Automatic'
                 ServerName                 = 'GUARD-SRV'
                 ConvertToAIFeaturesPath    = Join-Path $script:StubDir 'ConvertTo-AIFeatures-ok.ps1'
-                GetAIRecommendationsPath   = Join-Path $script:StubDir 'Empty-List.ps1'
+                GetAIRecommendationsPath   = Join-Path $script:StubDir 'Get-AIRecommendations-empty.ps1'
                 FindIssuePatternsPath      = Join-Path $script:StubDir 'Find-IssuePatterns-one.ps1'
                 GetRemediationActionPath   = Join-Path $script:StubDir 'Get-RemediationAction-missing.ps1'
                 StartRemediationActionPath = Join-Path $script:StubDir 'Start-RemediationAction-ok.ps1'

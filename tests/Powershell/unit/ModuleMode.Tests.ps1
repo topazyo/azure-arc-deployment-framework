@@ -242,6 +242,30 @@ Describe 'Module mode: Get-PredictiveInsights' {
     }
 }
 
+Describe 'Module mode: Start-AIRemediationWorkflow' {
+    BeforeAll {
+        $script:S = Invoke-ExportSmoke -Name 'Start-AIRemediationWorkflow'
+        $script:P = Invoke-ExportSmoke -Name 'Start-AIRemediationWorkflow' -Preset
+    }
+    It 'completes in a fresh module session' {
+        $script:S.Result.Outcome | Should -BeIn $script:Completed
+        $script:P.Result.Outcome | Should -BeIn $script:Completed
+    }
+    # The call passes -LogPath under the child's working directory: the workflow writes no activity log under
+    # -WhatIf (its Write-ActivityLog returns early when $WhatIfPreference is set), and without -WhatIf it would write
+    # there, not to C:\ProgramData.
+    It 'returns a summary with zero counts for input no pattern matches' {
+        $script:S.Result.Outcome | Should -Be 'Returned'
+        $script:S.Object.OverallStatus | Should -Be 'CompletedNoRemediation'
+        $script:S.Object.PatternsDetected | Should -Be 0
+        $script:S.Object.ActionsResolved | Should -Be 0
+        $script:S.Object.ActionsExecuted | Should -Be 0
+    }
+    It 'does not fail on unset framework log globals' {
+        "$($script:S.Result.Message)" | Should -Not -Match $script:Ar14Pattern
+    }
+}
+
 Describe 'Module mode: Write-Log' {
     BeforeAll {
         $script:S = Invoke-ExportSmoke -Name 'Write-Log'

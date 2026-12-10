@@ -3,7 +3,8 @@
 # quotes by hand (so the payload JSON lost its quotes and split into several arguments), and the
 # payload lacked the boolean 'success' that the engine's schema requires. These rows start a real
 # python.exe with an argv-echo script, or small fake engines, in place of the engine.
-# Start-AIRemediationWorkflow is not exported, so it is dot-sourced, as AI.Coverage.Tests.ps1 does.
+# These rows run the workflow in script mode: the file is dot-sourced, as AI.Coverage.Tests.ps1 does
+# (AIRemediationWorkflow.Module.Tests.ps1 covers the exported function).
 # This file never loads ConvertTo-NativeArgumentString itself: the workflow must load it.
 
 BeforeAll {
@@ -41,39 +42,56 @@ BeforeAll {
 
     $script:StubDir = Join-Path $TestDrive 'stubs'
     New-Item -ItemType Directory -Path $script:StubDir -Force | Out-Null
+    # Stage doubles define the stage's function and nothing else: the workflow loads only such files (PR-50).
     Set-Content -Path (Join-Path $script:StubDir 'ConvertTo-AIFeatures-ok.ps1') -Value @'
-param($InputData, [string]$LogPath, $FeatureDefinition)
-@([PSCustomObject]@{ cpu = 0.4; memory = 0.2; error_count = 0 })
+function ConvertTo-AIFeatures {
+    param($InputData, [string]$LogPath, $FeatureDefinition)
+    @([PSCustomObject]@{ cpu = 0.4; memory = 0.2; error_count = 0 })
+}
 '@
-    Set-Content -Path (Join-Path $script:StubDir 'Empty-List.ps1') -Value @'
-param($InputFeatures, $InputData, [string]$LogPath, $RecommendationRulesPath, $IssuePatternDefinitionsPath)
-@()
+    Set-Content -Path (Join-Path $script:StubDir 'Get-AIRecommendations-empty.ps1') -Value @'
+function Get-AIRecommendations {
+    param($InputFeatures, [string]$LogPath, $RecommendationRulesPath)
+    @()
+}
+'@
+    Set-Content -Path (Join-Path $script:StubDir 'Find-IssuePatterns-empty.ps1') -Value @'
+function Find-IssuePatterns {
+    param($InputData, [string]$LogPath, $IssuePatternDefinitionsPath)
+    @()
+}
 '@
     Set-Content -Path (Join-Path $script:StubDir 'Get-AIRecommendations-one.ps1') -Value @'
-param($InputFeatures, [string]$LogPath, $RecommendationRulesPath)
-@([PSCustomObject]@{
-    InputItem = $InputFeatures[0]
-    Recommendations = @(
-        [PSCustomObject]@{ Title = 'Restart Service'; RecommendationId = 'REC_SVC003'; Severity = 'High'; Confidence = 0.95; Description = 'Restart the failing service' }
-    )
-})
+function Get-AIRecommendations {
+    param($InputFeatures, [string]$LogPath, $RecommendationRulesPath)
+    @([PSCustomObject]@{
+        InputItem = $InputFeatures[0]
+        Recommendations = @(
+            [PSCustomObject]@{ Title = 'Restart Service'; RecommendationId = 'REC_SVC003'; Severity = 'High'; Confidence = 0.95; Description = 'Restart the failing service' }
+        )
+    })
+}
 '@
     Set-Content -Path (Join-Path $script:StubDir 'Find-IssuePatterns-one.ps1') -Value @'
-param($InputData, [string]$LogPath, $IssuePatternDefinitionsPath)
-@([PSCustomObject]@{
-    MatchedIssueId          = 'ServiceRestartLoop'
-    PatternSeverity         = 'High'
-    SuggestedRemediationId  = 'REM_RestartService_Generic'
-    MatchedIssueDescription = 'Service restart loop detected'
-})
+function Find-IssuePatterns {
+    param($InputData, [string]$LogPath, $IssuePatternDefinitionsPath)
+    @([PSCustomObject]@{
+        MatchedIssueId          = 'ServiceRestartLoop'
+        PatternSeverity         = 'High'
+        SuggestedRemediationId  = 'REM_RestartService_Generic'
+        MatchedIssueDescription = 'Service restart loop detected'
+    })
+}
 '@
     # The action result comes from the calling row's $pr52Status, $pr52Output and $pr52Errors (dynamic
     # scope); action-ran.txt shows whether an action ran.
     $script:ActionRan = Join-Path $script:StubDir 'action-ran.txt'
     Set-Content -Path (Join-Path $script:StubDir 'Start-RemediationAction-row.ps1') -Value @'
-param($ApprovedAction, [string]$LogPath)
-Set-Content -LiteralPath (Join-Path $PSScriptRoot 'action-ran.txt') -Value 'ran'
-[PSCustomObject]@{ RemediationActionId = $ApprovedAction.RemediationActionId; Status = $pr52Status; Output = $pr52Output; Errors = $pr52Errors }
+function Start-RemediationAction {
+    param($ApprovedAction, [string]$LogPath)
+    Set-Content -LiteralPath (Join-Path $PSScriptRoot 'action-ran.txt') -Value 'ran'
+    [PSCustomObject]@{ RemediationActionId = $ApprovedAction.RemediationActionId; Status = $pr52Status; Output = $pr52Output; Errors = $pr52Errors }
+}
 '@
 
     function Invoke-TelemetryWorkflow {
@@ -98,12 +116,12 @@ Set-Content -LiteralPath (Join-Path $PSScriptRoot 'action-ran.txt') -Value 'ran'
             LogPath                    = $log
         }
         if ($Site -eq 'pattern') {
-            $parameters.GetAIRecommendationsPath = Join-Path $script:StubDir 'Empty-List.ps1'
+            $parameters.GetAIRecommendationsPath = Join-Path $script:StubDir 'Get-AIRecommendations-empty.ps1'
             $parameters.FindIssuePatternsPath = Join-Path $script:StubDir 'Find-IssuePatterns-one.ps1'
         }
         else {
             $parameters.GetAIRecommendationsPath = Join-Path $script:StubDir 'Get-AIRecommendations-one.ps1'
-            $parameters.FindIssuePatternsPath = Join-Path $script:StubDir 'Empty-List.ps1'
+            $parameters.FindIssuePatternsPath = Join-Path $script:StubDir 'Find-IssuePatterns-empty.ps1'
         }
         if (-not $NoTelemetry) { $parameters.EnableRemediationTelemetry = $true }
         foreach ($key in $Extra.Keys) { $parameters[$key] = $Extra[$key] }

@@ -147,7 +147,7 @@ Predictive models are trained using Python scripts (e.g., `ArcModelTrainer` deta
     *   `-RemediationRulesPath`: JSON rule pack mapping `IssueId` to `RemediationActionId` and parameters.
     *   `-FindIssuePatternsPath` / `-GetRemediationActionPath`: Override script paths when running outside the module root.
     *   `-ValidationRulesPath`: Optional validation rules merged with derived checks (`Replace` or `AppendDerived`).
-    *   `-RemediationMode`: `Automatic` or `ManualApproval`; actions run through `Start-RemediationAction` with validation and optional backups.
+    *   `-RemediationMode`: `Automatic` or `Assisted`; actions run through `Start-RemediationAction` with validation and optional backups.
 *   **Inputs**: Provide either parsed diagnostics/telemetry (hashtable or object) or a path to a diagnostics JSON file; sample fixture: tests/Powershell/fixtures/diagnostics_pattern_sample.json.
 *   **Outputs**: Structured object with detected patterns, selected remediation actions, validation results, execution summaries, and telemetry counts (`PatternsDetected`, `ActionsResolved`, `ActionsExecuted`).
 *   **Error handling**: Missing rule packs or malformed JSON surface as terminating errors; execution failures bubble the underlying action/validation errors so they can be audited in logs.

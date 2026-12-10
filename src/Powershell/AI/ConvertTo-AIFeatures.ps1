@@ -111,7 +111,7 @@ Function ConvertTo-AIFeatures {
             }
 
             # Default: Include Value if it exists and is numeric (example for performance counters)
-            if ($item.PSObject.Properties['Value'] -and $item.Value -is [double] -or $item.Value -is [int] -or $item.Value -is [long]) {
+            if ($item.PSObject.Properties['Value'] -and ($item.Value -is [double] -or $item.Value -is [int] -or $item.Value -is [long])) {
                  $features.Add("Feature_Value", $item.Value)
             } elseif ($item.PSObject.Properties['Count'] -and $item.Count -is [double] -or $item.Count -is [int] -or $item.Count -is [long]) { # Common for grouped events
                   $features.Add("Feature_Count", $item.Count)
