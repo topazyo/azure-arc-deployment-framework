@@ -10,9 +10,9 @@ export remediation telemetry for later retraining flows.
 
 Each stage runs from its own file: ConvertTo-AIFeatures and Get-AIRecommendations from this file's folder, the other
 five stages from ..\remediation (both under -ScriptRootOverride when it is given), or each stage's -...Path override.
-A stage file is loaded only when its path is a .ps1 file without wildcard characters and the file holds one function
-definition, the stage's function, and no param, begin, process, dynamicparam or clean block, no trap, using or
-#requires statement and no parse error. It is then dot-sourced by its path, so execution policy applies to it as to
+A stage file is loaded only when its path is a .ps1 file without the characters * ? [ ] or ` and the file holds one
+function definition, the stage's function, and no param, begin, process, dynamicparam or clean block, no trap, using
+or #requires statement and no parse error. It is then dot-sourced by its path, so execution policy applies to it as to
 any script. Any other file is not loaded, and the stage is treated as missing. These checks are about the file's
 shape, not its trust: the stage's function runs whatever it holds, so pass only -...Path and -ScriptRootOverride
 values you trust. An alias with the stage's name still takes precedence over the loaded function.
@@ -343,11 +343,12 @@ Function Start-AIRemediationWorkflow {
     $workflowScriptRoot = if (-not [string]::IsNullOrWhiteSpace($ScriptRootOverride)) { $ScriptRootOverride } else { $PSScriptRoot }
 
     # Each stage runs from its own file (see the help's DESCRIPTION for the folders). A file is loaded only when its
-    # path is a .ps1 file without wildcard characters (on Windows PowerShell 5.1 a dot-source of a '[x]' path runs a
-    # file in 'x' instead), and its parsed text holds one statement, the stage's function, with no param, begin,
-    # process, dynamicparam or clean block, no trap, using or #requires statement and no parse error. The file is then
-    # dot-sourced by its path, so execution policy (AllSigned, RemoteSigned) applies as to any script, into this
-    # function's scope, so a same-named function elsewhere in the session is not used. A stage is loaded once per run.
+    # path is a .ps1 file without the characters * ? [ ] or ` (on Windows PowerShell 5.1 a dot-source of a '[x]' path
+    # runs a file in 'x', and of a '`[x`]' path a file in '[x]'), and its parsed text holds one statement, the stage's
+    # function, with no param, begin, process, dynamicparam or clean block, no trap, using or #requires statement and no
+    # parse error. The file is then dot-sourced by its path, so execution policy (AllSigned, RemoteSigned) applies as to
+    # any script, into this function's scope, so a same-named function elsewhere in the session is not used. A stage is
+    # loaded once per run.
     # This script block is dot-sourced, so it runs in this scope; it returns $true when the stage is loaded.
     $loadedStageFiles = @{}
     $importWorkflowStage = {
@@ -360,8 +361,8 @@ Function Start-AIRemediationWorkflow {
         try {
             $stageFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($stageFilePath)
             if ([System.IO.File]::Exists($stageFull)) {
-                if ([System.Management.Automation.WildcardPattern]::ContainsWildcardCharacters($stageFull)) {
-                    $stageRefusal = 'its path holds wildcard characters'
+                if ($stageFull.IndexOfAny([char[]]'*?[]`') -ge 0) {
+                    $stageRefusal = 'its path holds wildcard or escape characters'
                 } elseif (-not [string]::Equals([System.IO.Path]::GetExtension($stageFull), '.ps1', [System.StringComparison]::OrdinalIgnoreCase)) {
                     $stageRefusal = 'it is not a .ps1 file'
                 } else {

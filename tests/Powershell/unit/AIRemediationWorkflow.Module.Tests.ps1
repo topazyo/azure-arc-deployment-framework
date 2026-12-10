@@ -382,6 +382,18 @@ function Start-RemediationAction { param(`$ApprovedAction, [string]`$LogPath) Se
         $result.ActionsExecuted | Should -Be 0
     }
 
+    It 'refuses a stage file whose path holds a backtick' {
+        $folder = Join-Path $TestDrive 'b`k'
+        [void][System.IO.Directory]::CreateDirectory($folder)
+        $file = [System.IO.Path]::Combine($folder, 'executor.ps1')
+        [System.IO.File]::WriteAllText($file, $script:OverrideFunction)
+        # Premise: the engine's wildcard test does not report a backtick, so the row rests on the loader's own check.
+        [System.Management.Automation.WildcardPattern]::ContainsWildcardCharacters($file) | Should -BeFalse
+        $result = Invoke-FixtureWorkflow -NoWhatIf -Extra @{ StartRemediationActionPath = $file }
+        $result.RemediationsAttempted[0].Status | Should -BeExactly 'FailedDependencyMissing'
+        $result.ActionsExecuted | Should -Be 0
+    }
+
     It 'does not load a stage file the execution policy refuses' {
         $file = Join-Path $script:StageDir 'downloaded-executor.ps1'
         Set-Content -LiteralPath $file -Value $script:OverrideFunction
@@ -615,6 +627,20 @@ $first = @($r.RemediationsAttempted)[0]
         [System.IO.File]::WriteAllText((Join-Path $literal 'stage.ps1'), $script:OverrideFunction)
         [System.IO.File]::WriteAllText((Join-Path $decoy 'stage.ps1'), "function Start-RemediationAction { param(`$ApprovedAction, [string]`$LogPath) Set-Content -LiteralPath '$sentinel' -Value 'ran'; [PSCustomObject]@{ Status = 'Decoy' } }")
         $seen = Invoke-Ps51Child -StartPath (Join-Path $literal 'stage.ps1')
+        $seen.Status | Should -BeExactly 'FailedDependencyMissing'
+        Test-Path -LiteralPath $sentinel | Should -BeFalse
+    }
+
+    # On 5.1 a dot-source of a '`[y`]' path runs the file in '[y]'; the engine's wildcard test does not report a backtick.
+    It 'refuses a stage path with escaped wildcard characters, and runs neither file' {
+        $literal = [System.IO.Path]::Combine($TestDrive, '`[y`]')
+        $decoy = [System.IO.Path]::Combine($TestDrive, '[y]')
+        [void][System.IO.Directory]::CreateDirectory($literal)
+        [void][System.IO.Directory]::CreateDirectory($decoy)
+        $sentinel = Join-Path $TestDrive 'escaped-wildcard-decoy.txt'
+        [System.IO.File]::WriteAllText([System.IO.Path]::Combine($literal, 'stage.ps1'), $script:OverrideFunction)
+        [System.IO.File]::WriteAllText([System.IO.Path]::Combine($decoy, 'stage.ps1'), "function Start-RemediationAction { param(`$ApprovedAction, [string]`$LogPath) Set-Content -LiteralPath '$sentinel' -Value 'ran'; [PSCustomObject]@{ Status = 'Decoy' } }")
+        $seen = Invoke-Ps51Child -StartPath ([System.IO.Path]::Combine($literal, 'stage.ps1'))
         $seen.Status | Should -BeExactly 'FailedDependencyMissing'
         Test-Path -LiteralPath $sentinel | Should -BeFalse
     }

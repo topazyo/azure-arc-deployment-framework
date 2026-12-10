@@ -252,7 +252,8 @@ Describe 'Module mode: Start-AIRemediationWorkflow' {
         $script:P.Result.Outcome | Should -BeIn $script:Completed
     }
     # The call passes -LogPath under the child's working directory: the workflow writes no activity log under
-    # -WhatIf (Start-AIRemediationWorkflow.ps1:169), and without -WhatIf it would write there, not to C:\ProgramData.
+    # -WhatIf (its Write-ActivityLog returns early when $WhatIfPreference is set), and without -WhatIf it would write
+    # there, not to C:\ProgramData.
     It 'returns a summary with zero counts for input no pattern matches' {
         $script:S.Result.Outcome | Should -Be 'Returned'
         $script:S.Object.OverallStatus | Should -Be 'CompletedNoRemediation'
