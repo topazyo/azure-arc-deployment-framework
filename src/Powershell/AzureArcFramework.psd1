@@ -29,6 +29,7 @@
         'Start-AIEnhancedTroubleshooting',
         'Invoke-AIPatternAnalysis',
         'Get-PredictiveInsights',
+        'Start-AIRemediationWorkflow',
 
         # Utility Functions
         'Write-Log',

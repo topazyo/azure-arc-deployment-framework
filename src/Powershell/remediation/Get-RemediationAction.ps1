@@ -301,18 +301,21 @@ Function Get-RemediationAction {
                 }
             }
 
+            # A rule is a hashtable (built-in) or a PSCustomObject (JSON), and may omit any of these fields. Under the module's
+            # Set-StrictMode -Version Latest a dot-read of a missing field throws, so each is read by name and is $null when absent.
+            $ruleField = { param($n) if ($rule -is [System.Collections.IDictionary]) { if ($rule.Contains($n)) { $rule[$n] } else { $null } } elseif ($rule.PSObject.Properties[$n]) { $rule.PSObject.Properties[$n].Value } else { $null } }
             $action = [PSCustomObject]@{
-                RemediationActionId = $rule.RemediationActionId
-                Title = $rule.Title
-                Description = $rule.Description
-                ImplementationType = $rule.ImplementationType
-                TargetScriptPath = $rule.TargetScriptPath
-                TargetFunction = $rule.TargetFunction
+                RemediationActionId = & $ruleField 'RemediationActionId'
+                Title = & $ruleField 'Title'
+                Description = & $ruleField 'Description'
+                ImplementationType = & $ruleField 'ImplementationType'
+                TargetScriptPath = & $ruleField 'TargetScriptPath'
+                TargetFunction = & $ruleField 'TargetFunction'
                 ResolvedParameters = $resolvedParameters
                 ConfirmationRequired = if($rule.PSObject.Properties['ConfirmationRequired']) { $rule.ConfirmationRequired } else { $true }
-                Impact = $rule.Impact
-                SuccessCriteria = $rule.SuccessCriteria
-                RollbackScript = $rule.RollbackScript # May need parameter resolution too
+                Impact = & $ruleField 'Impact'
+                SuccessCriteria = & $ruleField 'SuccessCriteria'
+                RollbackScript = & $ruleField 'RollbackScript' # May need parameter resolution too
             }
             $actionsForThisItem.Add($action) | Out-Null
         }

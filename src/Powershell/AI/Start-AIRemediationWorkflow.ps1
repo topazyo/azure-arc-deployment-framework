@@ -8,8 +8,19 @@ remediation actions, optionally executes actions, and validates results using th
 configured rule packs. The workflow supports Assisted and Automatic modes and can
 export remediation telemetry for later retraining flows.
 
+Each stage runs from its own file: the file beside this one, or the -...Path override. A stage file must hold
+only one function definition, the stage's function, and no param, begin, process, dynamicparam or clean block,
+using or #requires statement; any other file is not loaded and the stage is treated as missing. An alias with
+the stage's name still takes precedence over the loaded function.
+
+Actions and validation run on this computer; -ServerName and the input's Name or ServerName only label telemetry.
+
 .PARAMETER InputData
 Diagnostics or telemetry records to analyze.
+
+.PARAMETER AIModelNameOrPath
+Not used: model loading is not wired into this workflow. A value logs a warning and the workflow continues
+without predictions.
 
 .PARAMETER RemediationMode
 Workflow mode. Assisted avoids unapproved automatic execution for new rule packs.
@@ -38,7 +49,9 @@ Optional export path for pending retrain requests.
 Activity log path for workflow execution details.
 
 .OUTPUTS
-PSCustomObject
+PSCustomObject. PatternsDetected, ActionsResolved and ActionsExecuted are integers: pattern matches, remediation
+actions resolved from patterns and recommendations, and results returned by Start-RemediationAction (including
+-WhatIf skips, manual actions and policy refusals).
 
 .EXAMPLE
 Start-AIRemediationWorkflow -InputData $telemetry -RemediationMode Assisted -ValidationRulesPath '.\tests\Powershell\fixtures\validation_rules_sample.json'
@@ -313,22 +326,57 @@ Function Start-AIRemediationWorkflow {
         "UnknownServer"
     }
 
-    # --- Define paths to other AI scripts (assumed to be in the same directory) ---
-    $resolvedRoot = if (-not [string]::IsNullOrWhiteSpace($ScriptRootOverride)) { $ScriptRootOverride } else { $script:StartAIRemediationWorkflowRoot }
-    if (-not $resolvedRoot) { $resolvedRoot = $global:StartAIRemediationWorkflowRoot }
-    if (-not $resolvedRoot -and $PSCommandPath) { $resolvedRoot = Split-Path -Parent $PSCommandPath }
-    if (-not $resolvedRoot) {
-        $callerPath = $MyInvocation.MyCommand.ScriptBlock.File
-        if (-not $callerPath) { $callerPath = $MyInvocation.PSCommandPath }
-        if (-not $callerPath) { $callerPath = $MyInvocation.MyCommand.Path }
-        if (-not $callerPath -and $PSScriptRoot) { $callerPath = $PSScriptRoot }
-        if (-not $callerPath) { $callerPath = (Get-Location).Path }
-        $resolvedRoot = Split-Path -Parent $callerPath -Resolve
+    # --- Stage file paths: under this file's folder (or -ScriptRootOverride), or each stage's -...Path override ---
+    $workflowScriptRoot = if (-not [string]::IsNullOrWhiteSpace($ScriptRootOverride)) { $ScriptRootOverride } else { $PSScriptRoot }
+
+    # Each stage runs from its own file: the file beside this one, or its -...Path override. The file is parsed first
+    # and loaded only when it holds exactly one statement, the stage's function, with no param, begin, process,
+    # dynamicparam or clean block, no using or #requires statement and no parse error; nothing else in it can run.
+    # The checked AST is what gets dot-sourced (not the path, which a wildcard could resolve to another file), into
+    # this function's scope, so a same-named function elsewhere in the session is not used. A stage is loaded once
+    # per run. This script block is dot-sourced, so it runs in this scope; it returns $true when the stage is loaded.
+    $loadedStageFiles = @{}
+    $importWorkflowStage = {
+        param([string]$stageCommandName, [string]$stageFilePath)
+        if ($loadedStageFiles.ContainsKey($stageCommandName)) { return $loadedStageFiles[$stageCommandName] }
+        $stageLoaded = $false
+        $stageAst = $null
+        $stageErrors = $null
+        try {
+            $stageFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($stageFilePath)
+            if ([System.IO.File]::Exists($stageFull)) {
+                $stageTokens = $null
+                $stageAst = [System.Management.Automation.Language.Parser]::ParseFile($stageFull, [ref]$stageTokens, [ref]$stageErrors)
+            }
+        } catch {
+            $stageAst = $null
+        }
+        if ($null -ne $stageAst) {
+            $stageStatements = @(if ($stageAst.EndBlock) { $stageAst.EndBlock.Statements })
+            $stageClean = $stageAst.PSObject.Properties['CleanBlock']
+            $stageShapeOk = (@($stageErrors).Count -eq 0) -and
+                ($null -eq $stageAst.ParamBlock) -and
+                ($null -eq $stageAst.BeginBlock) -and
+                ($null -eq $stageAst.ProcessBlock) -and
+                ($null -eq $stageAst.DynamicParamBlock) -and
+                ($null -eq $stageClean -or $null -eq $stageClean.Value) -and
+                (@($stageAst.UsingStatements).Count -eq 0) -and
+                ($null -eq $stageAst.ScriptRequirements) -and
+                ($stageStatements.Count -eq 1) -and
+                ($stageStatements[0] -is [System.Management.Automation.Language.FunctionDefinitionAst]) -and
+                [string]::Equals($stageStatements[0].Name, $stageCommandName, [System.StringComparison]::OrdinalIgnoreCase)
+            if ($stageShapeOk) {
+                $stageScript = $stageAst.GetScriptBlock()
+                $null = . $stageScript
+                $stageLoaded = $true
+            } else {
+                Write-ActivityLog "Stage file '$stageFilePath' was not loaded: it must hold only the function $stageCommandName." -Level "ERROR"
+            }
+        }
+        $loadedStageFiles[$stageCommandName] = $stageLoaded
+        $stageLoaded
     }
-    $workflowScriptRoot = $resolvedRoot
-    $PathImportAIModel = Join-Path $workflowScriptRoot "Import-AIModel.ps1"
     $PathConvertToAIFeatures = if (-not [string]::IsNullOrWhiteSpace($ConvertToAIFeaturesPath)) { $ConvertToAIFeaturesPath } else { Join-Path $workflowScriptRoot "ConvertTo-AIFeatures.ps1" }
-    $PathGetAIPredictions = Join-Path $workflowScriptRoot "Get-AIPredictions.ps1"
     $PathGetAIRecommendations = if (-not [string]::IsNullOrWhiteSpace($GetAIRecommendationsPath)) { $GetAIRecommendationsPath } else { Join-Path $workflowScriptRoot "Get-AIRecommendations.ps1" }
     $PathFindIssuePatterns = if (-not [string]::IsNullOrWhiteSpace($FindIssuePatternsPath)) { $FindIssuePatternsPath } else { Join-Path $workflowScriptRoot "..\remediation\Find-IssuePatterns.ps1" }
     $PathGetRemediationAction = if (-not [string]::IsNullOrWhiteSpace($GetRemediationActionPath)) { $GetRemediationActionPath } else { Join-Path $workflowScriptRoot "..\remediation\Get-RemediationAction.ps1" }
@@ -364,9 +412,9 @@ Function Start-AIRemediationWorkflow {
             Title = $Recommendation.Title
             Description = $Recommendation.Description
             ImplementationType = if($mapped){$mapped.ImplementationType}else{"Manual"}
-            TargetScriptPath = if($mapped){$mapped.TargetScriptPath}else{$null}
-            TargetFunction = if($mapped){$mapped.TargetFunction}else{$null}
-            ResolvedParameters = if($mapped -and $mapped.ResolvedParameters){$mapped.ResolvedParameters}else{@{}}
+            TargetScriptPath = if($mapped -and $mapped.ContainsKey('TargetScriptPath')){$mapped['TargetScriptPath']}else{$null}
+            TargetFunction = if($mapped -and $mapped.ContainsKey('TargetFunction')){$mapped['TargetFunction']}else{$null}
+            ResolvedParameters = if($mapped -and $mapped.ContainsKey('ResolvedParameters') -and $mapped['ResolvedParameters']){$mapped['ResolvedParameters']}else{@{}}
             ConfirmationRequired = $true
             Impact = $Recommendation.Severity
             SuccessCriteria = if($mapped){$mapped.SuccessCriteria}else{"Manual verification required for $($Recommendation.RecommendationId)."}
@@ -388,6 +436,13 @@ Function Start-AIRemediationWorkflow {
     $remediationTelemetry = [System.Collections.ArrayList]::new()
     $validationReports = [System.Collections.ArrayList]::new()
     $overallStatus = "Started"
+    # The finally block reads these to build the summary; set here so an early failure still returns it under the
+    # module's Set-StrictMode -Version Latest (an unset variable throws there).
+    $totalRecommendedActions = [int]0
+    $validationFailuresCount = 0
+    $validationPassedCount = 0
+    $pendingRetrainRequests = @()
+    $aiRecommenderResponses = @()
 
     try {
         # Telemetry quotes the engine's arguments with ConvertTo-NativeArgumentString (AR-17), checks
@@ -406,32 +461,22 @@ Function Start-AIRemediationWorkflow {
             }
         }
 
-        # --- Step 1: Load AI Model (if specified) ---
+        # --- Step 1: AI model ---
+        # Model loading is not wired into this workflow (PR-50): predictions choose no action here, and loading a model
+        # would deserialize a caller-supplied file. -AIModelNameOrPath is accepted and ignored with one warning.
         if (-not [string]::IsNullOrWhiteSpace($AIModelNameOrPath)) {
-            Write-ActivityLog "Step 1: Loading AI Model from '$AIModelNameOrPath' with Type '$AIModelType'."
-            if (-not (Test-Path $PathImportAIModel -PathType Leaf)) { Write-ActivityLog "Import-AIModel.ps1 not found at $PathImportAIModel" -Level "ERROR"; throw "Dependency script missing." }
-            try {
-                $loadedModel = . $PathImportAIModel -ModelPath $AIModelNameOrPath -ModelType $AIModelType -LogPath $LogPath # Pass LogPath for sub-script
-                if ($loadedModel) {
-                    $isModelLoaded = $true
-                    Write-ActivityLog "AI Model loaded successfully."
-                } else {
-                    Write-ActivityLog "Failed to load AI Model or model type not supported. Continuing without model-based predictions." -Level "WARNING"
-                }
-            } catch {
-                Write-ActivityLog "Error during Import-AIModel: $($_.Exception.Message). Continuing without model-based predictions." -Level "ERROR"
-            }
+            Write-ActivityLog "Step 1: -AIModelNameOrPath is not used: model loading is not wired into this workflow; continuing without predictions." -Level "WARNING"
         } else {
             Write-ActivityLog "Step 1: Skipped - No AIModelNameOrPath provided."
         }
 
         # --- Step 2: Convert Input to Features ---
         Write-ActivityLog "Step 2: Converting InputData to AI Features."
-        if (-not (Test-Path $PathConvertToAIFeatures -PathType Leaf)) { Write-ActivityLog "ConvertTo-AIFeatures.ps1 not found at $PathConvertToAIFeatures" -Level "ERROR"; throw "Dependency script missing." }
+        if (-not (. $importWorkflowStage 'ConvertTo-AIFeatures' $PathConvertToAIFeatures)) { Write-ActivityLog "ConvertTo-AIFeatures.ps1 not found at $PathConvertToAIFeatures" -Level "ERROR"; throw "Dependency script missing." }
         try {
             $convertParams = @{ InputData = $InputData; LogPath = $LogPath }
             if (-not [string]::IsNullOrWhiteSpace($FeatureDefinitionPath)) { $convertParams.FeatureDefinition = $FeatureDefinitionPath }
-            $features = . $PathConvertToAIFeatures @convertParams
+            $features = @(ConvertTo-AIFeatures @convertParams)
             Write-ActivityLog "Converted $($InputData.Count) input items to $($features.Count) feature sets."
         } catch {
             Write-ActivityLog "Error during ConvertTo-AIFeatures: $($_.Exception.Message). Cannot proceed without features." -Level "FATAL"
@@ -439,11 +484,11 @@ Function Start-AIRemediationWorkflow {
         }
 
         # --- Step 2a: Detect patterns for rule-based remediation ---
-        if ($InputData.Count -gt 0 -and (Test-Path $PathFindIssuePatterns -PathType Leaf)) {
+        if ($InputData.Count -gt 0 -and (. $importWorkflowStage 'Find-IssuePatterns' $PathFindIssuePatterns)) {
             try {
                 $patternParams = @{ InputData = $InputData; LogPath = $LogPath }
                 if (-not [string]::IsNullOrWhiteSpace($IssuePatternDefinitionsPath)) { $patternParams.IssuePatternDefinitionsPath = $IssuePatternDefinitionsPath }
-                $patternMatches = . $PathFindIssuePatterns @patternParams
+                $patternMatches = @(Find-IssuePatterns @patternParams)
                 Write-ActivityLog "Pattern detection produced $($patternMatches.Count) matches." -Level "INFO"
             } catch {
                 Write-ActivityLog "Pattern detection failed: $($_.Exception.Message)" -Level "WARNING"
@@ -452,23 +497,8 @@ Function Start-AIRemediationWorkflow {
             Write-ActivityLog "Step 2a: Skipped pattern detection (no input or script missing)." -Level "DEBUG"
         }
 
-        # --- Step 3: Get AI Predictions (if model loaded) ---
-        if ($isModelLoaded -and $features.Count -gt 0) {
-            Write-ActivityLog "Step 3: Getting AI Predictions using model type '$AIModelType'."
-            if (-not (Test-Path $PathGetAIPredictions -PathType Leaf)) { Write-ActivityLog "Get-AIPredictions.ps1 not found at $PathGetAIPredictions" -Level "ERROR"; throw "Dependency script missing." }
-            try {
-                $predictions = . $PathGetAIPredictions -InputFeatures $features -ModelObject $loadedModel -ModelType $AIModelType -LogPath $LogPath
-                Write-ActivityLog "Generated $($predictions.Count) predictions."
-                if ($predictions) {
-                    $highConfidencePredictions = $predictions | Where-Object { $_.Probability -ge $PredictionConfidenceThreshold -or $_.Status -eq 'Success' -and -not $_.Probability }
-                    Write-ActivityLog "High-confidence predictions (>= $PredictionConfidenceThreshold): $($highConfidencePredictions.Count)." -Level "DEBUG"
-                }
-            } catch {
-                Write-ActivityLog "Error during Get-AIPredictions: $($_.Exception.Message). May affect recommendation quality or subsequent steps." -Level "ERROR"
-            }
-        } else {
-             Write-ActivityLog "Step 3: Skipped - AI Model not loaded or no features generated."
-        }
+        # --- Step 3: AI predictions: not wired (see Step 1) ---
+        Write-ActivityLog "Step 3: Skipped - no AI model is loaded."
 
         # --- Step 4: Get AI Recommendations ---
         # Input for recommendations could be $features, $predictions, or even $InputData if patterns were from Find-DiagnosticPattern
@@ -476,11 +506,11 @@ Function Start-AIRemediationWorkflow {
 
         if ($inputForRecommendations.Count -gt 0) {
             Write-ActivityLog "Step 4: Getting AI Recommendations. Using $($inputForRecommendations.Count) items as input for recommendations."
-            if (-not (Test-Path $PathGetAIRecommendations -PathType Leaf)) { Write-ActivityLog "Get-AIRecommendations.ps1 not found at $PathGetAIRecommendations" -Level "ERROR"; throw "Dependency script missing." }
+            if (-not (. $importWorkflowStage 'Get-AIRecommendations' $PathGetAIRecommendations)) { Write-ActivityLog "Get-AIRecommendations.ps1 not found at $PathGetAIRecommendations" -Level "ERROR"; throw "Dependency script missing." }
             try {
                 $recoParams = @{ InputFeatures = $inputForRecommendations; LogPath = $LogPath }
                 if (-not [string]::IsNullOrWhiteSpace($RecommendationRulesPath)) { $recoParams.RecommendationRulesPath = $RecommendationRulesPath }
-                $recommendationsOutput = . $PathGetAIRecommendations @recoParams
+                $recommendationsOutput = @(Get-AIRecommendations @recoParams)
                 Write-ActivityLog "Retrieved recommendations for $($recommendationsOutput.Count) input items."
             } catch {
                 Write-ActivityLog "Error during Get-AIRecommendations: $($_.Exception.Message)." -Level "ERROR"
@@ -491,9 +521,9 @@ Function Start-AIRemediationWorkflow {
 
         # --- Step 4a: Resolve remediation actions from pattern matches ---
         if ($patternMatches.Count -gt 0) {
-            if (Test-Path $PathGetRemediationAction -PathType Leaf) {
+            if (. $importWorkflowStage 'Get-RemediationAction' $PathGetRemediationAction) {
                 try {
-                    $patternDerivedActions = . $PathGetRemediationAction -InputObject $patternMatches -RemediationRulesPath $RemediationRulesPath -MaxActionsPerInput 1 -LogPath $LogPath
+                    $patternDerivedActions = @(Get-RemediationAction -InputObject $patternMatches -RemediationRulesPath $RemediationRulesPath -MaxActionsPerInput 1 -LogPath $LogPath)
                     Write-ActivityLog "Resolved $($patternDerivedActions.Count) remediation action plans from pattern matches." -Level "INFO"
                 } catch {
                     Write-ActivityLog "Get-RemediationAction failed for pattern matches: $($_.Exception.Message)" -Level "WARNING"
@@ -555,7 +585,7 @@ Function Start-AIRemediationWorkflow {
 
                     if ($attemptAction) {
                         Write-ActivityLog "Attempting to execute action for recommendation: '$($recAction.Title)' (ID: $($recAction.RecommendationId))"
-                        if (-not (Test-Path $PathStartRemediationAction -PathType Leaf)) { Write-ActivityLog "Start-RemediationAction.ps1 not found at $PathStartRemediationAction" -Level "ERROR"; $remediationsAttempted.Add([PSCustomObject]@{ RecommendationTitle = $recAction.Title; RecommendationId = $recAction.RecommendationId; Status = "FailedDependencyMissing" }) | Out-Null; continue }
+                        if (-not (. $importWorkflowStage 'Start-RemediationAction' $PathStartRemediationAction)) { Write-ActivityLog "Start-RemediationAction.ps1 not found at $PathStartRemediationAction" -Level "ERROR"; $remediationsAttempted.Add([PSCustomObject]@{ RecommendationTitle = $recAction.Title; RecommendationId = $recAction.RecommendationId; Status = "FailedDependencyMissing" }) | Out-Null; continue }
                         $actionPlan = Convert-RecommendationToAction -Recommendation $recAction
                         if (-not $actionPlan) {
                             $remediationsAttempted.Add([PSCustomObject]@{ RecommendationTitle = $recAction.Title; RecommendationId = $recAction.RecommendationId; Status = "FailedMapping" }) | Out-Null
@@ -565,7 +595,8 @@ Function Start-AIRemediationWorkflow {
                         $validationReport = $null
 
                         try {
-                            $actionResult = . $PathStartRemediationAction -ApprovedAction $actionPlan -LogPath $LogPath
+                            $actionResult = Start-RemediationAction -ApprovedAction $actionPlan -LogPath $LogPath # recommendation path
+                            if ($null -eq $actionResult) { throw 'Start-RemediationAction returned no result.' } # recommendation path
                             $remediationResults.Add($actionResult) | Out-Null
                             $remediationsAttempted.Add([PSCustomObject]@{ RecommendationTitle = $recAction.Title; RecommendationId = $recAction.RecommendationId; Status = $actionResult.Status; RemediationActionId = $actionResult.RemediationActionId }) | Out-Null
                         } catch {
@@ -575,11 +606,11 @@ Function Start-AIRemediationWorkflow {
                         }
 
                         # Attempt validation when an action ran and validation hooks are available
-                        if ($actionResult -and $PathGetValidationStep -and $PathTestRemediationResult) {
+                        if ($actionResult -and (. $importWorkflowStage 'Get-ValidationStep' $PathGetValidationStep) -and (. $importWorkflowStage 'Test-RemediationResult' $PathTestRemediationResult)) { # recommendation path
                             try {
-                                $validationSteps = @(. $PathGetValidationStep -RemediationAction $actionPlan -ValidationRulesPath $ValidationRulesPath -LogPath $LogPath)
+                                $validationSteps = @(Get-ValidationStep -RemediationAction $actionPlan -ValidationRulesPath $ValidationRulesPath -LogPath $LogPath) # recommendation path
                                 if ($validationSteps.Count -gt 0) {
-                                    $validationReport = . $PathTestRemediationResult -ValidationSteps $validationSteps -RemediationActionResult $actionResult -LogPath $LogPath
+                                    $validationReport = Test-RemediationResult -ValidationSteps $validationSteps -RemediationActionResult $actionResult -LogPath $LogPath # recommendation path
                                     if ($validationReport) { $validationReports.Add($validationReport) | Out-Null }
                                 } else {
                                     Write-ActivityLog "No validation steps generated for action '$($actionPlan.RemediationActionId)'" -Level "INFO"
@@ -642,12 +673,13 @@ Function Start-AIRemediationWorkflow {
                     }
 
                     if (-not $attemptAction) { continue }
-                    if (-not (Test-Path $PathStartRemediationAction -PathType Leaf)) { $remediationsAttempted.Add([PSCustomObject]@{ RecommendationTitle = $titleForLog; RecommendationId = $sourceId; Status = "FailedDependencyMissing" }) | Out-Null; continue }
+                    if (-not (. $importWorkflowStage 'Start-RemediationAction' $PathStartRemediationAction)) { $remediationsAttempted.Add([PSCustomObject]@{ RecommendationTitle = $titleForLog; RecommendationId = $sourceId; Status = "FailedDependencyMissing" }) | Out-Null; continue }
 
                     $validationReport = $null
                     $actionResult = $null
                     try {
-                        $actionResult = . $PathStartRemediationAction -ApprovedAction $actionPlan -LogPath $LogPath
+                        $actionResult = Start-RemediationAction -ApprovedAction $actionPlan -LogPath $LogPath # pattern path
+                        if ($null -eq $actionResult) { throw 'Start-RemediationAction returned no result.' } # pattern path
                         $remediationResults.Add($actionResult) | Out-Null
                         $remediationsAttempted.Add([PSCustomObject]@{ RecommendationTitle = $titleForLog; RecommendationId = $sourceId; Status = $actionResult.Status; RemediationActionId = $actionResult.RemediationActionId }) | Out-Null
                     } catch {
@@ -655,11 +687,11 @@ Function Start-AIRemediationWorkflow {
                         $remediationsAttempted.Add([PSCustomObject]@{ RecommendationTitle = $titleForLog; RecommendationId = $sourceId; Status = "FailedExecution" }) | Out-Null
                     }
 
-                    if ($actionResult -and $PathGetValidationStep -and $PathTestRemediationResult) {
+                    if ($actionResult -and (. $importWorkflowStage 'Get-ValidationStep' $PathGetValidationStep) -and (. $importWorkflowStage 'Test-RemediationResult' $PathTestRemediationResult)) { # pattern path
                         try {
-                            $validationSteps = @(. $PathGetValidationStep -RemediationAction $actionPlan -ValidationRulesPath $ValidationRulesPath -LogPath $LogPath)
+                            $validationSteps = @(Get-ValidationStep -RemediationAction $actionPlan -ValidationRulesPath $ValidationRulesPath -LogPath $LogPath) # pattern path
                             if ($validationSteps.Count -gt 0) {
-                                $validationReport = . $PathTestRemediationResult -ValidationSteps $validationSteps -RemediationActionResult $actionResult -LogPath $LogPath
+                                $validationReport = Test-RemediationResult -ValidationSteps $validationSteps -RemediationActionResult $actionResult -LogPath $LogPath # pattern path
                                 if ($validationReport) { $validationReports.Add($validationReport) | Out-Null }
                             }
                         } catch {
@@ -718,13 +750,13 @@ Function Start-AIRemediationWorkflow {
 
         $failedRemediations = @()
         if ($remediationResults) {
-            $failedRemediations = $remediationResults | Where-Object { $_.Status -eq 'Failed' -or $_.Status -eq 'FailedExecution' -or $_.Status -eq 'FailedDependencyMissing' }
+            $failedRemediations = @($remediationResults | Where-Object { $_.Status -eq 'Failed' -or $_.Status -eq 'FailedExecution' -or $_.Status -eq 'FailedDependencyMissing' })
         }
-        if (-not $failedRemediations -and $remediationsAttempted) {
-            $failedRemediations = $remediationsAttempted | Where-Object { $_.Status -eq 'Failed' -or $_.Status -eq 'FailedExecution' -or $_.Status -eq 'FailedDependencyMissing' }
+        if ($failedRemediations.Count -eq 0 -and $remediationsAttempted) {
+            $failedRemediations = @($remediationsAttempted | Where-Object { $_.Status -eq 'Failed' -or $_.Status -eq 'FailedExecution' -or $_.Status -eq 'FailedDependencyMissing' })
         }
 
-        if ($failedRemediations -and $failedRemediations.Count -gt 0) {
+        if ($failedRemediations.Count -gt 0) {
             $overallStatus = "CompletedWithFailures"
         } elseif ($totalRecommendedActions -gt 0 -and ($remediationsAttempted.Count -lt $totalRecommendedActions)) {
             $overallStatus = "CompletedWithFailures"
@@ -737,16 +769,20 @@ Function Start-AIRemediationWorkflow {
         $validationFailuresCount = 0
         $validationPassedCount = 0
         if ($validationReports) {
-            $validationFailuresCount = ($validationReports | Where-Object { $_.OverallValidationStatus -eq 'Failed' }).Count
-            $validationPassedCount = ($validationReports | Where-Object { $_.OverallValidationStatus -eq 'Passed' -or $_.OverallValidationStatus -eq 'Success' }).Count
+            $validationFailuresCount = @($validationReports | Where-Object { $_.OverallValidationStatus -eq 'Failed' }).Count
+            $validationPassedCount = @($validationReports | Where-Object { $_.OverallValidationStatus -eq 'Passed' -or $_.OverallValidationStatus -eq 'Success' }).Count
         }
 
         $pendingRetrainRequests = @()
         $aiRecommenderResponses = @()
         if ($remediationTelemetry) {
             foreach ($resp in $remediationTelemetry) {
-                if ($resp.pending_retrain_requests) { $pendingRetrainRequests += $resp.pending_retrain_requests }
-                if ($resp.recommendations -or $resp.ai_recommendations) { $aiRecommenderResponses += $resp }
+                # The engine's response object may lack these fields; under the module's StrictMode a missing one is read
+                # through PSObject.Properties, never as a property.
+                $retrainProperty = $resp.PSObject.Properties['pending_retrain_requests']
+                if ($retrainProperty -and $retrainProperty.Value) { $pendingRetrainRequests += $retrainProperty.Value }
+                if (($resp.PSObject.Properties['recommendations'] -and $resp.recommendations) -or
+                    ($resp.PSObject.Properties['ai_recommendations'] -and $resp.ai_recommendations)) { $aiRecommenderResponses += $resp }
             }
         }
     }
@@ -770,6 +806,9 @@ Function Start-AIRemediationWorkflow {
             AIModelLoaded          = $isModelLoaded
             FeaturesGeneratedCount = if($features){$features.Count}else{0}
             PatternMatchesCount    = if($patternMatches){$patternMatches.Count}else{0}
+            PatternsDetected       = [int]@($patternMatches).Count
+            ActionsResolved        = [int](@($patternDerivedActions | ForEach-Object { @($_.SuggestedActions) }).Count + $totalRecommendedActions)
+            ActionsExecuted        = [int]@($remediationResults).Count
             PredictionsMadeCount   = if($predictions){$predictions.Count}else{0}
             PredictionsHighConfidenceCount = if($highConfidencePredictions){$highConfidencePredictions.Count}else{0}
             RecommendationsOutputCount = if($recommendationsOutput){$recommendationsOutput.Count}else{0}

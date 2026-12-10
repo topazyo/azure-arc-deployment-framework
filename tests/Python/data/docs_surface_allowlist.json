@@ -24,7 +24,6 @@
       "Test-Function": "placeholder in the Pester template"
     },
     "docs/Usage.md": {
-      "Start-AIRemediationWorkflow": "not exported (AR-20); left to PR-100 (fix/docs-ai-remediation-workflow), which owns both Usage.md blocks that call it (the AI Remediation Workflow section and the validation-rules block after the drift section) and removes this entry once it fixes both",
       "Test-ConfigurationDrift": "not exported (AR-20); the Usage.md drift section is left to PR-101 (fix/docs-drift-check), which removes this entry once it fixes that section"
     }
   },
