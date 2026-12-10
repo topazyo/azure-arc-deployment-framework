@@ -185,12 +185,8 @@
       "Invoke-TroubleshootingAnalysis.ps1 additional branch coverage > captures error and returns Error field when analysis throws": 1,
       "Invoke-TroubleshootingAnalysis.ps1 additional branch coverage > handles AMA diagnostics data when present": 1,
       "Invoke-TroubleshootingAnalysis.ps1 additional branch coverage > returns analysis result with empty data array": 1,
-      "Test-RemediationResult Test-ExpectedOutcome branches > ScriptExecutionCheck: empty ExpectedResult succeeds when script has no errors": 1,
-      "Test-RemediationResult Test-ExpectedOutcome branches > ScriptExecutionCheck: exact string match succeeds when output equals expected": 1,
       "Test-RemediationResult.ps1 additional branch coverage > handles EventLogQuery step and marks RequiresManualCheck": 1,
       "Test-RemediationResult.ps1 additional branch coverage > handles exception in step execution and marks FailedExecutionError": 1,
-      "Test-RemediationResult.ps1 additional branch coverage > handles FunctionCall with an existing function": 1,
-      "Test-RemediationResult.ps1 additional branch coverage > handles ScriptExecutionCheck with a real TestDrive script": 1,
       "Test-RemediationResult.ps1 additional branch coverage > handles unknown ValidationType and marks NotImplemented": 1,
       "Test-RemediationResult.ps1 Coverage > populates ValidationStepResults for each step run": 1
     },
