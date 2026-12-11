@@ -9,6 +9,7 @@ cannot be exercised through subprocess-based contract tests.
 import json
 import os
 import sys
+import numpy as np
 import pytest
 from datetime import datetime
 from unittest.mock import patch, MagicMock
@@ -794,24 +795,59 @@ class TestRunPredictorMain:
         assert "error" not in output, output
         assert field in output[key]["prediction"]
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError,
-                       reason="AR-24: is_anomaly is a numpy bool that json cannot write; fixed in PR-55")
     def test_run_predictor_full_serializes(self, monkeypatch, capsys, trained_model_dir):
         """Full on trained models writes every prediction as JSON (AR-78, AR-24)."""
         code, output = self._run_trained("Full", trained_model_dir, monkeypatch, capsys)
-        message = str(output.get("message"))
-        if "error" in output and not (
-            output.get("details", {}).get("exception_type") == "TypeError"
-            and "not JSON serializable" in message
-            and "bool" in message
-        ):
-            # A TypeError naming a bool that json cannot write xfails this row; any other error fails it.
-            pytest.fail(f"run_predictor reported an error other than AR-24: {output}")
         assert code == 0
         assert "error" not in output, output
         assert isinstance(output["anomaly_detection"]["is_anomaly"], bool)
         assert "health_prediction" in output
         assert "failure_prediction" in output
+
+    def test_detect_anomalies_is_anomaly_is_native_bool(self, trained_model_dir):
+        """detect_anomalies returns is_anomaly as a Python bool, not a numpy bool (AR-24)."""
+        from Python.predictive.predictor import ArcPredictor
+        predictor = ArcPredictor(model_dir=str(trained_model_dir))
+        # Telemetry holds the model's own ordered feature names, so the row does not depend on which features the helper drew.
+        features = predictor.feature_info["anomaly_detection"]["ordered_features"]
+        result = predictor.detect_anomalies({name: 0.5 for name in features})
+        assert "error" not in result, result
+        assert type(result["is_anomaly"]) is bool
+
+    @pytest.mark.parametrize("method, field, value, expected", [
+        ("detect_anomalies", "is_anomaly", np.bool_(True), True),
+        ("predict_health", "healthy_probability", np.int64(1), 1),
+        ("predict_health", "healthy_probability", np.float32(0.5), 0.5),
+        ("predict_health", "healthy_probability", np.array([0.25, 0.75]), [0.25, 0.75]),
+        ("predict_health", "healthy_probability", float("nan"), None),
+        ("predict_health", "healthy_probability", float("inf"), None),
+    ], ids=["np-bool", "np-int64", "np-float32", "ndarray", "nan", "inf"])
+    def test_run_predictor_normalizes_numpy_values(self, method, field, value, expected,
+                                                   monkeypatch, tmp_path, capsys):
+        """run_predictor writes numpy values as native JSON types and non-finite floats as null (AR-24).
+
+        Each expected value differs from the _mock_predictor default (is_anomaly False, healthy_probability
+        0.9), and a patch that missed would load no models from tmp_path and print an error instead.
+        """
+        (tmp_path / "model.pkl").write_text("dummy")
+        mock_pred = _mock_predictor()
+        if method == "detect_anomalies":
+            mock_pred.detect_anomalies.return_value[field] = value
+            path = ("anomaly_detection", field)
+        else:
+            mock_pred.predict_health.return_value["prediction"][field] = value
+            path = ("health_prediction", "prediction", field)
+        monkeypatch.setattr(sys, "argv", self._base_argv(tmp_path))
+        with patch("Python.run_predictor.ArcPredictor", return_value=mock_pred):
+            code = _main_exit_code(predictor_module)
+        output = json.loads(capsys.readouterr().out)
+        assert code == 0
+        assert "error" not in output, output
+        got = output
+        for key in path:
+            got = got[key]
+        assert type(got) is type(expected)
+        assert got == expected
 
 
 # ---------------------------------------------------------------------------
