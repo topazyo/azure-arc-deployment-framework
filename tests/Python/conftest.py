@@ -1,3 +1,4 @@
+import json
 import pytest
 import pandas as pd
 import numpy as np
@@ -222,3 +223,69 @@ def full_ai_config_dict() -> Dict[str, Any]:
         }
     }
     return config
+
+
+@pytest.fixture(scope="session")
+def trained_model_dir(tmp_path_factory):
+    """A model directory the CLIs load for real (AR-77, PR-21).
+
+    The helper the Pester integration tests use trains the three models with ArcModelTrainer from
+    src/config/ai_config.json and saves the nine artifacts. It runs on the interpreter under test, so
+    no pickle is committed and the artifacts match that interpreter's scikit-learn. numpy's global
+    state is seeded for the build and put back afterwards, so later tests see the state they had. The
+    seed does not fix the training data: the helper draws its columns in set order, which changes per
+    process unless PYTHONHASHSEED is set.
+    """
+    import contextlib
+    import importlib.util
+    import io
+
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '../..'))
+    helper_path = os.path.join(repo_root, 'tests', 'Python', 'helpers', 'setup_dummy_models_for_ps_integration.py')
+    config_path = os.path.join(repo_root, 'src', 'config', 'ai_config.json')
+    spec = importlib.util.spec_from_file_location("pr21_dummy_models", helper_path)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+
+    folder = tmp_path_factory.mktemp("trained_models") / "models"
+    state = np.random.get_state()
+    np.random.seed(21)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            helper.create_dummy_models(str(folder), config_path)
+    finally:
+        np.random.set_state(state)
+    # Not an assert: rows marked xfail(raises=AssertionError) would read a failed build as their xfail.
+    missing = [f"{model_type}_{suffix}.pkl"
+               for model_type in ("health_prediction", "anomaly_detection", "failure_prediction")
+               for suffix in ("model", "scaler", "feature_importance")
+               if not (folder / f"{model_type}_{suffix}.pkl").is_file()]
+    if missing:
+        raise RuntimeError(f"trained_model_dir is missing {missing}")
+    return folder
+
+
+def _predictor_error_envelope(returncode, stdout, stderr):
+    """run_predictor's error object, read from the stream its exit code says carries it.
+
+    Before PR-61 (AR-86) run_predictor exits 0 with the error on stdout, and stdout must then be one
+    JSON object and nothing else. PR-61 moves the error to stderr with exit 1 or 2, where model-loading
+    log lines can come first: there the JSON object that starts at the last line beginning with '{' is
+    returned. An error on neither stream fails.
+    """
+    if returncode == 0:
+        try:
+            return json.loads(stdout)
+        except json.JSONDecodeError as error:
+            raise AssertionError(f"stdout is not one JSON object (exit 0): {error}; {stdout[-500:]!r}") from None
+    lines = stderr.splitlines(keepends=True)
+    starts = [index for index, line in enumerate(lines) if line.startswith("{")]
+    assert starts, f"no JSON object on stderr (exit {returncode}): {stderr[-500:]!r}"
+    body, _ = json.JSONDecoder().raw_decode("".join(lines[starts[-1]:]))
+    return body
+
+
+@pytest.fixture
+def predictor_error_envelope():
+    """The run_predictor error reader above, for the CLI contract and entry-point tests."""
+    return _predictor_error_envelope

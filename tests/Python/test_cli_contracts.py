@@ -40,6 +40,11 @@ def assert_error_exit(result):
     assert result.returncode in (1, 2), f"exit code {result.returncode}"
 
 
+def assert_success_exit(result):
+    """A run on valid input exits 0; the end of stderr is shown when it does not."""
+    assert result.returncode == 0, f"exit code {result.returncode}; stderr ends: {result.stderr[-800:]}"
+
+
 def assert_error_timestamp(result):
     """Errors are JSON on stderr with an ISO 8601 timestamp."""
     datetime.fromisoformat(json.loads(result.stderr)['timestamp'])
@@ -215,39 +220,29 @@ class TestInvokeAIEngineContractOutputs:
                 f"Contract violation: Error output MUST be valid JSON. Got: {result.stderr}"
             )
 
-    def test_success_response_has_required_fields(self, tmp_path):
-        """Contract: Success response MUST contain input_servername and input_analysistype."""
-        # Create a minimal mock model directory with placeholder files
-        model_dir = tmp_path / "models"
-        model_dir.mkdir()
-
-        # Create minimal placeholder model files (actual inference may fail,
-        # but we test the output structure)
-        (model_dir / "health_prediction_model.pkl").touch()
-
+    def test_success_response_has_required_fields(self, trained_model_dir):
+        """Contract: Success response MUST contain input_servername and input_analysistype (AR-77)."""
         result = subprocess.run(
             [
                 sys.executable, INVOKE_AI_ENGINE,
                 '--servername', 'contract-test-server',
                 '--analysistype', 'Health',
-                '--modeldir', str(model_dir),
+                '--modeldir', str(trained_model_dir),
                 '--configpath', AI_CONFIG_PATH
             ],
             capture_output=True,
             text=True
         )
 
-        # Even if models aren't fully functional, the response structure should be correct
-        if result.returncode == 0:
-            response = json.loads(result.stdout)
-            assert 'input_servername' in response, (
-                "Contract violation: Success response MUST contain 'input_servername'"
-            )
-            assert 'input_analysistype' in response, (
-                "Contract violation: Success response MUST contain 'input_analysistype'"
-            )
-            assert response['input_servername'] == 'contract-test-server'
-            assert response['input_analysistype'] == 'Health'
+        assert_success_exit(result)
+        response = json.loads(result.stdout)
+        assert 'error' not in response
+        assert response.get('input_servername') == 'contract-test-server', (
+            "Contract violation: Success response MUST carry input_servername"
+        )
+        assert response.get('input_analysistype') == 'Health', (
+            "Contract violation: Success response MUST carry input_analysistype"
+        )
 
 
 class TestRunPredictorContractInputs:
@@ -294,52 +289,40 @@ class TestRunPredictorContractInputs:
 class TestRunPredictorContractOutputs:
     """Test run_predictor.py output JSON structure."""
 
-    def test_invalid_json_returns_error_field(self):
-        """Contract: Invalid JSON input MUST return response with 'error' field."""
-        result = subprocess.run(
-            [
-                sys.executable, RUN_PREDICTOR,
-                '--server-name', 'test',
-                '--telemetrydatajson', 'invalid{json'
-            ],
+    @staticmethod
+    def run_case(case, tmp_path, model_dir):
+        """run_predictor on one error input: a model dir that does not exist, or invalid JSON.
+
+        Invalid JSON runs on a loadable model dir, so the parser is what reports it.
+        """
+        if case == 'missing-model-dir':
+            args = ['--model-dir', str(tmp_path / 'nonexistent_models'), '--telemetrydatajson', '{"cpu_usage": 0.5}']
+        else:
+            args = ['--model-dir', str(model_dir), '--telemetrydatajson', 'invalid{json']
+        return subprocess.run(
+            [sys.executable, RUN_PREDICTOR, '--server-name', 'test', *args],
             capture_output=True,
             text=True
         )
 
-        # The output should still be valid JSON with error field
-        output = result.stdout or result.stderr
-        try:
-            response = json.loads(output)
-            assert 'error' in response, (
-                "Contract violation: Error response MUST have 'error' field"
-            )
-        except json.JSONDecodeError:
-            # If we can't parse as JSON, check it's at least mentioned in stderr
-            pass  # Some error messages may not be JSON
+    def test_invalid_json_returns_error_field(self, tmp_path, trained_model_dir, predictor_error_envelope):
+        """Contract: Invalid JSON input MUST return an error object with category ValidationError."""
+        result = self.run_case('invalid-json', tmp_path, trained_model_dir)
+        response = predictor_error_envelope(result.returncode, result.stdout, result.stderr)
+        assert response.get('error') == 'ValidationError', response
 
-    def test_missing_model_dir_returns_error_json(self, tmp_path):
-        """Contract: Missing model directory MUST return JSON with 'error' field."""
-        nonexistent_dir = tmp_path / "nonexistent_models"
+    def test_missing_model_dir_returns_error_json(self, tmp_path, trained_model_dir, predictor_error_envelope):
+        """Contract: Missing model directory MUST return an error object with category ModelError."""
+        result = self.run_case('missing-model-dir', tmp_path, trained_model_dir)
+        response = predictor_error_envelope(result.returncode, result.stdout, result.stderr)
+        assert response.get('error') == 'ModelError', response
 
-        result = subprocess.run(
-            [
-                sys.executable, RUN_PREDICTOR,
-                '--server-name', 'test',
-                '--model-dir', str(nonexistent_dir),
-                '--telemetrydatajson', '{"cpu_usage": 0.5}'
-            ],
-            capture_output=True,
-            text=True
-        )
-
-        # Should output JSON with error field
-        try:
-            response = json.loads(result.stdout)
-            assert 'error' in response, (
-                "Contract violation: Missing model dir response MUST have 'error' field"
-            )
-        except json.JSONDecodeError:
-            pytest.fail(f"Contract violation: Output MUST be valid JSON. Got: {result.stdout}")
+    @pytest.mark.xfail(strict=True, raises=AssertionError,
+                       reason="AR-86: run_predictor exits 0 on a reported error; fixed in PR-61")
+    @pytest.mark.parametrize('case', ['missing-model-dir', 'invalid-json'])
+    def test_error_exit_code(self, case, tmp_path, trained_model_dir):
+        """Contract: an error run_predictor reports exits 1 or 2 (AR-78)."""
+        assert_error_exit(self.run_case(case, tmp_path, trained_model_dir))
 
 
 class TestExitCodeContracts:
@@ -409,7 +392,7 @@ class TestServerDataJsonContract:
                 "Minimal valid JSON should not cause JSONDecodeError"
             )
 
-    def test_full_server_data_accepted(self, tmp_path):
+    def test_full_server_data_accepted(self, trained_model_dir):
         """Contract: Full server telemetry data SHOULD be accepted."""
         full_data = json.dumps({
             "server_name_id": "test-server",
@@ -433,16 +416,18 @@ class TestServerDataJsonContract:
                 sys.executable, INVOKE_AI_ENGINE,
                 '--servername', 'test',
                 '--serverdatajson', full_data,
-                '--modeldir', str(tmp_path)
+                '--modeldir', str(trained_model_dir)
             ],
             capture_output=True,
             text=True
         )
 
-        if result.returncode != 0:
-            assert 'JSONDecodeError' not in result.stderr
+        assert_success_exit(result)
+        response = json.loads(result.stdout)
+        assert response.get('input_servername') == 'test'
+        assert response.get('input_analysistype') == 'Full'  # the --analysistype default
 
-    def test_extra_fields_are_tolerated(self, tmp_path):
+    def test_extra_fields_are_tolerated(self, trained_model_dir):
         """Contract: Extra fields in server data SHOULD be tolerated (forward compatibility)."""
         data_with_extras = json.dumps({
             "server_name_id": "test",
@@ -456,21 +441,22 @@ class TestServerDataJsonContract:
                 sys.executable, INVOKE_AI_ENGINE,
                 '--servername', 'test',
                 '--serverdatajson', data_with_extras,
-                '--modeldir', str(tmp_path)
+                '--modeldir', str(trained_model_dir)
             ],
             capture_output=True,
             text=True
         )
 
-        if result.returncode != 0:
-            # Should not fail due to extra fields
-            assert 'unknown' not in result.stderr.lower() or 'field' not in result.stderr.lower()
+        assert_success_exit(result)
+        response = json.loads(result.stdout)
+        assert response.get('input_servername') == 'test'
+        assert response.get('input_analysistype') == 'Full'  # the --analysistype default
 
 
 class TestTimestampContract:
     """Test timestamp handling contracts."""
 
-    def test_iso8601_timestamp_accepted(self, tmp_path):
+    def test_iso8601_timestamp_accepted(self, trained_model_dir):
         """Contract: ISO 8601 timestamps MUST be accepted."""
         data = json.dumps({
             "server_name_id": "test",
@@ -482,14 +468,16 @@ class TestTimestampContract:
                 sys.executable, INVOKE_AI_ENGINE,
                 '--servername', 'test',
                 '--serverdatajson', data,
-                '--modeldir', str(tmp_path)
+                '--modeldir', str(trained_model_dir)
             ],
             capture_output=True,
             text=True
         )
 
-        if result.returncode != 0:
-            assert 'timestamp' not in result.stderr.lower() or 'invalid' not in result.stderr.lower()
+        assert_success_exit(result)
+        response = json.loads(result.stdout)
+        assert response.get('input_servername') == 'test'
+        assert response.get('input_analysistype') == 'Full'  # the --analysistype default
 
     def test_output_timestamp_is_iso8601(self, tmp_path):
         """Contract: Output timestamps MUST be ISO 8601 format."""
