@@ -172,7 +172,7 @@ Execution checklist:
 - Save the generated correlation ID when one is provided
 - Capture deployment logs
 - Confirm the Arc resource appears in the expected resource group
-- Record the exact onboarding command variant that was executed
+- Record the generated onboarding command, with its placeholder, and which variant (proxy or service principal) was executed; never record the edited command
 - Record whether `-WhatIf` was run before the live execution
 
 ### Deployment success criteria
@@ -369,7 +369,7 @@ Use the following table to choose the first diagnostic move instead of jumping s
 | Symptom | Likely first cause area | First action | Preserve as evidence |
 |---------|-------------------------|--------------|----------------------|
 | Arc resource does not appear after onboarding | Onboarding command execution or wrong Azure target parameters | Re-check the generated `OnboardingCommand`, subscription, tenant, and resource group values; confirm the command was actually run on the target server | Generated onboarding command, command stdout/stderr, correlation ID |
-| `New-ArcDeployment` generated a command but onboarding still failed | Target server prerequisites or proxy configuration | Confirm `azcmagent` is installed, run the onboarding command in an elevated session, and verify proxy requirements before retrying | Elevated session transcript, proxy settings used, installation status |
+| `New-ArcDeployment` generated a command but onboarding still failed | Target server prerequisites or proxy configuration | Confirm `azcmagent` is installed, run the onboarding command in an elevated session, and verify proxy requirements before retrying | Elevated session transcript (never one that captured a secret), proxy settings used, installation status |
 | `Start-ArcTroubleshooter` reports Arc issues before AMA issues | Base Arc connectivity or service health | Review `SystemState` and `ArcDiagnostics` phases first, then rerun with `-DetailedAnalysis` if the failure remains unclear | Troubleshooter transcript, JSON troubleshooting report |
 | AMA or workspace-specific failures appear only when `-WorkspaceId` is supplied | Workspace binding, AMA health, or ingestion path | Re-run `Start-ArcTroubleshooter` with the same workspace ID and inspect the AMA diagnostics phase separately from Arc agent health | Troubleshooter report, workspace ID used, AMA-specific logs |
 | `Get-PredictiveInsights` throws before returning data | Python runtime, script path, config path, or model path | Validate Python availability, confirm the resolved `invoke_ai_engine.py` path, and confirm `AIConfigPath` and `AIModelDirectory` exist and match the environment | PowerShell stderr, Python stderr JSON, correlation ID |
@@ -384,7 +384,7 @@ Use role-based escalation paths so incidents are routed by workflow area rather 
 | Workflow area | Escalate when | Primary owner role | Evidence package |
 |---------------|---------------|--------------------|------------------|
 | Azure deployment preparation | Subscription context cannot be set, resource group creation fails, or onboarding targets are wrong | Deployment or platform owner | `Initialize-ArcDeployment` invocation, Azure context details, resource group target |
-| Onboarding command generation and execution | `azcmagent connect` cannot be generated, copied, or executed successfully | Arc deployment operator or platform owner | Generated command, proxy or SP variant used, server-side execution transcript |
+| Onboarding command generation and execution | `azcmagent connect` cannot be generated, copied, or executed successfully | Arc deployment operator or platform owner | Generated command, proxy or SP variant used, server-side execution transcript (never one that captured a secret) |
 | Arc and AMA troubleshooting | `Start-ArcTroubleshooter` shows repeated health failures after rerun with evidence | Operations owner for Arc monitoring | Troubleshooter transcript, JSON report, diagnostics artifacts |
 | AI predictive analysis | Python runtime, config validation, or model directory issues block `Get-PredictiveInsights` | AI or analytics owner | Correlation ID, stderr JSON, config path, model directory |
 | Remediation rule packs and validation packs | Action resolution is wrong, fixture IDs need changes, or validation does not match intended behavior | Remediation workflow owner | Issue-pattern, remediation-rule, and validation-rule files used |
@@ -535,7 +535,7 @@ PowerShell coverage rules:
 
 When capturing evidence for a deployment or troubleshooting incident, preserve:
 
-1. The exact command line or cmdlet invocation.
+1. The exact command line or cmdlet invocation; for onboarding, the generated command with its placeholder, never one with a secret filled in.
 2. The correlation ID when one exists.
 3. The relevant transcript log or stderr JSON.
 4. The generated JSON report or diagnostics artifact.
