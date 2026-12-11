@@ -257,7 +257,7 @@ class ArcPredictor:
             # .feature_importances_
 
             return {
-                'is_anomaly': is_anomaly_prediction == -1,
+                'is_anomaly': bool(is_anomaly_prediction == -1),
                 # score_samples returns the negative of the anomaly score.
                 # Higher is more normal.
                 'anomaly_score': float(anomaly_scores[0]),

@@ -16,6 +16,7 @@ if SRC_PATH not in sys.path:
 
 # Use full path from src/ to maintain package context for relative imports
 from Python.predictive.predictor import ArcPredictor  # noqa: E402
+from Python.invoke_ai_engine import normalize_json_payload  # noqa: E402
 from Python.common.resilience import (  # noqa: E402
     ErrorCategory,
     ExitCode,
@@ -282,7 +283,7 @@ def main():
             args.analysis_type,
         )
 
-        print(json.dumps(output_results, indent=debug_indent), flush=True)
+        print(json.dumps(normalize_json_payload(output_results), indent=debug_indent), flush=True)
 
     except Exception as e:
         # Catch-all for unexpected errors
