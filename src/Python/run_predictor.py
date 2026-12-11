@@ -20,7 +20,6 @@ from Python.invoke_ai_engine import normalize_json_payload  # noqa: E402
 from Python.common.resilience import (  # noqa: E402
     ErrorCategory,
     ExitCode,
-    create_error_response,
     emit_error,
     retry_with_backoff
 )
@@ -74,17 +73,18 @@ def build_parser():
     return parser
 
 
-def build_error_emitter(args, debug_indent):
-    """Create a stdout-only structured error emitter for this CLI."""
+def build_error_emitter(args):
+    """Create the structured error emitter for this CLI.
+
+    It writes the error JSON to stderr and exits (emit_error): 2 for a ValidationError or JSONParseError,
+    1 for any other category (AR-86).
+    """
     def emit_structured_error(error_type: str, message: str, details: dict = None):
-        response = create_error_response(
-            error_type=error_type,
-            message=message,
-            details=details,
-            server_name=args.server_name,
-            analysis_type=args.analysis_type
-        )
-        print(json.dumps(response, indent=debug_indent), flush=True)
+        fields = dict(error_type=error_type, message=message, details=details,
+                      server_name=args.server_name, analysis_type=args.analysis_type)
+        if error_type in (ErrorCategory.VALIDATION, ErrorCategory.JSON_PARSE):
+            emit_error(exit_code=ExitCode.VALIDATION_ERROR, **fields)
+        emit_error(exit_code=ExitCode.GENERAL_ERROR, **fields)
 
     return emit_structured_error
 
@@ -184,8 +184,8 @@ def parse_telemetry_payload(args, emit_structured_error):
             'telemetryDataInput'
         )
     except SchemaUnavailableError as error:
-        # Unlike emit_structured_error (stdout, rc 0), a schema that cannot
-        # be loaded stops with the configuration exit code (AR-62).
+        # A schema that cannot be loaded stops with the configuration exit
+        # code (AR-62).
         emit_error(
             error_type=ErrorCategory.CONFIGURATION,
             message=error.message,
@@ -257,7 +257,7 @@ def main():
     # pattern analysis), use invoke_ai_engine.py.
     args = build_parser().parse_args()
     debug_indent = 4 if os.environ.get('DEBUG_PYTHON_WRAPPER') else None
-    emit_structured_error = build_error_emitter(args, debug_indent)
+    emit_structured_error = build_error_emitter(args)
 
     if not validate_cli_args(args, emit_structured_error):
         return
