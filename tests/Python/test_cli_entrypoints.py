@@ -32,6 +32,19 @@ from Python.predictive.ArcRemediationLearner import ArcRemediationLearner  # noq
 # Shared mock factories
 # ---------------------------------------------------------------------------
 
+def _main_exit_code(module):
+    """Run module.main() and return its exit code as the process would get it.
+
+    That is SystemExit's code when main() raises it, else main()'s return value (a `sys.exit(main())`
+    entry point), with None read as 0 in both cases.
+    """
+    try:
+        returned = module.main()
+    except SystemExit as exc:
+        return 0 if exc.code is None else exc.code
+    return 0 if returned is None else returned
+
+
 def _write_model_artifacts(folder):
     """Write the files validate_model_directory requires, so the model-dir checks pass."""
     for name in resilience.REQUIRED_MODEL_ARTIFACTS:
@@ -557,29 +570,52 @@ class TestRunPredictorMain:
             predictor_module.main()
         assert exc.value.code == 2
 
-    def test_nonexistent_model_dir_returns_error_json(self, monkeypatch, capsys):
-        """Non-existent model dir: error JSON on stdout."""
-        monkeypatch.setattr(sys, "argv", [
-            "run_predictor.py",
-            "--server-name", "TEST-SERVER-01",
-            "--model-dir", "/nonexistent/models/dir",
-            "--telemetrydatajson", '{"cpu_usage": 0.5}',
-        ])
-        predictor_module.main()
-        output = json.loads(capsys.readouterr().out)
-        assert "error" in output
+    @staticmethod
+    def _model_dir_case(case, tmp_path):
+        """A model dir that does not exist, or one that exists and is empty."""
+        if case == "nonexistent":
+            return str(tmp_path / "nonexistent" / "models")
+        return str(tmp_path)
 
-    def test_empty_model_dir_returns_error_json(self, monkeypatch, tmp_path, capsys):
-        """Empty model dir: error JSON on stdout."""
+    def _assert_model_error(self, case, monkeypatch, tmp_path, capsys, predictor_error_envelope):
+        """The error object has category ModelError.
+
+        It is read from stdout when main() returns and from stderr when it exits non-zero, so the
+        rows that call this hold before and after PR-61 (AR-86).
+        """
         monkeypatch.setattr(sys, "argv", [
             "run_predictor.py",
             "--server-name", "TEST-SERVER-01",
-            "--model-dir", str(tmp_path),  # empty directory
+            "--model-dir", self._model_dir_case(case, tmp_path),
             "--telemetrydatajson", '{"cpu_usage": 0.5}',
         ])
-        predictor_module.main()
-        output = json.loads(capsys.readouterr().out)
-        assert "error" in output
+        code = _main_exit_code(predictor_module)
+        captured = capsys.readouterr()
+        output = predictor_error_envelope(code, captured.out, captured.err)
+        assert output.get("error") == "ModelError", output
+
+    def test_nonexistent_model_dir_returns_error_json(self, monkeypatch, tmp_path, capsys,
+                                                      predictor_error_envelope):
+        """Non-existent model dir: an error object with category ModelError."""
+        self._assert_model_error("nonexistent", monkeypatch, tmp_path, capsys, predictor_error_envelope)
+
+    def test_empty_model_dir_returns_error_json(self, monkeypatch, tmp_path, capsys, predictor_error_envelope):
+        """Empty model dir: an error object with category ModelError."""
+        self._assert_model_error("empty", monkeypatch, tmp_path, capsys, predictor_error_envelope)
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError,
+                       reason="AR-86: run_predictor exits 0 on a reported error; fixed in PR-61")
+    @pytest.mark.parametrize("case", ["nonexistent", "empty"])
+    def test_model_dir_error_exit_code(self, case, monkeypatch, tmp_path):
+        """A model dir error exits 1 or 2 (AR-78)."""
+        monkeypatch.setattr(sys, "argv", [
+            "run_predictor.py",
+            "--server-name", "TEST-SERVER-01",
+            "--model-dir", self._model_dir_case(case, tmp_path),
+            "--telemetrydatajson", '{"cpu_usage": 0.5}',
+        ])
+        code = _main_exit_code(predictor_module)
+        assert code in (1, 2), f"exit code {code}"
 
     def test_no_models_loaded_returns_error_json(self, monkeypatch, tmp_path, capsys):
         """ArcPredictor with empty models dict: error JSON on stdout."""
@@ -728,6 +764,52 @@ class TestRunPredictorMain:
             predictor_module.main()
         output = json.loads(capsys.readouterr().out)
         assert "error" in output
+
+    # ----- unmocked runs on models trained by the test helper -----
+
+    def _run_trained(self, analysis_type, model_dir, monkeypatch, capsys):
+        monkeypatch.setattr(sys, "argv", [
+            "run_predictor.py",
+            "--server-name", "TEST-SERVER-01",
+            "--analysis-type", analysis_type,
+            "--model-dir", str(model_dir),
+            "--telemetrydatajson", json.dumps({
+                "cpu_usage": 0.5, "memory_usage": 0.4,
+                "disk_usage": 0.3, "network_latency": 20.0,
+                "error_count": 0, "warning_count": 1,
+            }),
+        ])
+        code = _main_exit_code(predictor_module)
+        return code, json.loads(capsys.readouterr().out)
+
+    @pytest.mark.parametrize("analysis_type, key, field", [
+        ("Health", "health_prediction", "healthy_probability"),
+        ("Failure", "failure_prediction", "failure_probability"),
+    ])
+    def test_run_predictor_unmocked_succeeds(self, analysis_type, key, field, monkeypatch, capsys,
+                                             trained_model_dir):
+        """Health and Failure on trained models succeed: the controls for the Full row below."""
+        code, output = self._run_trained(analysis_type, trained_model_dir, monkeypatch, capsys)
+        assert code == 0
+        assert "error" not in output, output
+        assert field in output[key]["prediction"]
+
+    @pytest.mark.xfail(strict=True, raises=AssertionError,
+                       reason="AR-24: is_anomaly is a numpy bool that json cannot write; fixed in PR-55")
+    def test_run_predictor_full_serializes(self, monkeypatch, capsys, trained_model_dir):
+        """Full on trained models writes every prediction as JSON (AR-78, AR-24)."""
+        code, output = self._run_trained("Full", trained_model_dir, monkeypatch, capsys)
+        if "error" in output and not (
+            output.get("details", {}).get("exception_type") == "TypeError"
+            and "not JSON serializable" in str(output.get("message"))
+        ):
+            # Only the AR-24 serialization error may xfail this row; any other error fails it.
+            pytest.fail(f"run_predictor reported an error other than AR-24: {output}")
+        assert code == 0
+        assert "error" not in output, output
+        assert isinstance(output["anomaly_detection"]["is_anomaly"], bool)
+        assert "health_prediction" in output
+        assert "failure_prediction" in output
 
 
 # ---------------------------------------------------------------------------
