@@ -799,11 +799,13 @@ class TestRunPredictorMain:
     def test_run_predictor_full_serializes(self, monkeypatch, capsys, trained_model_dir):
         """Full on trained models writes every prediction as JSON (AR-78, AR-24)."""
         code, output = self._run_trained("Full", trained_model_dir, monkeypatch, capsys)
+        message = str(output.get("message"))
         if "error" in output and not (
             output.get("details", {}).get("exception_type") == "TypeError"
-            and "not JSON serializable" in str(output.get("message"))
+            and "not JSON serializable" in message
+            and "bool" in message
         ):
-            # Only the AR-24 serialization error may xfail this row; any other error fails it.
+            # A TypeError naming a bool that json cannot write xfails this row; any other error fails it.
             pytest.fail(f"run_predictor reported an error other than AR-24: {output}")
         assert code == 0
         assert "error" not in output, output

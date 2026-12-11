@@ -231,8 +231,10 @@ def trained_model_dir(tmp_path_factory):
 
     The helper the Pester integration tests use trains the three models with ArcModelTrainer from
     src/config/ai_config.json and saves the nine artifacts. It runs on the interpreter under test, so
-    no pickle is committed and the artifacts match that interpreter's scikit-learn. numpy is seeded
-    for the build and its global state is put back afterwards, so later tests see the state they had.
+    no pickle is committed and the artifacts match that interpreter's scikit-learn. numpy's global
+    state is seeded for the build and put back afterwards, so later tests see the state they had. The
+    seed does not fix the training data: the helper draws its columns in set order, which changes per
+    process unless PYTHONHASHSEED is set.
     """
     import contextlib
     import importlib.util
@@ -266,14 +268,19 @@ def trained_model_dir(tmp_path_factory):
 def _predictor_error_envelope(returncode, stdout, stderr):
     """run_predictor's error object, read from the stream its exit code says carries it.
 
-    Today run_predictor exits 0 with the error on stdout (AR-86); PR-61 moves it to stderr with exit 1
-    or 2, where model-loading log lines can come first. The JSON object that starts at the last line
-    beginning with '{' is returned, so both layouts are read and an error on neither stream fails.
+    Before PR-61 (AR-86) run_predictor exits 0 with the error on stdout, and stdout must then be one
+    JSON object and nothing else. PR-61 moves the error to stderr with exit 1 or 2, where model-loading
+    log lines can come first: there the JSON object that starts at the last line beginning with '{' is
+    returned. An error on neither stream fails.
     """
-    name, stream = ("stdout", stdout) if returncode == 0 else ("stderr", stderr)
-    lines = stream.splitlines(keepends=True)
+    if returncode == 0:
+        try:
+            return json.loads(stdout)
+        except json.JSONDecodeError as error:
+            raise AssertionError(f"stdout is not one JSON object (exit 0): {error}; {stdout[-500:]!r}") from None
+    lines = stderr.splitlines(keepends=True)
     starts = [index for index, line in enumerate(lines) if line.startswith("{")]
-    assert starts, f"no JSON object on {name} (exit {returncode}): {stream[-500:]!r}"
+    assert starts, f"no JSON object on stderr (exit {returncode}): {stderr[-500:]!r}"
     body, _ = json.JSONDecoder().raw_decode("".join(lines[starts[-1]:]))
     return body
 
