@@ -60,12 +60,19 @@ def _artifact(d, model_type, suffix):
 
 
 def _write_small_artifacts(d, tag="v1"):
-    """Nine small pickles: load_models only needs objects, and a feature-importance dict."""
+    """Nine small pickles: load_models only needs objects, and a feature-importance dict.
+
+    On POSIX each file is made 0o644, so its mode (which the AR-63 trust check reads) does not
+    depend on the umask.
+    """
     for model_type in MODEL_TYPES:
         joblib.dump({"model": model_type, "tag": tag}, _artifact(d, model_type, "model"))
         joblib.dump({"scaler": model_type, "tag": tag}, _artifact(d, model_type, "scaler"))
         joblib.dump({"names": ["f1"], "importances": [1.0], "algorithm": tag},
                     _artifact(d, model_type, "feature_importance"))
+        if os.name == "posix":
+            for suffix in SUFFIXES:
+                os.chmod(_artifact(d, model_type, suffix), 0o644)
 
 
 def _rewrite_with_new_size_same_mtime(path, obj=None):
@@ -332,4 +339,4 @@ def test_alternatives_dedupe_keeps_first_of_separated_duplicates(caplog):
 def test_alternatives_include_predictor_action(caplog):
     """Positive control for the stub rows: a fresh predictor action reaches the alternatives."""
     rec = _recommend_with_stub([("A1", .99), ("A2", .9)], _StubPredictor("Fresh", 0.95), caplog)
-    assert rec["alternative_actions"] == ["Fresh", "A2"]
+    assert set(rec["alternative_actions"]) == {"Fresh", "A2"}

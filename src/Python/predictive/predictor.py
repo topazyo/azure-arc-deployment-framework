@@ -213,7 +213,8 @@ class ArcPredictor:
 
         Keyed by file name, not path, so two spellings of one directory share a cache entry.
         A file that cannot be stat'ed (missing included) gets (file name, None, <error type>)
-        instead of raising; the trust check and the loads then report it as on a cold load.
+        instead of raising; the trust check and the loads then behave as on a cold load (a
+        missing file is reported; another OSError can raise from __init__).
         """
         entries = []
         for model_type in model_types:
