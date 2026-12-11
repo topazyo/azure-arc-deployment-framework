@@ -532,31 +532,43 @@ class TestRunPredictorMain:
             predictor_module.main()
         assert exc.value.code != 0
 
-    # ----- validation errors (return, not sys.exit) -----
+    @staticmethod
+    def _error_output(capsys, predictor_error_envelope, expected_code):
+        """Run main() as set up by the caller; assert the exit code and an empty stdout; return the error object.
 
-    def test_invalid_server_name_returns_error_json(self, monkeypatch, tmp_path, capsys):
-        """Invalid server name: returns structured error JSON on stdout, no exit."""
+        run_predictor writes a reported error to stderr and exits 2 for a ValidationError or JSONParseError,
+        1 for any other category (AR-86).
+        """
+        code = _main_exit_code(predictor_module)
+        captured = capsys.readouterr()
+        assert code == expected_code, captured.err[-500:]
+        assert captured.out == ""
+        return predictor_error_envelope(code, captured.out, captured.err)
+
+    # ----- validation errors (stderr, exit 2) -----
+
+    def test_invalid_server_name_returns_error_json(self, monkeypatch, tmp_path, capsys, predictor_error_envelope):
+        """Invalid server name: a ValidationError on stderr, exit 2."""
         monkeypatch.setattr(sys, "argv", [
             "run_predictor.py",
             "--server-name", "A" * 256,
             "--model-dir", str(tmp_path),
             "--telemetrydatajson", '{"cpu_usage": 0.5}',
         ])
-        predictor_module.main()  # must return, not raise SystemExit
-        output = json.loads(capsys.readouterr().out)
-        assert "error" in output
+        output = self._error_output(capsys, predictor_error_envelope, 2)
+        assert output.get("error") == "ValidationError", output
 
-    def test_invalid_server_name_path_traversal_returns_error(self, monkeypatch, tmp_path, capsys):
-        """Path traversal server name: error JSON on stdout."""
+    def test_invalid_server_name_path_traversal_returns_error(self, monkeypatch, tmp_path, capsys,
+                                                              predictor_error_envelope):
+        """Path traversal server name: a ValidationError on stderr, exit 2."""
         monkeypatch.setattr(sys, "argv", [
             "run_predictor.py",
             "--server-name", "../../etc",
             "--model-dir", str(tmp_path),
             "--telemetrydatajson", '{"cpu_usage": 0.5}',
         ])
-        predictor_module.main()
-        output = json.loads(capsys.readouterr().out)
-        assert "error" in output
+        output = self._error_output(capsys, predictor_error_envelope, 2)
+        assert output.get("error") == "ValidationError", output
 
     def test_invalid_analysis_type_exits_2(self, monkeypatch, tmp_path):
         """Invalid analysis type: argparse rejects the choice and exits 2."""
@@ -581,8 +593,8 @@ class TestRunPredictorMain:
     def _assert_model_error(self, case, monkeypatch, tmp_path, capsys, predictor_error_envelope):
         """The error object has category ModelError.
 
-        It is read from stdout when main() returns and from stderr when it exits non-zero, so the
-        rows that call this hold before and after PR-61 (AR-86).
+        predictor_error_envelope reads it from stderr when main() exits non-zero (AR-86) and from stdout
+        on exit 0; test_model_dir_error_exit_code pins the code and the empty stdout.
         """
         monkeypatch.setattr(sys, "argv", [
             "run_predictor.py",
@@ -604,11 +616,9 @@ class TestRunPredictorMain:
         """Empty model dir: an error object with category ModelError."""
         self._assert_model_error("empty", monkeypatch, tmp_path, capsys, predictor_error_envelope)
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError,
-                       reason="AR-86: run_predictor exits 0 on a reported error; fixed in PR-61")
     @pytest.mark.parametrize("case", ["nonexistent", "empty"])
-    def test_model_dir_error_exit_code(self, case, monkeypatch, tmp_path):
-        """A model dir error exits 1 or 2 (AR-78)."""
+    def test_model_dir_error_exit_code(self, case, monkeypatch, tmp_path, capsys):
+        """A model dir error exits 1 with nothing on stdout (AR-78, AR-86)."""
         monkeypatch.setattr(sys, "argv", [
             "run_predictor.py",
             "--server-name", "TEST-SERVER-01",
@@ -616,10 +626,11 @@ class TestRunPredictorMain:
             "--telemetrydatajson", '{"cpu_usage": 0.5}',
         ])
         code = _main_exit_code(predictor_module)
-        assert code in (1, 2), f"exit code {code}"
+        assert code == 1, f"exit code {code}"
+        assert capsys.readouterr().out == ""
 
-    def test_no_models_loaded_returns_error_json(self, monkeypatch, tmp_path, capsys):
-        """ArcPredictor with empty models dict: error JSON on stdout."""
+    def test_no_models_loaded_returns_error_json(self, monkeypatch, tmp_path, capsys, predictor_error_envelope):
+        """ArcPredictor with empty models dict: a ModelError on stderr, exit 1."""
         (tmp_path / "placeholder.pkl").write_text("dummy")
         mock_pred = MagicMock()
         mock_pred.models = {}  # no models loaded
@@ -629,13 +640,15 @@ class TestRunPredictorMain:
             "--model-dir", str(tmp_path),
             "--telemetrydatajson", '{"cpu_usage": 0.5}',
         ])
-        with patch("Python.run_predictor.ArcPredictor", return_value=mock_pred):
-            predictor_module.main()
-        output = json.loads(capsys.readouterr().out)
-        assert "error" in output
+        # The real ArcPredictor on placeholder.pkl reports the same ModelError, so the row checks the patch applied.
+        with patch("Python.run_predictor.ArcPredictor", return_value=mock_pred) as predictor_class:
+            output = self._error_output(capsys, predictor_error_envelope, 1)
+        predictor_class.assert_called_once()
+        assert output.get("error") == "ModelError", output
 
-    def test_invalid_telemetrydatajson_returns_error_json(self, monkeypatch, tmp_path, capsys):
-        """Malformed JSON in --telemetrydatajson: error JSON on stdout."""
+    def test_invalid_telemetrydatajson_returns_error_json(self, monkeypatch, tmp_path, capsys,
+                                                          predictor_error_envelope):
+        """Malformed JSON in --telemetrydatajson: a ValidationError on stderr, exit 2."""
         (tmp_path / "model.pkl").write_text("dummy")
         monkeypatch.setattr(sys, "argv", [
             "run_predictor.py",
@@ -644,9 +657,48 @@ class TestRunPredictorMain:
             "--telemetrydatajson", "{invalid json!",
         ])
         with patch("Python.run_predictor.ArcPredictor", return_value=_mock_predictor()):
-            predictor_module.main()
-        output = json.loads(capsys.readouterr().out)
-        assert "error" in output
+            output = self._error_output(capsys, predictor_error_envelope, 2)
+        assert output.get("error") == "ValidationError", output
+
+    def test_telemetry_json_decode_error_exits_2(self, monkeypatch, tmp_path, capsys, predictor_error_envelope):
+        """A json.JSONDecodeError from the parser: a JSONParseError on stderr, exit 2.
+
+        parse_json_safely reports invalid JSON as InputValidationError, so this row reaches the branch through
+        the patch.
+        """
+        (tmp_path / "model.pkl").write_text("dummy")
+        monkeypatch.setattr(sys, "argv", [
+            "run_predictor.py",
+            "--server-name", "TEST-SERVER-01",
+            "--model-dir", str(tmp_path),
+            "--telemetrydatajson", '{"cpu_usage": 0.5}',
+        ])
+        decode_error = json.JSONDecodeError("Expecting value", "x", 0)
+        with patch("Python.run_predictor.ArcPredictor", return_value=_mock_predictor()), \
+                patch("Python.run_predictor.parse_json_safely", side_effect=decode_error) as parser:
+            output = self._error_output(capsys, predictor_error_envelope, 2)
+        parser.assert_called_once()
+        assert output.get("error") == "JSONParseError", output
+
+    @pytest.mark.parametrize("payload", [
+        json.dumps({f"k{i}": 0 for i in range(10001)}),
+        json.dumps({"cpu_usage": 0.5, "pad": "x" * (10 * 1024 * 1024)}),
+    ], ids=["keys", "size"])
+    def test_telemetry_over_input_limit_exits_2(self, payload, monkeypatch, tmp_path, capsys, predictor_error_envelope):
+        """A --telemetrydatajson over the key-count or size limit: a ValidationError on stderr, exit 2.
+
+        In-process, so the payload is not bound by a command-line length limit.
+        """
+        (tmp_path / "model.pkl").write_text("dummy")
+        monkeypatch.setattr(sys, "argv", [
+            "run_predictor.py",
+            "--server-name", "TEST-SERVER-01",
+            "--model-dir", str(tmp_path),
+            "--telemetrydatajson", payload,
+        ])
+        with patch("Python.run_predictor.ArcPredictor", return_value=_mock_predictor()):
+            output = self._error_output(capsys, predictor_error_envelope, 2)
+        assert output.get("error") == "ValidationError", output
 
     # ----- success paths -----
 
@@ -723,19 +775,20 @@ class TestRunPredictorMain:
         assert output.get("analysis_type") == "Full"
         assert "timestamp" in output
 
-    def test_predictor_exception_returns_error_json(self, monkeypatch, tmp_path, capsys):
-        """Unexpected predictor exception returns structured error JSON on stdout."""
+    def test_predictor_exception_returns_error_json(self, monkeypatch, tmp_path, capsys, predictor_error_envelope):
+        """Unexpected predictor exception: an InternalError on stderr, exit 1."""
         (tmp_path / "model.pkl").write_text("dummy")
         mock_pred = _mock_predictor()
         mock_pred.predict_health.side_effect = RuntimeError("predictor exploded")
         monkeypatch.setattr(sys, "argv", self._base_argv(tmp_path))
         with patch("Python.run_predictor.ArcPredictor", return_value=mock_pred):
-            predictor_module.main()  # must not raise
-        output = json.loads(capsys.readouterr().out)
-        assert "error" in output
+            output = self._error_output(capsys, predictor_error_envelope, 1)
+        assert output.get("error") == "InternalError", output
+        assert output["details"]["exception_type"] == "RuntimeError"
 
-    def test_detect_anomalies_exception_returns_error_json(self, monkeypatch, tmp_path, capsys):
-        """Exception in detect_anomalies handled gracefully."""
+    def test_detect_anomalies_exception_returns_error_json(self, monkeypatch, tmp_path, capsys,
+                                                           predictor_error_envelope):
+        """Exception in detect_anomalies: an InternalError on stderr, exit 1."""
         (tmp_path / "model.pkl").write_text("dummy")
         mock_pred = _mock_predictor()
         mock_pred.detect_anomalies.side_effect = ValueError("anomaly model error")
@@ -747,12 +800,13 @@ class TestRunPredictorMain:
             "--telemetrydatajson", '{"cpu_usage": 0.5}',
         ])
         with patch("Python.run_predictor.ArcPredictor", return_value=mock_pred):
-            predictor_module.main()
-        output = json.loads(capsys.readouterr().out)
-        assert "error" in output
+            output = self._error_output(capsys, predictor_error_envelope, 1)
+        assert output.get("error") == "InternalError", output
+        assert output["details"]["exception_type"] == "ValueError"
 
-    def test_telemetrydatajson_schema_fails_returns_error(self, monkeypatch, tmp_path, capsys):
-        """A JSON array for --telemetrydatajson fails schema validation (type: object) → error on stdout."""
+    def test_telemetrydatajson_schema_fails_returns_error(self, monkeypatch, tmp_path, capsys,
+                                                          predictor_error_envelope):
+        """A JSON array for --telemetrydatajson fails schema validation (type: object): a ValidationError on stderr, exit 2."""
         (tmp_path / "model.pkl").write_text("dummy")
         mock_pred = _mock_predictor()
         monkeypatch.setattr(sys, "argv", [
@@ -762,9 +816,8 @@ class TestRunPredictorMain:
             "--telemetrydatajson", "[1, 2, 3]",
         ])
         with patch("Python.run_predictor.ArcPredictor", return_value=mock_pred):
-            predictor_module.main()
-        output = json.loads(capsys.readouterr().out)
-        assert "error" in output
+            output = self._error_output(capsys, predictor_error_envelope, 2)
+        assert output.get("error") == "ValidationError", output
 
     # ----- unmocked runs on models trained by the test helper -----
 

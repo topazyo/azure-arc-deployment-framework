@@ -252,7 +252,7 @@ python run_predictor.py --server-name <name> --telemetrydatajson <json> [options
 }
 ```
 
-#### Error Response (stdout)
+#### Error Response (stderr)
 
 ```bash
 python run_predictor.py --server-name "server-001" --model-dir "missing" --telemetrydatajson '{"cpu_usage": 0.75}'
@@ -275,9 +275,9 @@ python run_predictor.py --server-name "server-001" --model-dir "missing" --telem
 
 | Code | Meaning |
 |------|---------|
-| 0 | Success (includes structured error with "error" field) |
-| 1 | Unhandled Python error (traceback on stderr) |
-| 2 | Argument parsing error (missing or unknown option, invalid choice), or a `cli_contracts.schema.json` that cannot be opened or parsed, or whose `telemetryDataInput` definition is missing or empty (JSON details on stderr) |
+| 0 | Success (the prediction JSON on stdout) |
+| 1 | A model directory that is missing or empty, a model directory from which no model loads, or an unexpected error during the prediction run, such as a `--model-dir` that names a file or a `--telemetrydatajson` nested deeply enough to exceed Python's recursion limit (JSON details on stderr); an error before that run, such as a failed import (traceback on stderr) |
+| 2 | Argument parsing error (missing or unknown option, invalid choice), an invalid `--server-name`, a `--telemetrydatajson` that is over the size, nesting or key-count limit, is not valid JSON, or fails its schema, or a `cli_contracts.schema.json` that cannot be opened or parsed, or whose `telemetryDataInput` definition is missing or empty (argument parsing errors print usage; the others write JSON details to stderr) |
 
 ### Examples
 

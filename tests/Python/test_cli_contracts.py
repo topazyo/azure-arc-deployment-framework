@@ -317,12 +317,32 @@ class TestRunPredictorContractOutputs:
         response = predictor_error_envelope(result.returncode, result.stdout, result.stderr)
         assert response.get('error') == 'ModelError', response
 
-    @pytest.mark.xfail(strict=True, raises=AssertionError,
-                       reason="AR-86: run_predictor exits 0 on a reported error; fixed in PR-61")
-    @pytest.mark.parametrize('case', ['missing-model-dir', 'invalid-json'])
-    def test_error_exit_code(self, case, tmp_path, trained_model_dir):
-        """Contract: an error run_predictor reports exits 1 or 2 (AR-78)."""
-        assert_error_exit(self.run_case(case, tmp_path, trained_model_dir))
+    @pytest.mark.parametrize('case, code, category', [
+        ('missing-model-dir', 1, 'ModelError'),
+        ('invalid-json', 2, 'ValidationError'),
+    ], ids=['missing-model-dir', 'invalid-json'])
+    def test_error_exit_code(self, case, code, category, tmp_path, trained_model_dir, predictor_error_envelope):
+        """Contract: an error run_predictor reports exits 1, or 2 for a validation error, with nothing on stdout (AR-78, AR-86).
+
+        The category check keeps an argparse exit 2 or a crash's exit 1 from passing for the reported error.
+        """
+        result = self.run_case(case, tmp_path, trained_model_dir)
+        assert result.returncode == code, result.stderr[-500:]
+        assert result.stdout == ''
+        response = predictor_error_envelope(result.returncode, result.stdout, result.stderr)
+        assert response.get('error') == category, response
+
+    def test_run_predictor_missing_model_dir_rc_nonzero_stderr(self, tmp_path, trained_model_dir):
+        """Contract: a missing model directory exits 1 with one ModelError JSON object on stderr and none on stdout (AR-86).
+
+        The model directory is checked before any model loads, so nothing else is written to stderr.
+        """
+        result = self.run_case('missing-model-dir', tmp_path, trained_model_dir)
+        assert result.returncode == 1, result.stderr[-500:]
+        assert result.stdout == ''
+        response = json.loads(result.stderr)
+        assert response['error'] == 'ModelError'
+        assert response['input_servername'] == 'test'
 
 
 class TestExitCodeContracts:
