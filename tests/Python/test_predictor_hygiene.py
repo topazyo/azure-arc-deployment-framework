@@ -1,0 +1,335 @@
+"""PR-82: ArcPredictor cache invalidation, non-finite feature values, stable learner alternatives.
+
+AR-98: the in-process model cache (keyed by realpath(model_dir)) keeps, per entry, a fingerprint of
+(artifact name, st_mtime_ns, st_size) for the nine artifacts load_models reads, taken before the loads.
+A later instance uses the entry only while the fingerprint is unchanged; otherwise the whole load body
+runs again, the AR-63 trust check included.
+AR-106: prepare_features turns a value whose float() is not finite into 0.0 and logs a warning.
+AR-107: ArcRemediationLearner.get_recommendation keeps at most two alternatives, deduplicated in
+confidence order, so the result does not depend on PYTHONHASHSEED.
+"""
+import logging
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import joblib
+import numpy as np
+import pytest
+
+from Python.predictive import predictor as predictor_module
+from Python.predictive.ArcRemediationLearner import ArcRemediationLearner
+from Python.predictive.predictor import ArcPredictor
+
+MODEL_TYPES = ("health_prediction", "anomaly_detection", "failure_prediction")
+SUFFIXES = ("model", "scaler", "feature_importance")
+SRC_DIR = Path(predictor_module.__file__).resolve().parents[2]
+REAL_LOAD = joblib.load
+TWO_SECONDS_NS = 2 * 10**9
+
+
+@pytest.fixture(autouse=True)
+def _isolate_cache():
+    ArcPredictor._model_cache.clear()
+    yield
+    ArcPredictor._model_cache.clear()
+
+
+@pytest.fixture
+def load_spy(monkeypatch):
+    """Counts predictor.joblib.load calls; optional hooks run before each real load."""
+    calls = []
+    hooks = []
+
+    def spy(path, *args, **kwargs):
+        calls.append(str(path))
+        for hook in hooks:
+            hook(str(path))
+        return REAL_LOAD(path, *args, **kwargs)
+
+    monkeypatch.setattr(predictor_module.joblib, "load", spy)
+    spy.calls = calls
+    spy.hooks = hooks
+    return spy
+
+
+def _artifact(d, model_type, suffix):
+    return os.path.join(str(d), f"{model_type}_{suffix}.pkl")
+
+
+def _write_small_artifacts(d, tag="v1"):
+    """Nine small pickles: load_models only needs objects, and a feature-importance dict."""
+    for model_type in MODEL_TYPES:
+        joblib.dump({"model": model_type, "tag": tag}, _artifact(d, model_type, "model"))
+        joblib.dump({"scaler": model_type, "tag": tag}, _artifact(d, model_type, "scaler"))
+        joblib.dump({"names": ["f1"], "importances": [1.0], "algorithm": tag},
+                    _artifact(d, model_type, "feature_importance"))
+
+
+def _rewrite_with_new_size_same_mtime(path, obj=None):
+    """Rewrite path (with obj, or its own object) at a different byte size; restore its st_mtime_ns."""
+    before = os.stat(path)
+    if obj is None:
+        obj = REAL_LOAD(path)
+    joblib.dump(obj, path, compress=3)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = os.stat(path)
+    assert after.st_size != before.st_size, "premise: the rewrite changes the size"
+    assert after.st_mtime_ns == before.st_mtime_ns, "premise: the mtime is restored"
+
+
+def _first_instance_loads_all(d, load_spy):
+    first = ArcPredictor(str(d))
+    assert len(load_spy.calls) == 9, "premise: the first instance loads all nine artifacts"
+    assert sorted(first.models) == sorted(MODEL_TYPES), first.model_load_errors
+    return first
+
+
+# --- AR-98: cache fingerprint ------------------------------------------------------------------
+
+
+def test_cache_reloads_after_artifacts_appear(tmp_path, trained_model_dir):
+    """Card Proof 1: an empty-directory entry does not hide artifacts saved later in the process."""
+    first = ArcPredictor(str(tmp_path))
+    assert first.models == {}, "premise: the directory starts empty"
+    for name in os.listdir(trained_model_dir):
+        shutil.copy2(os.path.join(trained_model_dir, name), tmp_path)
+    second = ArcPredictor(str(tmp_path))
+    assert sorted(second.models) == sorted(MODEL_TYPES), second.model_load_errors
+
+
+def test_unchanged_artifacts_are_served_from_cache(tmp_path, load_spy):
+    _write_small_artifacts(tmp_path)
+    first = _first_instance_loads_all(tmp_path, load_spy)
+    second = ArcPredictor(str(tmp_path))
+    assert len(load_spy.calls) == 9, "an unchanged directory must not be reloaded"
+    assert second.models == first.models
+
+
+@pytest.mark.parametrize("model_type", MODEL_TYPES)
+def test_cache_reloads_when_only_mtime_changes(tmp_path, load_spy, model_type):
+    _write_small_artifacts(tmp_path)
+    _first_instance_loads_all(tmp_path, load_spy)
+    path = _artifact(tmp_path, model_type, "scaler")
+    before = os.stat(path)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + TWO_SECONDS_NS))
+    after = os.stat(path)
+    assert after.st_size == before.st_size, "premise: the size is unchanged"
+    assert after.st_mtime_ns != before.st_mtime_ns, "premise: the mtime changed"
+    ArcPredictor(str(tmp_path))
+    assert len(load_spy.calls) > 9, f"a changed {model_type} scaler mtime must invalidate the cache entry"
+
+
+@pytest.mark.parametrize("suffix", SUFFIXES)
+def test_cache_reloads_when_only_size_changes(tmp_path, load_spy, suffix):
+    _write_small_artifacts(tmp_path)
+    _first_instance_loads_all(tmp_path, load_spy)
+    _rewrite_with_new_size_same_mtime(_artifact(tmp_path, "failure_prediction", suffix))
+    ArcPredictor(str(tmp_path))
+    assert len(load_spy.calls) > 9, f"a changed {suffix} size must invalidate the cache entry"
+
+
+def test_fingerprint_is_taken_before_artifacts_load(tmp_path, load_spy):
+    """A change to an already-loaded artifact during the loads is seen by the next instance."""
+    _write_small_artifacts(tmp_path)
+    early = _artifact(tmp_path, "health_prediction", "model")
+    fired = []
+
+    def rewrite_loaded_artifact_once(path):
+        if not fired and os.path.basename(path).startswith("failure_prediction_"):
+            fired.append(path)
+            _rewrite_with_new_size_same_mtime(early, {"model": "health_prediction", "tag": "v2"})
+
+    load_spy.hooks.append(rewrite_loaded_artifact_once)
+    first = ArcPredictor(str(tmp_path))
+    load_spy.hooks.clear()
+    assert len(fired) == 1, "premise: the rewrite ran once, during the first instance's loads"
+    assert first.models["health_prediction"]["tag"] == "v1", "premise: the first instance loaded v1"
+    second = ArcPredictor(str(tmp_path))
+    assert second.models["health_prediction"]["tag"] == "v2"
+
+
+def test_reload_reruns_model_dir_trust_check(tmp_path, monkeypatch, load_spy):
+    _write_small_artifacts(tmp_path)
+    _first_instance_loads_all(tmp_path, load_spy)
+    _rewrite_with_new_size_same_mtime(_artifact(tmp_path, "health_prediction", "model"))
+    calls = []
+
+    def planted_refusal(self, artifact_paths):
+        calls.append(list(artifact_paths))
+        return "planted refusal"
+
+    monkeypatch.setattr(ArcPredictor, "_model_dir_trust_problem", planted_refusal)
+    second = ArcPredictor(str(tmp_path))
+    assert len(calls) == 1, "the reload must run the trust check once"
+    assert second.models == {}
+    for model_type in MODEL_TYPES:
+        assert second.model_load_errors[model_type].startswith("Refused to load model artifacts")
+
+
+def test_empty_model_dir_stays_a_cache_hit(tmp_path, load_spy):
+    ArcPredictor(str(tmp_path))
+    assert len(load_spy.calls) == 3, "premise: the first instance tried each model file (FileNotFoundError)"
+    ArcPredictor(str(tmp_path))
+    assert len(load_spy.calls) == 3, "an unchanged empty directory must stay a cache hit"
+
+
+def test_unstattable_artifact_does_not_raise(tmp_path, monkeypatch):
+    """The fingerprint step records a stat error instead of raising (the loads open files themselves)."""
+    _write_small_artifacts(tmp_path)
+    monkeypatch.setattr(ArcPredictor, "_model_dir_trust_problem", lambda self, paths: None)
+    denied = os.path.realpath(_artifact(tmp_path, "anomaly_detection", "scaler"))
+    real_stat = os.stat
+    raised = []
+
+    def stat_denying_one(path, *args, **kwargs):
+        if os.path.realpath(os.fspath(path)) == denied:
+            raised.append(path)
+            raise PermissionError(13, "Permission denied", os.fspath(path))
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(predictor_module.os, "stat", stat_denying_one)
+    predictor = ArcPredictor(str(tmp_path))
+    assert raised, "the fingerprint must have stat'ed the denied artifact"
+    assert sorted(predictor.models) == sorted(MODEL_TYPES)
+
+
+def test_cache_key_is_realpath_of_noncanonical_spelling(tmp_path, load_spy):
+    model_dir = tmp_path / "models"
+    model_dir.mkdir()
+    _write_small_artifacts(model_dir)
+    canonical = os.path.realpath(str(model_dir))
+    other_spelling = os.path.join(str(model_dir), "..", "models")
+    assert other_spelling != canonical, "premise: the second spelling is not the realpath"
+    _first_instance_loads_all(canonical, load_spy)
+    second = ArcPredictor(other_spelling)
+    assert canonical in ArcPredictor._model_cache
+    assert other_spelling not in ArcPredictor._model_cache
+    assert len(load_spy.calls) == 9, "the second spelling of the same directory must be a cache hit"
+    assert sorted(second.models) == sorted(MODEL_TYPES)
+
+
+def test_cache_reloads_after_artifact_is_removed(tmp_path, load_spy):
+    _write_small_artifacts(tmp_path)
+    _first_instance_loads_all(tmp_path, load_spy)
+    os.remove(_artifact(tmp_path, "failure_prediction", "model"))
+    second = ArcPredictor(str(tmp_path))
+    assert "failure_prediction" not in second.models
+    assert "failure_prediction" in second.model_load_errors
+
+
+# --- AR-106: non-finite feature values -----------------------------------------------------------
+
+
+def _bare_predictor():
+    p = ArcPredictor.__new__(ArcPredictor)
+    p.logger = logging.getLogger("pr82.prepare_features")
+    p.feature_info = {"m": {"ordered_features": ["f"]}}
+    return p
+
+
+NON_FINITE = {"nan": "nan", "inf": "inf", "-inf": "-inf", "Infinity": "Infinity", "1e999": "1e999",
+              "float_inf": float("inf"), "numpy_neg_inf": np.float64("-inf")}
+FINITE = {"1.5": ("1.5", 1.5), "int_2": (2, 2.0), "1e308": ("1e308", 1e308), "-3": (-3, -3.0),
+          "-0.5": ("-0.5", -0.5)}
+
+
+@pytest.mark.parametrize("value", list(NON_FINITE.values()), ids=list(NON_FINITE))
+def test_prepare_features_non_finite_values_default_to_zero(value):
+    assert _bare_predictor().prepare_features({"f": value}, "m").tolist() == [[0.0]]
+
+
+@pytest.mark.parametrize("value,expected", list(FINITE.values()), ids=list(FINITE))
+def test_prepare_features_keeps_finite_values(value, expected):
+    assert _bare_predictor().prepare_features({"f": value}, "m").tolist() == [[expected]]
+
+
+def test_prepare_features_warns_on_non_finite_value(caplog):
+    with caplog.at_level(logging.WARNING, logger="pr82.prepare_features"):
+        out = _bare_predictor().prepare_features({"f": "inf"}, "m")
+    assert out.tolist() == [[0.0]]
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("'f'" in m and "not finite" in m for m in warnings), warnings
+
+
+# --- AR-107: learner alternatives ----------------------------------------------------------------
+
+_CHILD = """
+import importlib, logging, sys
+sys.path.insert(0, sys.argv[1])
+logging.disable(logging.CRITICAL)
+module = importlib.import_module('Python.predictive.ArcRemediationLearner')
+learner = module.ArcRemediationLearner({'success_pattern_threshold': 0.8, 'success_pattern_min_attempts': 5})
+for action, rate in (('A1', .99), ('A2', .95), ('A3', .9), ('A4', .85)):
+    learner.success_patterns[('E', action)] = {'success_rate': rate, 'total_attempts': 5}
+print(module.__file__)
+print(learner.get_recommendation({'error_type': 'E'})['alternative_actions'])
+"""
+
+
+def _learner(patterns):
+    learner = ArcRemediationLearner({"success_pattern_threshold": 0.8, "success_pattern_min_attempts": 5})
+    for action, rate in patterns:
+        learner.success_patterns[("E", action)] = {"success_rate": rate, "total_attempts": 5}
+    return learner
+
+
+class _StubPredictor:
+    def __init__(self, action, probability):
+        self.action, self.probability, self.calls = action, probability, []
+
+    def predict_failures(self, context):
+        self.calls.append(context)
+        return {"prediction": {"failure_probability": self.probability}, "recommended_action": self.action,
+                "risk_level": "High", "feature_impacts": {}}
+
+
+def _recommend_with_stub(patterns, stub, caplog):
+    learner = _learner(patterns)
+    learner.predictor = stub
+    with caplog.at_level(logging.ERROR):
+        rec = learner.get_recommendation({"error_type": "E"})
+    assert len(stub.calls) == 1, "the stub predictor must have been asked"
+    assert not [r for r in caplog.records if "Error calling ArcPredictor" in r.getMessage()]
+    return rec
+
+
+def test_alternatives_stable_across_hash_seeds():
+    """Card Proof 3: the same patterns give the same alternatives under PYTHONHASHSEED 1-5."""
+    results = {}
+    for seed in ("1", "2", "3", "4", "5"):
+        env = dict(os.environ, PYTHONHASHSEED=seed)
+        done = subprocess.run([sys.executable, "-c", _CHILD, str(SRC_DIR)], env=env,
+                              capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, done.stderr
+        module_file, alternatives = done.stdout.strip().splitlines()
+        assert Path(module_file).resolve().is_relative_to(SRC_DIR), module_file
+        results[seed] = alternatives
+    assert set(results.values()) == {"['A2', 'A3']"}, results
+
+
+def test_alternatives_follow_confidence_order():
+    rec = _learner([("Zeta", .99), ("Mid", .95), ("Alpha", .9), ("Beta", .85)]).get_recommendation(
+        {"error_type": "E"})
+    assert rec["recommended_action"] == "Zeta", "premise: the highest rate is the top recommendation"
+    assert rec["alternative_actions"] == ["Mid", "Alpha"]
+
+
+def test_alternatives_deduplicated_keeping_first(caplog):
+    rec = _recommend_with_stub([("A1", .99), ("A2", .95), ("A3", .9)], _StubPredictor("A2", 0.92), caplog)
+    assert rec["recommended_action"] == "A1"
+    assert rec["alternative_actions"] == ["A2", "A3"]
+
+
+def test_alternatives_dedupe_keeps_first_of_separated_duplicates(caplog):
+    rec = _recommend_with_stub([("A1", .99), ("Y", .96), ("X", .95)], _StubPredictor("X", 0.97), caplog)
+    assert rec["recommended_action"] == "A1"
+    assert rec["alternative_actions"] == ["X", "Y"]
+
+
+def test_alternatives_include_predictor_action(caplog):
+    """Positive control for the stub rows: a fresh predictor action reaches the alternatives."""
+    rec = _recommend_with_stub([("A1", .99), ("A2", .9)], _StubPredictor("Fresh", 0.95), caplog)
+    assert rec["alternative_actions"] == ["Fresh", "A2"]

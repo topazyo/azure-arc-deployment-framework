@@ -284,8 +284,9 @@ class ArcRemediationLearner:
             'recommended_action': top_rec['recommended_action'],
             'confidence_score': top_rec['confidence_score'],
             'source': top_rec['source'],
-            # Max 2 unique alternatives
-            'alternative_actions': list(set(alternatives))[:2],
+            # Max 2 unique alternatives, first occurrence in confidence order (AR-107: set()
+            # order changed with PYTHONHASHSEED)
+            'alternative_actions': list(dict.fromkeys(alternatives))[:2],
             'supporting_evidence': top_rec.get('supporting_evidence', {})
         }
 
