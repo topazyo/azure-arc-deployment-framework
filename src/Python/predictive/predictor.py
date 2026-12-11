@@ -1,4 +1,5 @@
 import os
+import stat
 import numpy as np
 import pandas as pd
 import joblib
@@ -6,6 +7,17 @@ from typing import Dict, List, Any, Optional
 from datetime import datetime
 from sklearn.preprocessing import StandardScaler
 from ..common.logging_config import get_logger
+
+
+def _stat_problem(path: str, st: os.stat_result, allowed_owners: set) -> Optional[str]:
+    """Why another local user could replace the file at path, or None (AR-63)."""
+    if st.st_uid not in allowed_owners:
+        return f"{path} is owned by uid {st.st_uid}, not by this process or root"
+    if st.st_mode & stat.S_IWGRP:
+        return f"{path} is group-writable"
+    if st.st_mode & stat.S_IWOTH:
+        return f"{path} is world-writable"
+    return None
 
 
 class ArcPredictor:
@@ -50,6 +62,16 @@ class ArcPredictor:
             'anomaly_detection',
             'failure_prediction']
 
+        # AR-63: joblib.load runs pickle, which executes code, so check every artifact
+        # path before the first load and refuse the whole directory on any problem.
+        refusal = self._model_dir_trust_problem([
+            f"{self.model_dir}/{model_type}_{suffix}.pkl"
+            for model_type in model_types
+            for suffix in ('model', 'scaler', 'feature_importance')
+        ])
+        if refusal is not None:
+            self.logger.error(f"Refusing to load model artifacts from {self.model_dir}: {refusal}")
+
         for model_type in model_types:
             model_path = f"{self.model_dir}/{model_type}_model.pkl"
             scaler_path = f"{self.model_dir}/{model_type}_scaler.pkl"
@@ -82,6 +104,14 @@ class ArcPredictor:
             # Always initialize feature_info for the type so downstream code
             # can be defensive.
             self.feature_info[model_type] = {}
+
+            if refusal is not None:
+                self.model_load_errors[model_type] = (
+                    f"Refused to load model artifacts from {self.model_dir}: {refusal}")
+                self.feature_info[model_type]['ordered_features'] = []
+                self.feature_info[model_type]['importances_map'] = None
+                self.feature_info[model_type]['algorithm'] = 'Unknown'
+                continue  # refused: nothing is unpickled
 
             try:
                 self.models[model_type] = joblib.load(model_path)
@@ -162,6 +192,44 @@ class ArcPredictor:
             'feature_info': dict(self.feature_info),
             'model_load_errors': dict(self.model_load_errors),
         }
+
+    def _model_dir_trust_problem(self, artifact_paths: List[str]) -> Optional[str]:
+        """Why the model directory must not be unpickled from, or None (AR-63).
+
+        Refuses, on POSIX, a directory or artifact that is group- or world-writable or owned
+        by a uid other than this process (os.getuid) or root, and an artifact symlink that
+        resolves outside the directory. Mode and owner come from os.stat (it follows
+        symlinks); containment comes from os.lstat and realpath. A missing directory or
+        artifact is not a refusal: the per-type FileNotFoundError path reports it.
+
+        Not applied on Windows, where these mode bits carry no ACL meaning: the PowerShell
+        wrappers check the directory ACL (PR-66), and a direct CLI call on Windows has no
+        check (AD-8).
+        """
+        if os.name != 'posix':
+            return None
+        allowed_owners = {os.getuid(), 0}
+        real_dir = os.path.realpath(self.model_dir)
+        try:
+            problem = _stat_problem(real_dir, os.stat(real_dir), allowed_owners)
+        except FileNotFoundError:
+            return None  # missing directory: the per-type load reports it
+        if problem is not None:
+            return problem
+        for path in artifact_paths:
+            try:
+                is_link = stat.S_ISLNK(os.lstat(path).st_mode)
+                if is_link:
+                    target = os.path.realpath(path)
+                    if os.path.commonpath([target, real_dir]) != real_dir:
+                        return (f"{path} is a symlink that resolves outside the model "
+                                f"directory ({target})")
+                problem = _stat_problem(path, os.stat(path), allowed_owners)
+            except FileNotFoundError:
+                continue  # missing artifact: the per-type load reports it
+            if problem is not None:
+                return problem
+        return None
 
     def _ensure_model_loaded(
             self, model_type: str) -> Optional[Dict[str, Any]]:
