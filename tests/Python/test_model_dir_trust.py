@@ -129,7 +129,8 @@ def _fake_owner_stat(monkeypatch, uid_for):
 
 @pytest.fixture
 def real_uid():
-    # Rows fake the owner or the process uid as real_uid + 1, which is never 0 (root).
+    # Owner rows fake another uid as real_uid + 1, which is never 0 (root), so they hold
+    # under root too; the effective-uid row needs a non-root owner and skips under root.
     return os.geteuid()
 
 
@@ -182,6 +183,8 @@ def test_model_dir_owned_by_another_user_is_refused(tmp_path, monkeypatch, real_
 def test_owner_is_compared_with_effective_uid(tmp_path, monkeypatch, real_uid):
     # A setuid or capability wrapper acts as another uid than the one that started it:
     # files owned by the real (invoking) uid must not be trusted by the effective uid.
+    if real_uid == 0:
+        pytest.skip("root-owned files are trusted by design; this row needs a non-root owner")
     d = _model_dir(tmp_path)
     assert os.stat(str(d)).st_uid == real_uid, "premise: the model directory is ours"
     geteuid_calls = []
