@@ -34,7 +34,9 @@ CHECKED_DOCS: dict[str, tuple[str, ...]] = {
     "docs/CLI-Reference.md": ("C1", "C2", "C3", "C4", "C5", "C6"),
     "docs/Usage.md": ("C1", "C2", "C3", "C4", "C5", "C6"),
     "README.md": ("C1", "C2", "C3", "C4", "C5", "C6"),
+    "docs/runbooks/Operations-Runbook.md": ("C1", "C2", "C3", "C4", "C5", "C6"),
 }
+RUNBOOK = "docs/runbooks/Operations-Runbook.md"
 
 VERB_NOUN = r"[A-Z][A-Za-z]*-[A-Z]\w*"
 CLI_SCRIPTS = ("invoke_ai_engine.py", "run_predictor.py")
@@ -649,3 +651,12 @@ def test_enrolment_mistakes_raise() -> None:
 
 def test_checked_docs() -> None:
     assert problems_in(CHECKED_DOCS) == []
+
+
+def test_runbook_is_enrolled_with_its_rules() -> None:
+    assert CHECKED_DOCS[RUNBOOK] == ("C1", "C2", "C3", "C4", "C5", "C6")
+
+
+def test_runbook_dry_run_passes_whatif() -> None:
+    # No rule checks that a switch binds; the preview block operators copy must keep -WhatIf on the call.
+    assert "\nInitialize-ArcDeployment @params -WhatIf\n" in (REPO_ROOT / RUNBOOK).read_text(encoding="utf-8")

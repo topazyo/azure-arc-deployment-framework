@@ -25,6 +25,9 @@
     },
     "docs/Usage.md": {
       "Test-ConfigurationDrift": "not exported (AR-20); the Usage.md drift section is left to PR-101 (fix/docs-drift-check), which removes this entry once it fixes that section"
+    },
+    "docs/runbooks/Operations-Runbook.md": {
+      "Test-ConfigurationDrift": "not exported (AR-20); the runbook drift sections are left to PR-101 (fix/docs-drift-check), which removes this entry once it fixes them"
     }
   },
   "paths": {
