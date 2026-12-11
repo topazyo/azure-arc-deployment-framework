@@ -8,6 +8,9 @@ from datetime import datetime
 from sklearn.preprocessing import StandardScaler
 from ..common.logging_config import get_logger
 
+# Every file load_models unpickles per model type; the trust check covers exactly these.
+_ARTIFACT_SUFFIXES = ('model', 'scaler', 'feature_importance')
+
 
 def _stat_problem(path: str, st: os.stat_result, allowed_owners: set) -> Optional[str]:
     """Why another local user could replace the file at path, or None (AR-63)."""
@@ -65,16 +68,16 @@ class ArcPredictor:
         # AR-63: joblib.load runs pickle, which executes code, so check every artifact
         # path before the first load and refuse the whole directory on any problem.
         refusal = self._model_dir_trust_problem([
-            f"{self.model_dir}/{model_type}_{suffix}.pkl"
+            self._artifact_path(model_type, suffix)
             for model_type in model_types
-            for suffix in ('model', 'scaler', 'feature_importance')
+            for suffix in _ARTIFACT_SUFFIXES
         ])
         if refusal is not None:
             self.logger.error(f"Refusing to load model artifacts from {self.model_dir}: {refusal}")
 
         for model_type in model_types:
-            model_path = f"{self.model_dir}/{model_type}_model.pkl"
-            scaler_path = f"{self.model_dir}/{model_type}_scaler.pkl"
+            model_path = self._artifact_path(model_type, 'model')
+            scaler_path = self._artifact_path(model_type, 'scaler')
             # Path for feature info (assuming ArcModelTrainer saves it this way)
             # Step 7 (ArcModelTrainer) saved 'feature_importance' which was a dict:
             # {'names': [...], 'importances': [...]}
@@ -99,7 +102,7 @@ class ArcPredictor:
             #   'importances': model.feature_importances_.tolist()
             # }
             # So we load this dict.
-            feature_info_path = f"{self.model_dir}/{model_type}_feature_importance.pkl"
+            feature_info_path = self._artifact_path(model_type, 'feature_importance')
 
             # Always initialize feature_info for the type so downstream code
             # can be defensive.
@@ -193,14 +196,19 @@ class ArcPredictor:
             'model_load_errors': dict(self.model_load_errors),
         }
 
+    def _artifact_path(self, model_type: str, suffix: str) -> str:
+        """Path of one artifact; the trust check and the loads both build paths here."""
+        return f"{self.model_dir}/{model_type}_{suffix}.pkl"
+
     def _model_dir_trust_problem(self, artifact_paths: List[str]) -> Optional[str]:
         """Why the model directory must not be unpickled from, or None (AR-63).
 
         Refuses, on POSIX, a directory or artifact that is group- or world-writable or owned
-        by a uid other than this process (os.getuid) or root, and an artifact symlink that
-        resolves outside the directory. Mode and owner come from os.stat (it follows
-        symlinks); containment comes from os.lstat and realpath. A missing directory or
-        artifact is not a refusal: the per-type FileNotFoundError path reports it.
+        by a uid other than the one this process acts as (os.geteuid) or root, and an
+        artifact symlink that resolves outside the directory. Mode and owner come from
+        os.stat (it follows symlinks); containment comes from os.lstat and realpath. A
+        missing directory or artifact is not a refusal: the per-type FileNotFoundError
+        path reports it.
 
         Not applied on Windows, where these mode bits carry no ACL meaning: the PowerShell
         wrappers check the directory ACL (PR-66), and a direct CLI call on Windows has no
@@ -208,7 +216,7 @@ class ArcPredictor:
         """
         if os.name != 'posix':
             return None
-        allowed_owners = {os.getuid(), 0}
+        allowed_owners = {os.geteuid(), 0}
         real_dir = os.path.realpath(self.model_dir)
         try:
             problem = _stat_problem(real_dir, os.stat(real_dir), allowed_owners)

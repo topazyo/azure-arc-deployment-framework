@@ -1,8 +1,8 @@
 """PR-67 (AR-63): ArcPredictor refuses to unpickle models from an untrusted directory.
 
 joblib.load runs pickle, which executes code. On POSIX, ArcPredictor must refuse a model
-directory or artifact that is group- or world-writable, owned by a uid other than the
-process (os.getuid) or root, or an artifact symlink that resolves outside the model
+directory or artifact that is group- or world-writable, owned by a uid other than the one
+the process acts as (os.geteuid) or root, or an artifact symlink that resolves outside the model
 directory. The refusal is recorded in model_load_errors and nothing is unpickled.
 
 Every artifact here is a canary pickle: unpickling it calls _canary_hit, which records a
@@ -128,10 +128,9 @@ def _fake_owner_stat(monkeypatch, uid_for):
 
 
 @pytest.fixture
-def not_root():
-    uid = os.getuid()
-    assert uid != 0, "premise: owner rows need a non-root process (root owns everything it may load)"
-    return uid
+def real_uid():
+    # Rows fake the owner or the process uid as real_uid + 1, which is never 0 (root).
+    return os.geteuid()
 
 
 @POSIX_ONLY
@@ -170,41 +169,60 @@ def test_world_writable_artifact_is_refused(tmp_path):
 
 
 @POSIX_ONLY
-def test_model_dir_owned_by_another_user_is_refused(tmp_path, monkeypatch, not_root):
+def test_model_dir_owned_by_another_user_is_refused(tmp_path, monkeypatch, real_uid):
     d = _model_dir(tmp_path)
     real_dir = os.path.realpath(str(d))
-    calls = _fake_owner_stat(monkeypatch, lambda path: not_root + 1 if path == real_dir else None)
+    calls = _fake_owner_stat(monkeypatch, lambda path: real_uid + 1 if path == real_dir else None)
     p = ArcPredictor(model_dir=str(d))
     assert real_dir in calls, "the wrapped os.stat was never asked about the model directory"
-    _assert_refused(p, f"{real_dir} is owned by uid {not_root + 1}")
+    _assert_refused(p, f"{real_dir} is owned by uid {real_uid + 1}")
 
 
 @POSIX_ONLY
-def test_artifact_owned_by_another_user_is_refused(tmp_path, monkeypatch, not_root):
+def test_owner_is_compared_with_effective_uid(tmp_path, monkeypatch, real_uid):
+    # A setuid or capability wrapper acts as another uid than the one that started it:
+    # files owned by the real (invoking) uid must not be trusted by the effective uid.
+    d = _model_dir(tmp_path)
+    assert os.stat(str(d)).st_uid == real_uid, "premise: the model directory is ours"
+    geteuid_calls = []
+
+    def fake_geteuid():
+        geteuid_calls.append(True)
+        return real_uid + 1
+
+    monkeypatch.setattr(predictor_module.os, "geteuid", fake_geteuid)
+    monkeypatch.setattr(predictor_module.os, "getuid", lambda: real_uid)
+    p = ArcPredictor(model_dir=str(d))
+    assert geteuid_calls, "the check never asked for the effective uid"
+    _assert_refused(p, f"is owned by uid {real_uid}")
+
+
+@POSIX_ONLY
+def test_artifact_owned_by_another_user_is_refused(tmp_path, monkeypatch, real_uid):
     d = _model_dir(tmp_path)
     target = os.path.realpath(str(d / "anomaly_detection_model.pkl"))
-    calls = _fake_owner_stat(monkeypatch, lambda path: not_root + 1 if path == target else None)
+    calls = _fake_owner_stat(monkeypatch, lambda path: real_uid + 1 if path == target else None)
     p = ArcPredictor(model_dir=str(d))
     assert target in calls, "the wrapped os.stat was never asked about the artifact"
-    _assert_refused(p, f"anomaly_detection_model.pkl is owned by uid {not_root + 1}")
+    _assert_refused(p, f"anomaly_detection_model.pkl is owned by uid {real_uid + 1}")
 
 
 @POSIX_ONLY
-def test_root_owned_artifacts_are_accepted(tmp_path, monkeypatch, not_root):
+def test_root_owned_artifacts_are_accepted(tmp_path, monkeypatch, real_uid):
     d = _model_dir(tmp_path)
     under = os.path.realpath(str(d))
-    getuid_calls = []
+    geteuid_calls = []
 
-    def fake_getuid():
-        getuid_calls.append(True)
-        return not_root + 1
+    def fake_geteuid():
+        geteuid_calls.append(True)
+        return real_uid + 1
 
-    monkeypatch.setattr(predictor_module.os, "getuid", fake_getuid)
+    monkeypatch.setattr(predictor_module.os, "geteuid", fake_geteuid)
     calls = _fake_owner_stat(
         monkeypatch, lambda path: 0 if path == under or path.startswith(under + os.sep) else None
     )
     p = ArcPredictor(model_dir=str(d))
-    assert getuid_calls, "the check never asked for the process uid"
+    assert geteuid_calls, "the check never asked for the effective uid"
     assert under in calls
     assert {os.path.join(under, a) for a in ARTIFACTS} <= set(calls)
     _assert_not_refused(p)
@@ -301,8 +319,10 @@ def test_trained_fixture_dir_is_not_group_or_world_writable(trained_model_dir):
     # umask that leaves the group or world write bit (e.g. 002), ArcModelTrainer's output
     # is refused by design, and those rows would fail for that reason.
     mode = stat.S_IMODE(os.stat(str(trained_model_dir)).st_mode)
+    old_umask = os.umask(0)
+    os.umask(old_umask)
     assert mode & 0o022 == 0, (
-        f"trained_model_dir is {oct(mode)} under umask {oct(os.umask(os.umask(0)))}; "
+        f"trained_model_dir is {oct(mode)} under umask {oct(old_umask)}; "
         "ArcPredictor refuses group- or world-writable model directories (PR-67)"
     )
 
