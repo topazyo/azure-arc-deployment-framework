@@ -16,10 +16,10 @@ This runbook is the operator-facing entry point for common deployment, validatio
 |-----------------|-----------------|
 | Environment prerequisites | `README.md`, `docs/Installation.md`, `docs/Configuration.md` |
 | Deployment workflow | `docs/Usage.md`, `README.md` |
-| Validation workflow | `README.md`, `docs/Validation-Fixtures.md`, `VIBE/audit/VIBE_QUALITY_GATES_CI.md` |
+| Validation workflow | `README.md`, `docs/Validation-Fixtures.md`, `.github/workflows/ci.yml`, `.github/workflows/security.yml` |
 | Troubleshooting workflow | `docs/Usage.md`, `docs/CLI-Reference.md`, `docs/AI-Components.md` |
-| Monitoring and coverage verification | `README.md`, `docs/Performance-Baselines.md`, `VIBE/audit/VIBE_REGRESSION_DETECTION.md`, `/memories/repo/coverage-notes.md` |
-| Known caveats | `VIBE/audit/VIBE_PROGRESS_REPORTS/week_of_2026-03-16_kickoff.md`, `VIBE/audit/VIBE_IMPLEMENTATION_BASELINE.md` |
+| Monitoring and coverage verification | `README.md`, `docs/Performance-Baselines.md` |
+| Known caveats | `README.md`, `CONTRIBUTING.md` |
 
 ## 1. Environment Prerequisites
 
@@ -47,7 +47,7 @@ Install-Module -Name Az.Accounts -Force
 Install-Module -Name Az.Resources -Force
 Install-Module -Name Az.ConnectedMachine -Force
 Install-Module -Name Az.Monitor -Force
-Import-Module src/PowerShell/AzureArcFramework.psd1
+Import-Module src/Powershell/AzureArcFramework.psd1
 Connect-AzAccount
 ```
 
@@ -102,20 +102,23 @@ Maintainer notes:
 Use `Initialize-ArcDeployment` to validate the Azure context and ensure the target resource group exists.
 
 ```powershell
-Initialize-ArcDeployment \
-	-SubscriptionId "<subscription-id>" \
-	-ResourceGroupName "<arc-resource-group>" \
-	-Location "eastus" \
-	-Tags @{ Project = "Arc"; Environment = "Prod" } \
-	-WhatIf
+$params = @{
+    SubscriptionId    = "<subscription-id>"
+    ResourceGroupName = "<arc-resource-group>"
+    Location          = "eastus"
+    Tags              = @{ Project = "Arc"; Environment = "Prod" }
+}
+Initialize-ArcDeployment @params -WhatIf
 ```
 
 ```powershell
-Initialize-ArcDeployment \
-	-SubscriptionId "<subscription-id>" \
-	-ResourceGroupName "<arc-resource-group>" \
-	-Location "eastus" \
-	-Tags @{ Project = "Arc"; Environment = "Prod" }
+$params = @{
+    SubscriptionId    = "<subscription-id>"
+    ResourceGroupName = "<arc-resource-group>"
+    Location          = "eastus"
+    Tags              = @{ Project = "Arc"; Environment = "Prod" }
+}
+Initialize-ArcDeployment @params
 ```
 
 Operational notes:
@@ -129,14 +132,16 @@ Operational notes:
 Use `New-ArcDeployment` to generate the `azcmagent connect` command string for the target server.
 
 ```powershell
-$deployment = New-ArcDeployment \
-	-ServerName "SERVER01" \
-	-ResourceGroupName "<arc-resource-group>" \
-	-SubscriptionId "<subscription-id>" \
-	-Location "eastus" \
-	-TenantId "<tenant-id>" \
-	-CorrelationId ([guid]::NewGuid().Guid) \
-	-Tags @{ Role = "FileServer"; Environment = "Prod" }
+$params = @{
+    ServerName        = "SERVER01"
+    ResourceGroupName = "<arc-resource-group>"
+    SubscriptionId    = "<subscription-id>"
+    Location          = "eastus"
+    TenantId          = "<tenant-id>"
+    CorrelationId     = ([guid]::NewGuid().Guid)
+    Tags              = @{ Role = "FileServer"; Environment = "Prod" }
+}
+$deployment = New-ArcDeployment @params
 
 $deployment.OnboardingCommand
 ```
@@ -167,7 +172,7 @@ Execution checklist:
 - Save the generated correlation ID when one is provided
 - Capture deployment logs
 - Confirm the Arc resource appears in the expected resource group
-- Record the exact onboarding command variant that was executed
+- Record the generated onboarding command, with its placeholder, and which variant (proxy or service principal) was executed; never record the edited command
 - Record whether `-WhatIf` was run before the live execution
 
 ### Deployment success criteria
@@ -185,8 +190,8 @@ Treat deployment as complete only when all of the following are true:
 
 - Python tests: `python -m pytest tests/Python`
 - Python lint: `python -m flake8 src/Python`
-- PowerShell tests: `pwsh -Command "Invoke-Pester -Path ./tests/PowerShell -CI"`
-- PowerShell lint: `pwsh -Command "Invoke-ScriptAnalyzer -Path ./src/PowerShell -Recurse"`
+- PowerShell tests: `pwsh -Command "Invoke-Pester -Path ./tests/Powershell -CI"`
+- PowerShell lint: `pwsh -Command "Invoke-ScriptAnalyzer -Path ./src/Powershell -Recurse"`
 
 ### Configuration and fixture validation
 
@@ -203,18 +208,18 @@ Recommended validation order:
 
 ### CI gate expectations
 
-The authoritative merge gates are documented in `VIBE/audit/VIBE_QUALITY_GATES_CI.md`. Local hooks are advisory until the remaining pre-commit debt items are fixed.
+CI defines its gates in `.github/workflows/ci.yml` (flake8 and pytest in the Python job, PSScriptAnalyzer and Pester in the PowerShell job, and the installer smoke test) and in `.github/workflows/security.yml` (the gitleaks secret scan). Local hooks are advisory until the remaining pre-commit debt items are fixed.
 
 ### Fresh-shell local verification recipe
 
 Use these commands when you need artifact-backed local verification that is less likely to be contaminated by interactive shell state.
 
 ```powershell
-pwsh -NoProfile -Command "Import-Module PSScriptAnalyzer; Invoke-ScriptAnalyzer -Path ./src/PowerShell -Recurse"
+pwsh -NoProfile -Command "Import-Module PSScriptAnalyzer; Invoke-ScriptAnalyzer -Path ./src/Powershell -Recurse"
 ```
 
 ```powershell
-pwsh -NoProfile -Command "function global:Read-Host { param([string]`$Prompt) 'n' }; Invoke-Pester -Path ./tests/PowerShell -CI"
+pwsh -NoProfile -Command "function global:Read-Host { param([string]`$Prompt) 'n' }; Invoke-Pester -Path ./tests/Powershell -CI"
 ```
 
 ```powershell
@@ -237,13 +242,15 @@ Test-ConfigurationDrift -BaselinePath 'C:\baselines\arc-drift.json' -LogPath '.\
 ```
 
 ```powershell
-Start-AIRemediationWorkflow \
-	-InputData (Get-Content '.\tests\Powershell\fixtures\diagnostics_pattern_sample.json' | ConvertFrom-Json) \
-	-RemediationMode Automatic \
-	-IssuePatternDefinitionsPath '.\tests\Powershell\fixtures\issue_patterns_sample.json' \
-	-RemediationRulesPath '.\tests\Powershell\fixtures\remediation_rules_sample.json' \
-	-ValidationRulesPath '.\tests\Powershell\fixtures\validation_rules_sample.json' \
-	-LogPath '.\Logs\remediation.log'
+$params = @{
+    InputData                   = (Get-Content '.\tests\Powershell\fixtures\diagnostics_pattern_sample.json' | ConvertFrom-Json)
+    RemediationMode             = 'Automatic'
+    IssuePatternDefinitionsPath = '.\tests\Powershell\fixtures\issue_patterns_sample.json'
+    RemediationRulesPath        = '.\tests\Powershell\fixtures\remediation_rules_sample.json'
+    ValidationRulesPath         = '.\tests\Powershell\fixtures\validation_rules_sample.json'
+    LogPath                     = '.\Logs\remediation.log'
+}
+Start-AIRemediationWorkflow @params
 ```
 
 ## 4. Troubleshooting Workflow
@@ -251,17 +258,18 @@ Start-AIRemediationWorkflow \
 ### Server diagnostics
 
 - Start with `Start-ArcTroubleshooter` for an end-to-end diagnostic session
-- Use `Get-ArcHealthStatus` and related health commands for targeted follow-up
 
 Minimal end-to-end troubleshooting run:
 
 ```powershell
-Start-ArcTroubleshooter \
-	-ServerName 'SERVER01' \
-	-WorkspaceId '<log-analytics-workspace-id>' \
-	-DetailedAnalysis \
-	-OutputPath '.\Logs' \
-	-DriftBaselinePath '.\tests\Powershell\fixtures\drift_baseline.json'
+$params = @{
+    ServerName        = 'SERVER01'
+    WorkspaceId       = '<log-analytics-workspace-id>'
+    DetailedAnalysis  = $true
+    OutputPath        = '.\Logs'
+    DriftBaselinePath = '.\tests\Powershell\fixtures\drift_baseline.json'
+}
+Start-ArcTroubleshooter @params
 ```
 
 What the troubleshooter does in order:
@@ -291,13 +299,15 @@ Artifacts to preserve from each run:
 Common PowerShell invocation:
 
 ```powershell
-Get-PredictiveInsights \
-	-ServerName 'SERVER01' \
-	-AnalysisType Full \
-	-AIConfigPath '.\src\config\ai_config.json' \
-	-AIModelDirectory '.\src\Python\models_placeholder' \
-	-TimeoutSeconds 120 \
-	-MaxRetries 2
+$params = @{
+    ServerName       = 'SERVER01'
+    AnalysisType     = 'Full'
+    AIConfigPath     = '.\src\config\ai_config.json'
+    AIModelDirectory = '.\src\Python\models_placeholder'
+    TimeoutSeconds   = 120
+    MaxRetries       = 2
+}
+Get-PredictiveInsights @params
 ```
 
 Operational notes:
@@ -329,23 +339,27 @@ Recommended workflow sequence:
 Use `Assisted` mode for first-pass validation:
 
 ```powershell
-Start-AIRemediationWorkflow \
-	-InputData $telemetry \
-	-RemediationMode Assisted \
-	-IssuePatternDefinitionsPath '.\tests\Powershell\fixtures\issue_patterns_sample.json' \
-	-RemediationRulesPath '.\tests\Powershell\fixtures\remediation_rules_sample.json' \
-	-ValidationRulesPath '.\tests\Powershell\fixtures\validation_rules_sample.json' \
-	-LogPath '.\Logs\remediation-assisted.log'
+$params = @{
+    InputData                   = $telemetry
+    RemediationMode             = 'Assisted'
+    IssuePatternDefinitionsPath = '.\tests\Powershell\fixtures\issue_patterns_sample.json'
+    RemediationRulesPath        = '.\tests\Powershell\fixtures\remediation_rules_sample.json'
+    ValidationRulesPath         = '.\tests\Powershell\fixtures\validation_rules_sample.json'
+    LogPath                     = '.\Logs\remediation-assisted.log'
+}
+Start-AIRemediationWorkflow @params
 ```
 
 Use `Automatic` mode only when the rule pack is already trusted:
 
 ```powershell
-Start-AIRemediationWorkflow \
-	-InputData $telemetry \
-	-RemediationMode Automatic \
-	-ValidationRulesPath '.\tests\Powershell\fixtures\validation_rules_sample.json' \
-	-LogPath '.\Logs\remediation-automatic.log'
+$params = @{
+    InputData           = $telemetry
+    RemediationMode     = 'Automatic'
+    ValidationRulesPath = '.\tests\Powershell\fixtures\validation_rules_sample.json'
+    LogPath             = '.\Logs\remediation-automatic.log'
+}
+Start-AIRemediationWorkflow @params
 ```
 
 ### Symptom-Based Triage
@@ -355,7 +369,7 @@ Use the following table to choose the first diagnostic move instead of jumping s
 | Symptom | Likely first cause area | First action | Preserve as evidence |
 |---------|-------------------------|--------------|----------------------|
 | Arc resource does not appear after onboarding | Onboarding command execution or wrong Azure target parameters | Re-check the generated `OnboardingCommand`, subscription, tenant, and resource group values; confirm the command was actually run on the target server | Generated onboarding command, command stdout/stderr, correlation ID |
-| `New-ArcDeployment` generated a command but onboarding still failed | Target server prerequisites or proxy configuration | Confirm `azcmagent` is installed, run the onboarding command in an elevated session, and verify proxy requirements before retrying | Elevated session transcript, proxy settings used, installation status |
+| `New-ArcDeployment` generated a command but onboarding still failed | Target server prerequisites or proxy configuration | Confirm `azcmagent` is installed, run the onboarding command in an elevated session, and verify proxy requirements before retrying | Elevated session transcript (never one that captured a secret), proxy settings used, installation status |
 | `Start-ArcTroubleshooter` reports Arc issues before AMA issues | Base Arc connectivity or service health | Review `SystemState` and `ArcDiagnostics` phases first, then rerun with `-DetailedAnalysis` if the failure remains unclear | Troubleshooter transcript, JSON troubleshooting report |
 | AMA or workspace-specific failures appear only when `-WorkspaceId` is supplied | Workspace binding, AMA health, or ingestion path | Re-run `Start-ArcTroubleshooter` with the same workspace ID and inspect the AMA diagnostics phase separately from Arc agent health | Troubleshooter report, workspace ID used, AMA-specific logs |
 | `Get-PredictiveInsights` throws before returning data | Python runtime, script path, config path, or model path | Validate Python availability, confirm the resolved `invoke_ai_engine.py` path, and confirm `AIConfigPath` and `AIModelDirectory` exist and match the environment | PowerShell stderr, Python stderr JSON, correlation ID |
@@ -370,7 +384,7 @@ Use role-based escalation paths so incidents are routed by workflow area rather 
 | Workflow area | Escalate when | Primary owner role | Evidence package |
 |---------------|---------------|--------------------|------------------|
 | Azure deployment preparation | Subscription context cannot be set, resource group creation fails, or onboarding targets are wrong | Deployment or platform owner | `Initialize-ArcDeployment` invocation, Azure context details, resource group target |
-| Onboarding command generation and execution | `azcmagent connect` cannot be generated, copied, or executed successfully | Arc deployment operator or platform owner | Generated command, proxy or SP variant used, server-side execution transcript |
+| Onboarding command generation and execution | `azcmagent connect` cannot be generated, copied, or executed successfully | Arc deployment operator or platform owner | Generated command, proxy or SP variant used, server-side execution transcript (never one that captured a secret) |
 | Arc and AMA troubleshooting | `Start-ArcTroubleshooter` shows repeated health failures after rerun with evidence | Operations owner for Arc monitoring | Troubleshooter transcript, JSON report, diagnostics artifacts |
 | AI predictive analysis | Python runtime, config validation, or model directory issues block `Get-PredictiveInsights` | AI or analytics owner | Correlation ID, stderr JSON, config path, model directory |
 | Remediation rule packs and validation packs | Action resolution is wrong, fixture IDs need changes, or validation does not match intended behavior | Remediation workflow owner | Issue-pattern, remediation-rule, and validation-rule files used |
@@ -390,15 +404,17 @@ General support routing:
 Use proxy parameters when the target environment requires egress through an approved proxy.
 
 ```powershell
-$deployment = New-ArcDeployment \
-	-ServerName 'SERVER01' \
-	-ResourceGroupName '<arc-resource-group>' \
-	-SubscriptionId '<subscription-id>' \
-	-Location 'eastus' \
-	-TenantId '<tenant-id>' \
-	-ProxyUrl 'http://proxy.contoso.local:8080' \
-	-ProxyBypass 'localhost,127.0.0.1,metadata.azure.com' \
-	-CorrelationId ([guid]::NewGuid().Guid)
+$params = @{
+    ServerName        = 'SERVER01'
+    ResourceGroupName = '<arc-resource-group>'
+    SubscriptionId    = '<subscription-id>'
+    Location          = 'eastus'
+    TenantId          = '<tenant-id>'
+    ProxyUrl          = 'http://proxy.contoso.local:8080'
+    ProxyBypass       = 'localhost,127.0.0.1,metadata.azure.com'
+    CorrelationId     = ([guid]::NewGuid().Guid)
+}
+$deployment = New-ArcDeployment @params
 
 $deployment.OnboardingCommand
 ```
@@ -416,16 +432,18 @@ Use service principal onboarding only when the deployment plan explicitly requir
 ```powershell
 $securePassword = Read-Host -AsSecureString 'Enter SPN Secret'
 
-$deployment = New-ArcDeployment \
-	-ServerName 'SERVER02' \
-	-ResourceGroupName '<arc-resource-group>' \
-	-SubscriptionId '<subscription-id>' \
-	-Location 'westeurope' \
-	-TenantId '<tenant-id>' \
-	-ServicePrincipalAppId '<spn-app-id>' \
-	-ServicePrincipalSecret $securePassword \
-	-Tags @{ OS = 'Windows'; Role = 'FileServer' } \
-	-CorrelationId ([guid]::NewGuid().Guid)
+$params = @{
+    ServerName             = 'SERVER02'
+    ResourceGroupName      = '<arc-resource-group>'
+    SubscriptionId         = '<subscription-id>'
+    Location               = 'westeurope'
+    TenantId               = '<tenant-id>'
+    ServicePrincipalAppId  = '<spn-app-id>'
+    ServicePrincipalSecret = $securePassword
+    Tags                   = @{ OS = 'Windows'; Role = 'FileServer' }
+    CorrelationId          = ([guid]::NewGuid().Guid)
+}
+$deployment = New-ArcDeployment @params
 
 $deployment.OnboardingCommand
 ```
@@ -444,30 +462,34 @@ Use telemetry export only when you need evidence of remediation outcomes or need
 Telemetry-enabled remediation example:
 
 ```powershell
-Start-AIRemediationWorkflow \
-	-InputData $telemetry \
-	-ServerName 'SERVER01' \
-	-RemediationMode Assisted \
-	-EnableRemediationTelemetry \
-	-AIConfigPath '.\src\config\ai_config.json' \
-	-AIModelDirectory '.\src\Python\models_placeholder' \
-	-RetrainExportPath '.\Logs\retrain-requests.json' \
-	-LogPath '.\Logs\remediation-telemetry.log'
+$params = @{
+    InputData                  = $telemetry
+    ServerName                 = 'SERVER01'
+    RemediationMode            = 'Assisted'
+    EnableRemediationTelemetry = $true
+    AIConfigPath               = '.\src\config\ai_config.json'
+    AIModelDirectory           = '.\src\Python\models_placeholder'
+    RetrainExportPath          = '.\Logs\retrain-requests.json'
+    LogPath                    = '.\Logs\remediation-telemetry.log'
+}
+Start-AIRemediationWorkflow @params
 ```
 
 Consume-and-export example for queue-style handoff:
 
 ```powershell
-Start-AIRemediationWorkflow \
-	-InputData $telemetry \
-	-ServerName 'SERVER01' \
-	-RemediationMode Automatic \
-	-EnableRemediationTelemetry \
-	-AIConfigPath '.\src\config\ai_config.json' \
-	-AIModelDirectory '.\src\Python\models_placeholder' \
-	-RetrainExportPath '.\Logs\retrain-requests.json' \
-	-ConsumeRetrainQueue \
-	-LogPath '.\Logs\remediation-automatic.log'
+$params = @{
+    InputData                  = $telemetry
+    ServerName                 = 'SERVER01'
+    RemediationMode            = 'Automatic'
+    EnableRemediationTelemetry = $true
+    AIConfigPath               = '.\src\config\ai_config.json'
+    AIModelDirectory           = '.\src\Python\models_placeholder'
+    RetrainExportPath          = '.\Logs\retrain-requests.json'
+    ConsumeRetrainQueue        = $true
+    LogPath                    = '.\Logs\remediation-automatic.log'
+}
+Start-AIRemediationWorkflow @params
 ```
 
 Operational notes:
@@ -513,7 +535,7 @@ PowerShell coverage rules:
 
 When capturing evidence for a deployment or troubleshooting incident, preserve:
 
-1. The exact command line or cmdlet invocation.
+1. The exact command line or cmdlet invocation; for onboarding, the generated command with its placeholder, never one with a secret filled in.
 2. The correlation ID when one exists.
 3. The relevant transcript log or stderr JSON.
 4. The generated JSON report or diagnostics artifact.
@@ -553,23 +575,24 @@ Use the same core workflows for all servers, but change the evidence you preserv
 Use a role tag and make drift plus storage-related evidence part of the first-pass validation package.
 
 ```powershell
-$deployment = New-ArcDeployment \
-	-ServerName 'FS01' \
-	-ResourceGroupName '<arc-resource-group>' \
-	-SubscriptionId '<subscription-id>' \
-	-Location 'eastus' \
-	-TenantId '<tenant-id>' \
-	-Tags @{ Role = 'FileServer'; Environment = 'Prod' } \
-	-CorrelationId ([guid]::NewGuid().Guid)
+$params = @{
+    ServerName        = 'FS01'
+    ResourceGroupName = '<arc-resource-group>'
+    SubscriptionId    = '<subscription-id>'
+    Location          = 'eastus'
+    TenantId          = '<tenant-id>'
+    Tags              = @{ Role = 'FileServer'; Environment = 'Prod' }
+    CorrelationId     = ([guid]::NewGuid().Guid)
+}
+$deployment = New-ArcDeployment @params
 
 $deployment.OnboardingCommand
 Test-ConfigurationDrift -BaselinePath '.\tests\Powershell\fixtures\drift_baseline.json' -LogPath '.\Logs\fileserver-drift.log'
-Get-ArcHealthStatus -ServerName 'FS01'
 ```
 
 Operational emphasis:
 
-- Preserve the onboarding command, drift log, and any storage-pressure evidence together.
+- Preserve the correlation ID, the generated onboarding command, the drift log, and any storage-pressure evidence together. Never store a copy of the command with a secret filled in.
 - If remediation is needed, confirm backup targets are reachable before allowing automatic actions that modify server state.
 - Escalate with the exact baseline path and validation output if the file server diverges from the expected hardening baseline.
 
@@ -578,14 +601,16 @@ Operational emphasis:
 For application-facing servers, prioritize workspace-linked troubleshooting and predictive analysis evidence after onboarding.
 
 ```powershell
-$deployment = New-ArcDeployment \
-	-ServerName 'APP01' \
-	-ResourceGroupName '<arc-resource-group>' \
-	-SubscriptionId '<subscription-id>' \
-	-Location 'eastus' \
-	-TenantId '<tenant-id>' \
-	-Tags @{ Role = 'ApplicationServer'; Environment = 'Prod' } \
-	-CorrelationId ([guid]::NewGuid().Guid)
+$params = @{
+    ServerName        = 'APP01'
+    ResourceGroupName = '<arc-resource-group>'
+    SubscriptionId    = '<subscription-id>'
+    Location          = 'eastus'
+    TenantId          = '<tenant-id>'
+    Tags              = @{ Role = 'ApplicationServer'; Environment = 'Prod' }
+    CorrelationId     = ([guid]::NewGuid().Guid)
+}
+$deployment = New-ArcDeployment @params
 
 $deployment.OnboardingCommand
 Start-ArcTroubleshooter -ServerName 'APP01' -WorkspaceId '<workspace-id>' -DetailedAnalysis -OutputPath '.\Logs'
