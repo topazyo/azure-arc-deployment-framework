@@ -536,8 +536,8 @@ class TestRunPredictorMain:
     def _error_output(capsys, predictor_error_envelope, expected_code):
         """Run main() as set up by the caller; assert the exit code and an empty stdout; return the error object.
 
-        run_predictor writes a reported error to stderr and exits 2 for a ValidationError or JSONParseError,
-        1 for any other category (AR-86).
+        run_predictor's error emitter writes the error to stderr and exits 2 for a ValidationError or
+        JSONParseError, 1 for any other category (AR-86).
         """
         code = _main_exit_code(predictor_module)
         captured = capsys.readouterr()

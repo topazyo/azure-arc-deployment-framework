@@ -268,7 +268,7 @@ def trained_model_dir(tmp_path_factory):
 def _predictor_error_envelope(returncode, stdout, stderr):
     """run_predictor's error object, read from the stream its exit code says carries it.
 
-    run_predictor writes a reported error to stderr and exits 1, or 2 for a validation error (AR-86, PR-61).
+    run_predictor writes each error it reports to stderr and exits non-zero (AR-86, PR-61).
     Model-loading log lines can come first on stderr, so the JSON object that starts at the last line
     beginning with '{' is returned. On exit 0, stdout must be one JSON object and nothing else. An error on
     neither stream fails.

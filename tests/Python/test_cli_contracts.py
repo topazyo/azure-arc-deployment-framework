@@ -322,7 +322,7 @@ class TestRunPredictorContractOutputs:
         ('invalid-json', 2, 'ValidationError'),
     ], ids=['missing-model-dir', 'invalid-json'])
     def test_error_exit_code(self, case, code, category, tmp_path, trained_model_dir, predictor_error_envelope):
-        """Contract: an error run_predictor reports exits 1, or 2 for a validation error, with nothing on stdout (AR-78, AR-86).
+        """Contract: an error run_predictor's emitter reports exits 1, or 2 for a validation error, with nothing on stdout (AR-78, AR-86).
 
         The category check keeps an argparse exit 2 or a crash's exit 1 from passing for the reported error.
         """
