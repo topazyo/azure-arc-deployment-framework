@@ -54,7 +54,7 @@ Automation framework for Azure Arc agent deployment and troubleshooting: a Power
 ### System Requirements
 - Windows Server 2012 R2 or later
 - PowerShell 5.1 or higher
-- Python 3.8 or higher
+- Python 3.11 or higher
 - .NET Framework 4.7.2 or higher
 
 ### Azure Requirements
