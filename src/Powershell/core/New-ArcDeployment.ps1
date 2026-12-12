@@ -49,6 +49,18 @@ The returned onboarding command is operational evidence and should be preserved
 with the deployment record. For service principal onboarding it holds the
 <SERVICE_PRINCIPAL_SECRET> placeholder, never the secret, so the preserved command
 does not contain the credential.
+
+The returned command is PowerShell syntax: run it in a PowerShell session on the
+target server. Each value passed to New-ArcDeployment that appears in the command is
+a single-quoted PowerShell literal, so pasting the command does not run a $(...)
+subexpression or a ;-separated command held in such a value. The secret placeholder
+stays double-quoted, so a $ or a backtick in the secret pasted over it must be
+escaped with a backtick.
+
+New-ArcDeployment refuses a value that appears in the command when it contains a
+double quote, ends in a backslash, is empty or contains a NUL character: Windows
+PowerShell 5.1 can split or alter such values when it passes them to a native
+program, and a NUL character ends the native command line.
 #>
 function New-ArcDeployment {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
@@ -146,42 +158,71 @@ function New-ArcDeployment {
             Write-Information "No agent installation script provided. Assuming agent is already installed or will be installed manually."
         }
 
-        # Construct azcmagent connect command
-        $connectCommand = "$AzcmagentPath connect --resource-group `"$ResourceGroupName`" --subscription-id `"$SubscriptionId`" --location `"$Location`" --tenant-id `"$TenantId`""
+        # Every operator value that appears in the command becomes a single-quoted
+        # PowerShell literal. CodeGeneration escapes ' and the typographic quotes
+        # U+2018-U+201B, which PowerShell also reads as single quotes. A value that
+        # Windows PowerShell 5.1 can split or alter when passing it to a native program
+        # (a double quote, a trailing backslash, an empty value), or that a NUL would cut
+        # short, is refused before any command text is written.
+        function Assert-OnboardingValue([string]$Name, [string]$Value) {
+            $reason = $null
+            if ([string]::IsNullOrEmpty($Value)) { $reason = 'is empty' }
+            if ($Value.Contains('"')) { $reason = 'contains a double quote' }
+            if ($Value.EndsWith('\')) { $reason = 'ends in a backslash' }
+            if ($Value.IndexOf([char]0) -ge 0) { $reason = 'contains a NUL character' }
+            if ($reason) {
+                $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new(
+                        [System.ArgumentException]::new("$Name $reason. New-ArcDeployment refuses such a value because PowerShell can split, alter or cut it short when passing it to a native program."),
+                        'OnboardingValueRefused', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Name))
+            }
+        }
+        function ConvertTo-OnboardingLiteral([string]$Name, [string]$Value) {
+            Assert-OnboardingValue -Name $Name -Value $Value
+            "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Value) + "'"
+        }
+
+        # Construct azcmagent connect command; the call operator runs the quoted path.
+        $connectCommand = '& ' + (ConvertTo-OnboardingLiteral -Name 'AzcmagentPath' -Value $AzcmagentPath) + ' connect'
+        $connectCommand += ' --resource-group ' + (ConvertTo-OnboardingLiteral -Name 'ResourceGroupName' -Value $ResourceGroupName)
+        $connectCommand += ' --subscription-id ' + (ConvertTo-OnboardingLiteral -Name 'SubscriptionId' -Value $SubscriptionId)
+        $connectCommand += ' --location ' + (ConvertTo-OnboardingLiteral -Name 'Location' -Value $Location)
+        $connectCommand += ' --tenant-id ' + (ConvertTo-OnboardingLiteral -Name 'TenantId' -Value $TenantId)
 
         if ($hasServicePrincipalAppId) {
             # The secret stays a SecureString and is never converted to plain text. The
             # command carries an inert placeholder that the operator replaces with the
             # secret on the target server when running the command.
-            $connectCommand += " --service-principal-id `"$ServicePrincipalAppId`" --service-principal-secret `"<SERVICE_PRINCIPAL_SECRET>`""
+            $connectCommand += ' --service-principal-id ' + (ConvertTo-OnboardingLiteral -Name 'ServicePrincipalAppId' -Value $ServicePrincipalAppId)
+            $connectCommand += ' --service-principal-secret "<SERVICE_PRINCIPAL_SECRET>"'
         }
 
         if ($CorrelationId) {
-            $connectCommand += " --correlation-id `"$CorrelationId`""
+            $connectCommand += ' --correlation-id ' + (ConvertTo-OnboardingLiteral -Name 'CorrelationId' -Value $CorrelationId)
         }
 
         if ($Cloud -ne "AzureCloud") {
-            $connectCommand += " --cloud `"$Cloud`""
+            $connectCommand += ' --cloud ' + (ConvertTo-OnboardingLiteral -Name 'Cloud' -Value $Cloud)
         }
 
         if ($ProxyUrl) {
-            $connectCommand += " --proxy-url `"$ProxyUrl`""
+            $connectCommand += ' --proxy-url ' + (ConvertTo-OnboardingLiteral -Name 'ProxyUrl' -Value $ProxyUrl)
             if ($ProxyBypass) {
-                $connectCommand += " --proxy-bypass `"$ProxyBypass`""
+                $connectCommand += ' --proxy-bypass ' + (ConvertTo-OnboardingLiteral -Name 'ProxyBypass' -Value $ProxyBypass)
             }
         }
 
         if ($Tags.Count -gt 0) {
-            $tagString = ""
-            foreach ($key in $Tags.Keys) {
-                $tagString += "$key=`"$($Tags[$key])`";"
+            # Each key and each value is checked on its own, and the joined string
+            # again when it is quoted.
+            $tagPairs = foreach ($key in $Tags.Keys) {
+                Assert-OnboardingValue -Name 'Tags' -Value ([string]$key)
+                Assert-OnboardingValue -Name 'Tags' -Value ([string]$Tags[$key])
+                "$key=$($Tags[$key])"
             }
-            # Remove trailing semicolon
-            $tagString = $tagString.Substring(0, $tagString.Length -1)
-            $connectCommand += " --tags `"$tagString`""
+            $connectCommand += ' --tags ' + (ConvertTo-OnboardingLiteral -Name 'Tags' -Value (@($tagPairs) -join ';'))
         }
 
-        Write-Information "Generated azcmagent connect command:"
+        Write-Information "Generated azcmagent connect command (PowerShell syntax; run it in a PowerShell session):"
         Write-Information $connectCommand
 
         if ($PSCmdlet.ShouldProcess("Execute the azcmagent connect command on server '$ServerName' (locally)", "Execute Onboarding Command")) {
