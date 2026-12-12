@@ -467,21 +467,6 @@ class PatternAnalyzer:
             all_recommendations.extend(precursors_res.get("recommendations", []))
             all_recommendations.extend(impact_res.get("recommendations", []))
 
-            # Basic placeholder recommendation if no specific ones generated
-            if not all_recommendations:
-                all_recommendations.append({
-                    'action': (
-                        "Review failure logs and metrics for deeper "
-                        "insights."
-                    ),
-                    'priority': 0.5,
-                    'details': (
-                        "No specific high-level failure patterns "
-                        "automatically generated from provided data "
-                        "subsets."
-                    )
-                })
-
             return {
                 'common_causes': common_causes_res.get('common_causes', []),
                 'precursors': precursors_res.get('precursors', []),
