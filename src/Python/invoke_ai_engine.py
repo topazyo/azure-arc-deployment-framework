@@ -453,7 +453,8 @@ def main():
             config=ai_components_config,
             model_dir=model_dir_abs
         )
-        results = engine.analyze_deployment_risk(server_data_input)
+        results = engine.analyze_deployment_risk(
+            server_data_input, analysis_type=args.analysistype)
         apply_remediation_options(engine, args, results, remediation_payload)
         results = finalize_results(args, results)
 
