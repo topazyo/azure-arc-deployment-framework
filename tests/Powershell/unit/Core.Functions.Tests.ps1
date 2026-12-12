@@ -246,7 +246,7 @@ Describe "Core Deployment Functions" {
 
         It "should generate basic command with mandatory parameters" {
             $result = New-ArcDeployment -ServerName $script:serverName -ResourceGroupName $script:rgName -SubscriptionId $script:subId -Location $script:loc -TenantId $script:tenId -AzcmagentPath $script:azcmagentPath -Confirm:$false
-            $result.OnboardingCommand | Should -Be "$($script:azcmagentPath) connect --resource-group `"$($script:rgName)`" --subscription-id `"$($script:subId)`" --location `"$($script:loc)`" --tenant-id `"$($script:tenId)`""
+            $result.OnboardingCommand | Should -Be "& '$($script:azcmagentPath)' connect --resource-group '$($script:rgName)' --subscription-id '$($script:subId)' --location '$($script:loc)' --tenant-id '$($script:tenId)'"
             $result.Status | Should -Be "CommandGenerated"
         }
 
@@ -263,14 +263,14 @@ Describe "Core Deployment Functions" {
                 -Tags $tags -CorrelationId $correlationId -Cloud $cloud -ProxyUrl $proxyUrl -ProxyBypass $proxyBypass `
                 -ServicePrincipalAppId $spAppId -ServicePrincipalSecret $spSecret -AzcmagentPath $script:azcmagentPath -Confirm:$false
 
-            $result.OnboardingCommand | Should -Match ([regex]::Escape("--service-principal-id `"$spAppId`" --service-principal-secret `"<SERVICE_PRINCIPAL_SECRET>`""))
-            $result.OnboardingCommand | Should -Match ([regex]::Escape("--correlation-id `"$correlationId`""))
-            $result.OnboardingCommand | Should -Match ([regex]::Escape("--cloud `"$cloud`""))
-            $result.OnboardingCommand | Should -Match ([regex]::Escape("--proxy-url `"$proxyUrl`""))
-            $result.OnboardingCommand | Should -Match ([regex]::Escape("--proxy-bypass `"$proxyBypass`""))
-            $result.OnboardingCommand | Should -Match ([regex]::Escape("--tags"))
-            $result.OnboardingCommand | Should -Match ([regex]::Escape("TestKey=`"TestValue`""))
-            $result.OnboardingCommand | Should -Match ([regex]::Escape("AnotherKey=`"AnotherValue`""))
+            $result.OnboardingCommand | Should -Match ([regex]::Escape("--service-principal-id '$spAppId' --service-principal-secret `"<SERVICE_PRINCIPAL_SECRET>`""))
+            $result.OnboardingCommand | Should -Match ([regex]::Escape("--correlation-id '$correlationId'"))
+            $result.OnboardingCommand | Should -Match ([regex]::Escape("--cloud '$cloud'"))
+            $result.OnboardingCommand | Should -Match ([regex]::Escape("--proxy-url '$proxyUrl'"))
+            $result.OnboardingCommand | Should -Match ([regex]::Escape("--proxy-bypass '$proxyBypass'"))
+            $result.OnboardingCommand | Should -Match ([regex]::Escape("--tags '"))
+            $result.OnboardingCommand | Should -Match ([regex]::Escape("TestKey=TestValue"))
+            $result.OnboardingCommand | Should -Match ([regex]::Escape("AnotherKey=AnotherValue"))
         }
 
         It "should attempt agent installation script if path is provided and script exists (with -WhatIf)" {
@@ -304,9 +304,9 @@ Describe "Core Deployment Functions" {
             $tags = @{ Key1 = "Value1"; "Key With Space" = "Value With Space" }
             $result = New-ArcDeployment -ServerName $script:serverName -ResourceGroupName $script:rgName -SubscriptionId $script:subId -Location $script:loc -TenantId $script:tenId -Tags $tags -AzcmagentPath $script:azcmagentPath -Confirm:$false
             # Pester's string matching might be tricky with hashtable key order. Check for essential parts.
-            $result.OnboardingCommand | Should -Match ([regex]::Escape("--tags"))
-            $result.OnboardingCommand | Should -Match ([regex]::Escape("Key1=`"Value1`""))
-            $result.OnboardingCommand | Should -Match ([regex]::Escape("Key With Space=`"Value With Space`""))
+            $result.OnboardingCommand | Should -Match ([regex]::Escape("--tags '"))
+            $result.OnboardingCommand | Should -Match ([regex]::Escape("Key1=Value1"))
+            $result.OnboardingCommand | Should -Match ([regex]::Escape("Key With Space=Value With Space"))
         }
 
         It "should respect -WhatIf for the azcmagent connect command" {
