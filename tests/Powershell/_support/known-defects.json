@@ -1,3 +1,9 @@
 {
-  "markers": []
+  "markers": [
+    {
+      "test": "Docs surface.tracked scripts.the known-unparsed scripts parse",
+      "message": "Expected 0, because examples/Basic-Deployment\\.ps1:101: PS-PARSE InvalidVariableReferenceWithDrive, but got 1\\.",
+      "defect": "AR-54 (PR-95 deletes examples/Basic-Deployment.ps1)"
+    }
+  ]
 }
