@@ -40,6 +40,7 @@
 ```powershell
 # 1. Install PowerShell Dependencies
 Install-Module -Name Az.Accounts -Force
+Install-Module -Name Az.Resources -Force
 Install-Module -Name Az.ConnectedMachine -Force
 Install-Module -Name Az.Monitor -Force
 
@@ -49,81 +50,38 @@ pip install -r requirements.txt
 
 # 3. Import PowerShell Module
 # (Path relative to the root of the repository)
-Import-Module src/PowerShell/AzureArcFramework.psd1
+Import-Module src/Powershell/AzureArcFramework.psd1
 ```
 
 ## Configuration
 
-### 1. Basic Configuration
+### Prepare the Azure resource group
+
+`Initialize-ArcDeployment` requires the subscription, resource group and Azure region for the Arc resources (its three mandatory parameters). Run it after `Connect-AzAccount`, with the `Az.Accounts` and `Az.Resources` modules installed (it needs both). Preview it with `-WhatIf` first; with `-WhatIf` it does not create the resource group:
+
 ```powershell
-# Initialize framework
-Initialize-ArcDeployment -WorkspaceId "<workspace-id>" -WorkspaceKey "<workspace-key>"
+Initialize-ArcDeployment -SubscriptionId "<subscription-id>" -ResourceGroupName "<arc-resource-group>" -Location "eastus" -WhatIf
 ```
 
-### 2. Advanced Configuration
-```powershell
-# Custom configuration
-$config = @{
-    RetryCount = 5
-    RetryDelaySeconds = 30
-    LogLevel = "Verbose"
-    AIEnabled = $true
-}
-
-Initialize-ArcDeployment -CustomConfig $config
-```
-
-### 3. Environment-Specific Configuration
-(Note: The `prod-environment.json` file mentioned below is an example and is not provided in this repository. You would need to create your own environment-specific configuration files.)
-```powershell
-# Example: Load environment configuration (if you create such a file)
-# $envConfig = Get-Content ./config/your-custom-env.json | ConvertFrom-Json
-
-# Apply configuration
-# Set-ArcEnvironmentConfig -Config $envConfig
-```
+Run the same command without `-WhatIf` to create the resource group when it does not exist.
 
 ## Validation
 
-### 1. Installation Validation
+### 1. Module Commands
 ```powershell
-# Validate installation
-Test-ArcFrameworkInstallation
+# List the commands the module exports (after the Import-Module step above)
+Get-Command -Module AzureArcFramework
 ```
 
-### 2. Connectivity Validation
+### 2. Python Engine
 ```powershell
-# Test connectivity
-Test-ArcConnectivity -Detailed
-```
-
-### 3. Permission Validation
-```powershell
-# Verify permissions
-Test-ArcPermissions
+# Show the AI engine's options (run from the root of the repository).
+# The script imports its Python dependencies (numpy, pandas, scikit-learn and others) before it prints them,
+# so without them it stops with ModuleNotFoundError; pip install -r requirements.txt installs them.
+python src/Python/invoke_ai_engine.py --help
 ```
 
 ## Troubleshooting
-
-### Common Issues
-
-1. Module Import Failures
-```powershell
-# Clear PowerShell module cache
-Clear-ArcModuleCache
-```
-
-2. Python Dependencies
-```powershell
-# Verify Python environment
-Test-PythonEnvironment
-```
-
-3. Network Issues
-```powershell
-# Detailed network diagnostics
-Start-ArcNetworkDiagnostics
-```
 
 ### Logging
 
