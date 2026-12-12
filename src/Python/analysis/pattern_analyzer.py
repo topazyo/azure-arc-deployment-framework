@@ -274,6 +274,24 @@ class PatternAnalyzer:
             self.logger.error(f"Behavioral pattern analysis failed: {str(e)}", exc_info=True)
             return {"clusters": {}, "recommendations": []}
 
+    def _coerce_timestamps(self, data: pd.DataFrame, drop_invalid: bool) -> pd.DataFrame:
+        """Return a copy whose 'timestamp' column holds UTC Timestamps parsed as ISO 8601.
+
+        A value that is missing or not ISO 8601 becomes NaT. With drop_invalid, those rows are dropped
+        and a warning names how many. The caller's frame and its index labels are left unchanged; a
+        frame without a 'timestamp' column is returned as it is.
+        """
+        if 'timestamp' not in data.columns:
+            return data
+        df = data.copy()
+        df['timestamp'] = pd.to_datetime(df['timestamp'], errors='coerce', utc=True, format='ISO8601')
+        invalid = df['timestamp'].isna()
+        if drop_invalid and invalid.any():
+            self.logger.warning(
+                f"Dropped {int(invalid.sum())} row(s) whose timestamp is missing or not ISO 8601.")
+            df = df[~invalid]
+        return df
+
     def identify_common_failure_causes(self, data: pd.DataFrame) -> Dict[str, Any]:
         """Identify common failure causes by frequency count if 'error_type' or 'failure_category' column exists."""
         self.logger.info("Identifying common failure causes...")
@@ -296,15 +314,14 @@ class PatternAnalyzer:
                 self.logger.info(f"Column '{error_col_name}' contains all NaN values.")
                 return results
 
-            counts = data[error_col_name].value_counts(normalize=True)  # Get percentages
-            total_errors = len(data[data[error_col_name].notna()])  # Count non-NaN errors
+            counts = data[error_col_name].value_counts()  # Exact counts; missing values are not counted
+            total_errors = int(counts.sum())
 
-            for error_val, percentage in counts.items():
-                frequency = int(percentage * total_errors)
+            for error_val, count in counts.items():
                 results['common_causes'].append({
                     'cause': str(error_val),  # Ensure it's a string
-                    'frequency': frequency,
-                    'percentage': round(percentage * 100, 2)
+                    'frequency': int(count),
+                    'percentage': round(count / total_errors * 100, 2)
                 })
 
             if results['common_causes']:
@@ -331,11 +348,11 @@ class PatternAnalyzer:
             self.logger.warning("Timestamp and failure_occurred columns required for precursor analysis.")
             return results
         try:
-            df = data.sort_values(by='timestamp').copy()
+            df = self._coerce_timestamps(data, drop_invalid=True).sort_values(by='timestamp')
             df['failure_occurred'] = df['failure_occurred'].astype(int)  # Ensure numeric
 
             failure_indices = df[df['failure_occurred'] == 1].index
-            if not failure_indices.any():
+            if failure_indices.empty:  # .any() would miss a failure at index label 0
                 self.logger.info("No failure events found in data.")
                 return results
 
@@ -389,7 +406,7 @@ class PatternAnalyzer:
             return results
         except Exception as e:
             self.logger.error(f"Identifying failure precursors failed: {str(e)}", exc_info=True)
-            return {'precursors': [], 'recommendations': []}
+            return {'precursors': [], 'recommendations': [], 'error': str(e)}
 
     def analyze_failure_impact(self, data: pd.DataFrame) -> Dict[str, Any]:
         """Analyze failure impact if relevant columns (downtime_minutes, affected_services_count) exist."""
@@ -568,6 +585,8 @@ class PatternAnalyzer:
             self.logger.warning("DataFrame is empty for bottleneck detection.")
             return results
         try:
+            # Rows whose timestamp is missing or not ISO 8601 stay in: they still count as occurrences.
+            data = self._coerce_timestamps(data, drop_invalid=False)
             for rule in bottleneck_rules:
                 rule_name = rule.get('name', 'UnnamedBottleneckRule')
                 conditions = rule.get('conditions', [])
@@ -595,15 +614,17 @@ class PatternAnalyzer:
                     combined_condition &= condition_met
 
                 if combined_condition.any():
+                    example_timestamp = None
+                    if 'timestamp' in data:
+                        # The first matching row that has a valid time; None when no matching row has one.
+                        hit_times = data.loc[combined_condition & data['timestamp'].notna(), 'timestamp']
+                        if not hit_times.empty:
+                            example_timestamp = hit_times.iloc[0].isoformat()
                     results['detected_bottlenecks'].append({
                         'type': rule_name,
                         'description': rule.get('description', f"Bottleneck '{rule_name}' conditions met."),
                         'occurrences': int(combined_condition.sum()),
-                        # Optionally, add timestamps of occurrences if 'timestamp' column exists
-                        'example_timestamp': (
-                            data.loc[combined_condition.idxmax(), 'timestamp'].isoformat()
-                            if 'timestamp' in data and combined_condition.any() else None
-                        )
+                        'example_timestamp': example_timestamp
                     })
 
             if results['detected_bottlenecks']:
@@ -615,7 +636,7 @@ class PatternAnalyzer:
             return results
         except Exception as e:
             self.logger.error(f"Identifying bottlenecks failed: {str(e)}", exc_info=True)
-            return {'detected_bottlenecks': [], 'recommendations': []}
+            return {'detected_bottlenecks': [], 'recommendations': [], 'error': str(e)}
 
     def analyze_performance_trends(self, data: pd.DataFrame) -> Dict[str, Any]:
         """Analyze performance trends for key metrics using linear regression."""
