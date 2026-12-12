@@ -11,11 +11,15 @@ import sys
 from pathlib import Path
 
 import pytest
+
+# packaging is installed with pytest (a dev extra); it is not declared on its own.
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
-from test_dependency_declarations import IMPORT_NAMES, _imported_modules, _setup_kwargs
+# A sibling test module: this import relies on pytest's default (prepend) import mode, which puts
+# tests/Python on sys.path; setup.cfg sets no other mode.
+from test_dependency_declarations import IMPORT_NAMES, _extras_requirements, _imported_modules, _setup_kwargs
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REQUIREMENTS = REPO_ROOT / "requirements.txt"
@@ -83,7 +87,10 @@ def _has_exact(spec: str) -> bool:
 
 
 def _has_floor(spec: str, floor: Version) -> bool:
-    """True when the requirement's specifier admits no version below floor."""
+    """True when the requirement's highest '>=', '~=' or '==' bound is at or above floor.
+
+    Other operators ('>', '<', '!=') set no floor here, so a requirement with only those returns False.
+    """
     floors = [Version(s.version) for s in Requirement(spec).specifier if s.operator in (">=", "~=", "==")]
     return bool(floors) and max(floors) >= floor
 
@@ -133,8 +140,10 @@ def test_requirements_lines_are_pins_or_the_editable_entry() -> None:
 def test_setup_py_declares_ranges_not_exact_pins() -> None:
     # Exact pins belong in requirements.txt, not setup.py (plan D-10: pins in setup.py break
     # library consumers).
-    exact = [s for s in _setup_kwargs()["install_requires"] if _has_exact(s)]
-    assert not exact, f"setup.py install_requires pins exactly; move the pin to requirements.txt: {exact}"
+    kwargs = _setup_kwargs()
+    declared = kwargs["install_requires"] + _extras_requirements(kwargs.get("extras_require", {}))
+    exact = [s for s in declared if _has_exact(s)]
+    assert not exact, f"setup.py pins exactly; move the pin to requirements.txt: {exact}"
 
 
 @pytest.mark.parametrize("package", sorted(FLOORS))

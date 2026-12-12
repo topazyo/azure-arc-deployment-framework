@@ -1,7 +1,8 @@
 # Exact pins for the ML stack and jsonschema (AR-66, AGENTS.md section 3). Resolved by installing the
 # package with its dev and optional extras on Python 3.11, the setup.py floor, on ubuntu-latest and
-# windows-latest, which resolved the same versions. CI installs this file on Python 3.11 to 3.13.
-# A version change needs the security owner's approval (AGENTS.md section 4).
+# windows-latest, which resolved the same versions (resolve run 49001440661). CI installs this file on
+# ubuntu Python 3.11-3.13 and windows Python 3.11. New packages and changed pins need the security
+# owner's approval.
 numpy==2.4.6
 pandas==3.1.2
 scikit-learn==1.9.1
