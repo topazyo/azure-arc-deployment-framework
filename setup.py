@@ -28,10 +28,13 @@ setup(
     ],
     python_requires=">=3.11",
     install_requires=[
+        # Ranges here; the exact pins are in requirements.txt (AR-66).
         "numpy>=1.19.0",
-        "pandas>=1.3.0",
+        "pandas>=2.0",
         "scikit-learn>=0.24.0",
-        "jsonschema==4.23.0",
+        "scipy>=1.17",
+        "joblib>=1.6",
+        "jsonschema>=4.23",
     ],
     extras_require={
         'dev': [
