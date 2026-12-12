@@ -218,7 +218,7 @@ function New-ArcDeployment {
         if ($Tags.Count -gt 0) {
             # Each key and each value is checked on its own, and the joined string
             # again when it is quoted.
-            $tagWhy = 'each tag key and value is checked on its own, whatever its position in the tags argument'
+            $tagWhy = 'a tag key or value must pass the same checks wherever it sits in the tags argument'
             $tagPairs = foreach ($key in $Tags.Keys) {
                 Assert-OnboardingValue -Name 'Tags key' -Value ([string]$key) -Why $tagWhy
                 Assert-OnboardingValue -Name 'Tags value' -Value ([string]$Tags[$key]) -Why $tagWhy
