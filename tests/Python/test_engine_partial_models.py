@@ -26,7 +26,6 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import joblib
-import numpy as np
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -187,16 +186,36 @@ class TestEngineChecksPredictorErrors:
 def trained_models(tmp_path_factory):
     """A model directory written by the helper the Pester integration tests use (ArcModelTrainer).
 
-    Built once per module, before any row's capsys, with numpy seeded and the helper's prints kept
+    Built once per module, before any row's capsys, with the helper's prints kept
     off stdout; each row copies it.
     """
     spec = importlib.util.spec_from_file_location("pr59_dummy_models", HELPER)
     helper = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(helper)
     folder = tmp_path_factory.mktemp("pr59") / "trained"
-    np.random.seed(59)
     with contextlib.redirect_stdout(io.StringIO()):
         helper.create_dummy_models(str(folder), str(CONFIG_PATH))
+    return folder
+
+
+@pytest.fixture(scope="module")
+def untyped_feature_models(tmp_path_factory):
+    """Like trained_models, but the health model also trains on 'hour', a field serverDataInput does not type.
+
+    The helper trains on the configured required_features (PR-78), which in the shipped config are all typed
+    serverDataInput fields, so it is given a copy of the config with 'hour' added to health_prediction's list.
+    """
+    spec = importlib.util.spec_from_file_location("pr59_dummy_models_untyped", HELPER)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    root = tmp_path_factory.mktemp("pr59-untyped")
+    config = json.loads(CONFIG_PATH.read_text())
+    config["aiComponents"]["model_config"]["features"]["health_prediction"]["required_features"].append("hour")
+    config_path = root / "ai_config.json"
+    config_path.write_text(json.dumps(config))
+    folder = root / "trained"
+    with contextlib.redirect_stdout(io.StringIO()):
+        helper.create_dummy_models(str(folder), str(config_path))
     return folder
 
 
@@ -256,10 +275,11 @@ class TestPartialModelDirectoryCli:
         assert captured.out == ""
 
     @pytest.mark.parametrize("value", [{"a": 1}, [1, 2]], ids=["object", "array"])
-    def test_unconvertible_feature_value_exits_model_error(self, monkeypatch, tmp_path, trained_models, capsys,
-                                                           value):
+    def test_unconvertible_feature_value_exits_model_error(self, monkeypatch, tmp_path, untyped_feature_models,
+                                                           capsys, value):
         # 'hour' is a trained feature that serverDataInput does not type (additionalProperties: true).
-        code = run_cli(monkeypatch, copy_of(trained_models, tmp_path), {"server_name_id": "SRV59", "hour": value})
+        code = run_cli(monkeypatch, copy_of(untyped_feature_models, tmp_path),
+                       {"server_name_id": "SRV59", "hour": value})
         captured = capsys.readouterr()
         body = envelope(captured.err)
         assert code == ExitCode.CONFIG_ERROR
@@ -267,9 +287,11 @@ class TestPartialModelDirectoryCli:
         assert body["details"]["model_type"] in TYPES
         assert captured.out == ""
 
-    def test_unconvertible_string_value_uses_zero(self, monkeypatch, tmp_path, trained_models, capsys):
+    def test_unconvertible_string_value_uses_zero(self, monkeypatch, tmp_path, untyped_feature_models, capsys):
         # A string the predictor cannot convert becomes 0.0 (predictor.py prepare_features), not an error.
-        code = run_cli(monkeypatch, copy_of(trained_models, tmp_path), {"server_name_id": "SRV59", "hour": "abc"})
+        folder = copy_of(untyped_feature_models, tmp_path)
+        assert "hour" in joblib.load(folder / "health_prediction_feature_importance.pkl")["names"]
+        code = run_cli(monkeypatch, folder, {"server_name_id": "SRV59", "hour": "abc"})
         assert code == ExitCode.SUCCESS
         assert "overall_risk" in json.loads(capsys.readouterr().out)
 
