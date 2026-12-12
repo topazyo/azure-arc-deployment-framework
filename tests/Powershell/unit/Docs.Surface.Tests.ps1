@@ -20,9 +20,10 @@
 #   are the Python checker's C1 rule (tests/Python/test_docs_surface.py).
 # - A parameter is written in full or as a declared alias. PowerShell also binds an unambiguous prefix; a doc should
 #   not rely on it. An unknown parameter is taken to have a value, and plays no part in choosing the parameter set.
-# - A splat binds the keys of the nearest '$var = @{ ... }' before the call in the same fence. Anything else
-#   ([ordered]@{}, a hashtable built elsewhere or with '$var.Key = ...') counts as unresolved, and such a call gets no
-#   PS-BIND check. Write the splatted hashtable as one literal next to the call.
+# - A splat binds the keys of the nearest '$var = @{ ... }' before the call in the same fence. With no such literal
+#   ([ordered]@{}, a hashtable built elsewhere) the splat is unresolved and the call gets no PS-BIND check. Keys added
+#   later with '$var.Key = ...' are not seen: the call binds with the literal's keys only. Write the splatted
+#   hashtable as one literal next to the call.
 # - Values passed by position are not checked against a ValidateSet.
 #
 # A doc is enrolled in $CheckedDocs by the change that makes it pass. A tracked script that does not parse is listed
@@ -414,8 +415,10 @@ Describe 'Docs surface' {
         }
 
         It 'the known-unparsed scripts parse' -Tag 'KnownDefect' {
+            # A count with -Because, not a string comparison: Pester cuts the string excerpt of a -BeExactly message to
+            # the console width, and the known-defects.json marker pins the whole problem list.
             $problems = @(Get-ScriptParseProblem -Root $script:RepoRoot -RelativePath $script:KnownUnparsed)
-            ($problems -join "`n") | Should -BeExactly ''
+            $problems.Count | Should -Be 0 -Because ($problems -join ' | ')
         }
     }
 }
