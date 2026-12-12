@@ -49,10 +49,12 @@ def _precursor_rows(as_strings=False):
     return {"timestamp": times, "cpu_usage": [0.1, 0.1, 0.9], "failure_occurred": [0, 0, 1]}
 
 
-def _junk_row_frame(junk="not-a-time"):
+def _junk_row_frame(junk="not-a-time", as_strings=True):
+    times = [T0, T0 + pd.Timedelta(minutes=20), junk, T0 + pd.Timedelta(minutes=40)]
+    if as_strings:
+        times = [t.isoformat() if isinstance(t, pd.Timestamp) else t for t in times]
     return pd.DataFrame({
-        "timestamp": [T0.isoformat(), (T0 + pd.Timedelta(minutes=20)).isoformat(), junk,
-                      (T0 + pd.Timedelta(minutes=40)).isoformat()],
+        "timestamp": times,
         "cpu_usage": [0.1, 0.1, 5.0, 0.9],
         "failure_occurred": [0, 0, 0, 1],
     })
@@ -87,12 +89,13 @@ def test_common_failure_causes_frequency_exact(count_a, count_b, missing):
                        "B": (count_b, round(count_b / total * 100, 2))}
 
 
-@pytest.mark.parametrize("junk", ["not-a-time", 1704067200, "01/02/2024 00:00"],
-                         ids=["junk-string", "int-epoch", "us-format"])
-def test_failure_precursors_drop_rows_with_unparseable_timestamp(junk):
+@pytest.mark.parametrize("junk,as_strings", [("not-a-time", True), (1704067200, True),
+                                              ("01/02/2024 00:00", True), (pd.NaT, False)],
+                         ids=["junk-string", "int-epoch", "us-format", "dt64-nat"])
+def test_failure_precursors_drop_rows_with_unparseable_timestamp(junk, as_strings):
     pa = PatternAnalyzer(config={"precursor_window": "1h"})
 
-    result = pa.identify_failure_precursors(_junk_row_frame(junk))
+    result = pa.identify_failure_precursors(_junk_row_frame(junk, as_strings))
 
     assert "error" not in result
     assert [p["metric"] for p in result["precursors"]] == ["cpu_usage"]
@@ -229,7 +232,10 @@ def test_success_path_has_no_error_key(method):
     (["01/02/2024 00:00"], [0.99], 1, None),
     ([pd.NaT, T0], [0.99, 0.95], 2, "2024-01-01T00:00:00+00:00"),
     (["2024-01-01T00:00:00", "2024-01-01T01:00:00"], [0.99, 0.95], 2, "2024-01-01T00:00:00+00:00"),
-], ids=["nat-beside-valid", "only-nat", "int-epoch", "us-format", "dt64-nat-first", "two-valid-hits"])
+    # Frame order decides, not time order: the first row is the later one.
+    (["2024-01-01T01:00:00", "2024-01-01T00:00:00"], [0.99, 0.95], 2, "2024-01-01T01:00:00+00:00"),
+], ids=["nat-beside-valid", "only-nat", "int-epoch", "us-format", "dt64-nat-first", "two-valid-hits",
+        "two-valid-hits-desc"])
 def test_bottlenecks_count_rows_without_valid_timestamp(timestamps, cpu, occurrences, example):
     result = _bottlenecks({"timestamp": timestamps, "cpu_usage": cpu})
 
