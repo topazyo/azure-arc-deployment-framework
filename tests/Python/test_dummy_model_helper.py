@@ -2,8 +2,9 @@
 
 tests/Python/helpers/setup_dummy_models_for_ps_integration.py builds the model directory that the
 Pester real-engine rows and the trained_model_dir fixtures load. These rows pin that its models read
-the serverDataInput fields a caller sends, answer idle and saturated telemetry differently, and give
-the same answers when built in two processes with different hash seeds.
+the serverDataInput fields a caller sends, that its health and failure models rank idle and saturated
+telemetry in the right order, and that two builds in two processes with different hash seeds give the
+same answers.
 """
 import contextlib
 import importlib.util
@@ -144,10 +145,17 @@ def test_training_frame_refuses_a_feature_named_like_a_target():
 
 
 def test_helper_leaves_numpy_global_state_alone(tmp_path):
-    before = np.random.get_state()
-    with contextlib.redirect_stdout(io.StringIO()):
-        load_helper().create_dummy_models(str(tmp_path / "models"), str(CONFIG_PATH))
-    after = np.random.get_state()
+    saved = np.random.get_state()
+    try:
+        # One draw leaves the generator in a state no np.random.seed() call produces, so a helper that
+        # seeds the global state changes it even when an earlier call seeded it the same way.
+        np.random.random()
+        before = np.random.get_state()
+        with contextlib.redirect_stdout(io.StringIO()):
+            load_helper().create_dummy_models(str(tmp_path / "models"), str(CONFIG_PATH))
+        after = np.random.get_state()
+    finally:
+        np.random.set_state(saved)
     assert before[0] == after[0] and before[2:] == after[2:]
     assert np.array_equal(before[1], after[1])
 
