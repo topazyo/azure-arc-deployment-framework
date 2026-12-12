@@ -184,9 +184,9 @@ class PredictiveAnalyticsEngine:
     ) -> Dict[str, Any]:
         """Combine the predictors that ran (None = skipped) into one risk score.
 
-        Each risk is weighted (health 0.4, failure 0.4, anomaly 0.2) and the sum is divided by
-        the weights of the predictors that ran (1.0 for Full), so a single predictor's score is
-        its own risk.
+        Each risk is weighted (health 0.4, failure 0.4, anomaly 0.2), with the weights divided
+        by the sum of the weights of the predictors that ran (1.0 for Full), so a single
+        predictor's score is its own risk.
         """
         try:
             terms = []  # (model type, risk, weight) for each predictor that ran
@@ -200,12 +200,15 @@ class PredictiveAnalyticsEngine:
                 terms.append(('anomaly_detection',
                               1 if anomaly['is_anomaly'] else 0, 0.2))
 
-            weighted_risk = 0.0
+            # Each weight is divided by the total before it multiplies the risk, so one
+            # predictor's score is exactly its risk (weight / weight == 1.0) and Full, whose
+            # weights sum to 1.0, adds the same products as the formula before AR-25.
             total_weight = 0.0
-            for _, risk, weight in terms:
-                weighted_risk += risk * weight
+            for _, _, weight in terms:
                 total_weight += weight
-            risk_score = weighted_risk / total_weight
+            risk_score = 0.0
+            for _, risk, weight in terms:
+                risk_score += risk * (weight / total_weight)
 
             return {
                 'score': risk_score,

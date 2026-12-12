@@ -167,6 +167,26 @@ def test_score_and_level_from_predictors_that_ran(analysis_type, anomaly, expect
     assert isinstance(risk["score"], float)
     assert risk["score"] == pytest.approx(expected)
     assert risk["level"] == _ladder(engine, expected)
+    if analysis_type == "Full":
+        # The expression _calculate_overall_risk evaluated before AR-25, term for term, compared exactly.
+        assert risk["score"] == (1 - 0.65) * 0.4 + 0.45 * 0.4 + 1 * 0.2
+
+
+# Probabilities whose one-model score drifted in the last bit when the weighted sum was divided by the weight
+# afterwards ((r * w) / w): failure 0.1 gave 0.10000000000000002, health 0.18 gave 0.8200000000000002.
+@pytest.mark.parametrize("model_type, probability", [("failure_prediction", 0.1), ("health_prediction", 0.18)],
+                         ids=["failure-0.1", "health-0.18"])
+def test_single_model_score_equals_its_risk(model_type, probability):
+    if model_type == "health_prediction":
+        prediction = {"prediction": {"healthy_probability": probability}, "feature_impacts": {}}
+        overrides, analysis_type, risk = {model_type: prediction}, "Health", 1 - probability
+    else:
+        prediction = {"prediction": {"failure_probability": probability}, "feature_impacts": {}}
+        overrides, analysis_type, risk = {model_type: prediction}, "Failure", probability
+    engine, _ = build_engine(overrides=overrides)
+    score = analyze(engine, analysis_type)["overall_risk"]["score"]
+    assert_ran(engine, analysis_type)
+    assert score == risk
 
 
 # Certainty abs(2p - 1): health abs(1.3 - 1) = 0.3, failure abs(0.9 - 1) = 0.1. No probability model runs
