@@ -231,10 +231,8 @@ def trained_model_dir(tmp_path_factory):
 
     The helper the Pester integration tests use trains the three models with ArcModelTrainer from
     src/config/ai_config.json and saves the nine artifacts. It runs on the interpreter under test, so
-    no pickle is committed and the artifacts match that interpreter's scikit-learn. numpy's global
-    state is seeded for the build and put back afterwards, so later tests see the state they had. The
-    seed does not fix the training data: the helper draws its columns in set order, which changes per
-    process unless PYTHONHASHSEED is set.
+    no pickle is committed and the artifacts match that interpreter's scikit-learn. The helper draws
+    its training rows from its own seeded generator (PR-78) and does not seed numpy's global state.
     """
     import contextlib
     import importlib.util
@@ -248,13 +246,8 @@ def trained_model_dir(tmp_path_factory):
     spec.loader.exec_module(helper)
 
     folder = tmp_path_factory.mktemp("trained_models") / "models"
-    state = np.random.get_state()
-    np.random.seed(21)
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            helper.create_dummy_models(str(folder), config_path)
-    finally:
-        np.random.set_state(state)
+    with contextlib.redirect_stdout(io.StringIO()):
+        helper.create_dummy_models(str(folder), config_path)
     # Not an assert: rows marked xfail(raises=AssertionError) would read a failed build as their xfail.
     missing = [f"{model_type}_{suffix}.pkl"
                for model_type in ("health_prediction", "anomaly_detection", "failure_prediction")
