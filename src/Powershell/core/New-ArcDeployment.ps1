@@ -54,8 +54,9 @@ The returned command is PowerShell syntax: run it in a PowerShell session on the
 target server. Each value passed to New-ArcDeployment that appears in the command is
 a single-quoted PowerShell literal, so pasting the command does not run a $(...)
 subexpression or a ;-separated command held in such a value. The secret placeholder
-stays double-quoted, so a $ or a backtick in the secret pasted over it must be
-escaped with a backtick.
+stays double-quoted, so a $, a backtick or a double quote in the secret pasted over
+it must be escaped with a backtick; even escaped, a double quote can be altered by
+Windows PowerShell 5.1 when it passes the secret to a native program.
 
 New-ArcDeployment refuses a value that appears in the command when it contains a
 double quote, ends in a backslash, is empty or contains a NUL character: Windows
@@ -164,15 +165,18 @@ function New-ArcDeployment {
         # Windows PowerShell 5.1 can split or alter when passing it to a native program
         # (a double quote, a trailing backslash, an empty value), or that a NUL would cut
         # short, is refused before any command text is written.
-        function Assert-OnboardingValue([string]$Name, [string]$Value) {
+        function Assert-OnboardingValue(
+            [string]$Name,
+            [string]$Value,
+            [string]$Why = 'PowerShell can split, alter or cut it short when passing it to a native program') {
             $reason = $null
             if ([string]::IsNullOrEmpty($Value)) { $reason = 'is empty' }
             if ($Value.Contains('"')) { $reason = 'contains a double quote' }
-            if ($Value.EndsWith('\')) { $reason = 'ends in a backslash' }
+            if ($Value.EndsWith('\', [StringComparison]::Ordinal)) { $reason = 'ends in a backslash' }
             if ($Value.IndexOf([char]0) -ge 0) { $reason = 'contains a NUL character' }
             if ($reason) {
                 $PSCmdlet.ThrowTerminatingError([System.Management.Automation.ErrorRecord]::new(
-                        [System.ArgumentException]::new("$Name $reason. New-ArcDeployment refuses such a value because PowerShell can split, alter or cut it short when passing it to a native program."),
+                        [System.ArgumentException]::new("$Name $reason. New-ArcDeployment refuses such a value because $Why."),
                         'OnboardingValueRefused', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Name))
             }
         }
@@ -214,9 +218,10 @@ function New-ArcDeployment {
         if ($Tags.Count -gt 0) {
             # Each key and each value is checked on its own, and the joined string
             # again when it is quoted.
+            $tagWhy = 'each tag key and value is checked on its own, whatever its position in the tags argument'
             $tagPairs = foreach ($key in $Tags.Keys) {
-                Assert-OnboardingValue -Name 'Tags' -Value ([string]$key)
-                Assert-OnboardingValue -Name 'Tags' -Value ([string]$Tags[$key])
+                Assert-OnboardingValue -Name 'Tags key' -Value ([string]$key) -Why $tagWhy
+                Assert-OnboardingValue -Name 'Tags value' -Value ([string]$Tags[$key]) -Why $tagWhy
                 "$key=$($Tags[$key])"
             }
             $connectCommand += ' --tags ' + (ConvertTo-OnboardingLiteral -Name 'Tags' -Value (@($tagPairs) -join ';'))

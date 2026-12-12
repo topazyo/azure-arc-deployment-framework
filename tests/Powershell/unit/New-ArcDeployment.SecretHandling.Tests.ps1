@@ -4,8 +4,9 @@
 # text. The command it returns and displays carries an inert placeholder instead.
 #
 # N-2 (PR-69): every operator value that appears in the command is a single-quoted
-# PowerShell literal, and values Windows PowerShell 5.1 would split or alter when
-# passing them to a native program are refused. The second Describe below pins both.
+# PowerShell literal, and values that Windows PowerShell 5.1 can split or alter, or
+# that a NUL would cut short, when passing them to a native program are refused. The
+# second Describe below pins both.
 #
 # This file dot-sources only core/New-ArcDeployment.ps1. It imports no module, so
 # nothing is written to ProgramData or the host.
@@ -298,6 +299,7 @@ Describe 'New-ArcDeployment onboarding command quoting' {
         $r = Invoke-Q (New-QParams @{ Tags = @{ a = '1'; b = '2 3' } })
         $parse = Get-QParse $r.OnboardingCommand
         $element = Get-QArgument $parse '--tags'
+        $parse.Errors | Should -Be 0
         $element.StringConstantType | Should -Be 'SingleQuoted'
         # --tags is emitted last, so its value is the command's last element.
         [object]::ReferenceEquals($element, $parse.Commands[0].CommandElements[-1]) | Should -BeTrue
@@ -316,7 +318,7 @@ Describe 'New-ArcDeployment onboarding command quoting' {
         Assert-QLiteral $parse.Commands[0].CommandElements[0] $path
     }
 
-    It 'passes every value unchanged when the command runs' {
+    It 'passes every value unchanged to a PowerShell stub when the command runs' {
         # The command's head is this stub's name, not azcmagent; the first assertion
         # checks that the name resolves to the stub function.
         function Invoke-Pr69ArgvStub { , $args }
@@ -341,33 +343,34 @@ Describe 'New-ArcDeployment onboarding command quoting' {
     }
 
     It 'refuses <Case>' -ForEach @(
-        @{ Case = 'a double quote in ResourceGroupName'; Set = @{ ResourceGroupName = 'x"y' }; Expect = 'ResourceGroupName' }
-        @{ Case = 'a double quote in SubscriptionId'; Set = @{ SubscriptionId = 'x"y' }; Expect = 'SubscriptionId' }
-        @{ Case = 'a double quote in Location'; Set = @{ Location = 'x"y' }; Expect = 'Location' }
-        @{ Case = 'a double quote in TenantId'; Set = @{ TenantId = 'x"y' }; Expect = 'TenantId' }
-        @{ Case = 'a double quote in ServicePrincipalAppId'; Set = @{ ServicePrincipalAppId = 'x"y' }; Expect = 'ServicePrincipalAppId' }
-        @{ Case = 'a double quote in CorrelationId'; Set = @{ CorrelationId = 'x"y' }; Expect = 'CorrelationId' }
-        @{ Case = 'a double quote in Cloud'; Set = @{ Cloud = 'x"y' }; Expect = 'Cloud' }
-        @{ Case = 'a double quote in ProxyUrl'; Set = @{ ProxyUrl = 'x"y' }; Expect = 'ProxyUrl' }
-        @{ Case = 'a double quote in ProxyBypass'; Set = @{ ProxyUrl = 'http://proxy.contoso.com:8080'; ProxyBypass = 'x"y' }; Expect = 'ProxyBypass' }
-        @{ Case = 'a double quote in AzcmagentPath'; Set = @{ AzcmagentPath = 'C:\x"y\azcmagent.exe' }; Expect = 'AzcmagentPath' }
-        @{ Case = 'a double quote in a tag key'; Set = @{ Tags = @{ 'x"y' = 'v' } }; Expect = 'Tags' }
-        @{ Case = 'a double quote in a tag value'; Set = @{ Tags = @{ k = 'x"y' } }; Expect = 'Tags' }
-        @{ Case = 'a trailing backslash in ResourceGroupName'; Set = @{ ResourceGroupName = 'a b\' }; Expect = 'ResourceGroupName' }
-        @{ Case = 'a trailing backslash in the only tag value'; Set = @{ Tags = @{ k = 'a b\' } }; Expect = 'Tags' }
-        @{ Case = 'a trailing backslash in a tag value that is not last'; Set = @{ Tags = @{ a = 'x y\'; b = 'z' } }; Expect = 'Tags' }
-        @{ Case = 'a trailing backslash in AzcmagentPath'; Set = @{ AzcmagentPath = 'C:\tools\' }; Expect = 'AzcmagentPath' }
-        @{ Case = 'an empty Cloud'; Set = @{ Cloud = '' }; Expect = 'Cloud' }
-        @{ Case = 'an empty AzcmagentPath'; Set = @{ AzcmagentPath = '' }; Expect = 'AzcmagentPath' }
-        @{ Case = 'an empty tag value'; Set = @{ Tags = @{ k = '' } }; Expect = 'Tags' }
-        @{ Case = 'an empty tag key'; Set = @{ Tags = @{ '' = 'v' } }; Expect = 'Tags' }
-        @{ Case = 'a NUL in ResourceGroupName'; Set = @{ ResourceGroupName = "a$([char]0)b" }; Expect = 'ResourceGroupName' }
-        @{ Case = 'a NUL in a tag value'; Set = @{ Tags = @{ k = "a$([char]0)b" } }; Expect = 'Tags' }
+        @{ Case = 'a double quote in ResourceGroupName'; Set = @{ ResourceGroupName = 'x"y' }; Expect = 'ResourceGroupName'; Reason = 'contains a double quote' }
+        @{ Case = 'a double quote in SubscriptionId'; Set = @{ SubscriptionId = 'x"y' }; Expect = 'SubscriptionId'; Reason = 'contains a double quote' }
+        @{ Case = 'a double quote in Location'; Set = @{ Location = 'x"y' }; Expect = 'Location'; Reason = 'contains a double quote' }
+        @{ Case = 'a double quote in TenantId'; Set = @{ TenantId = 'x"y' }; Expect = 'TenantId'; Reason = 'contains a double quote' }
+        @{ Case = 'a double quote in ServicePrincipalAppId'; Set = @{ ServicePrincipalAppId = 'x"y' }; Expect = 'ServicePrincipalAppId'; Reason = 'contains a double quote' }
+        @{ Case = 'a double quote in CorrelationId'; Set = @{ CorrelationId = 'x"y' }; Expect = 'CorrelationId'; Reason = 'contains a double quote' }
+        @{ Case = 'a double quote in Cloud'; Set = @{ Cloud = 'x"y' }; Expect = 'Cloud'; Reason = 'contains a double quote' }
+        @{ Case = 'a double quote in ProxyUrl'; Set = @{ ProxyUrl = 'x"y' }; Expect = 'ProxyUrl'; Reason = 'contains a double quote' }
+        @{ Case = 'a double quote in ProxyBypass'; Set = @{ ProxyUrl = 'http://proxy.contoso.com:8080'; ProxyBypass = 'x"y' }; Expect = 'ProxyBypass'; Reason = 'contains a double quote' }
+        @{ Case = 'a double quote in AzcmagentPath'; Set = @{ AzcmagentPath = 'C:\x"y\azcmagent.exe' }; Expect = 'AzcmagentPath'; Reason = 'contains a double quote' }
+        @{ Case = 'a double quote in a tag key'; Set = @{ Tags = @{ 'x"y' = 'v' } }; Expect = 'Tags key'; Reason = 'contains a double quote' }
+        @{ Case = 'a double quote in a tag value'; Set = @{ Tags = @{ k = 'x"y' } }; Expect = 'Tags value'; Reason = 'contains a double quote' }
+        @{ Case = 'a trailing backslash in ResourceGroupName'; Set = @{ ResourceGroupName = 'a b\' }; Expect = 'ResourceGroupName'; Reason = 'ends in a backslash' }
+        @{ Case = 'a trailing backslash in the only tag value'; Set = @{ Tags = @{ k = 'a b\' } }; Expect = 'Tags value'; Reason = 'ends in a backslash' }
+        # The pair reads 'x y\=v', so the joined tags string never ends in a backslash.
+        @{ Case = 'a trailing backslash in a tag key'; Set = @{ Tags = @{ 'x y\' = 'v' } }; Expect = 'Tags key'; Reason = 'ends in a backslash' }
+        @{ Case = 'a trailing backslash in AzcmagentPath'; Set = @{ AzcmagentPath = 'C:\tools\' }; Expect = 'AzcmagentPath'; Reason = 'ends in a backslash' }
+        @{ Case = 'an empty Cloud'; Set = @{ Cloud = '' }; Expect = 'Cloud'; Reason = 'is empty' }
+        @{ Case = 'an empty AzcmagentPath'; Set = @{ AzcmagentPath = '' }; Expect = 'AzcmagentPath'; Reason = 'is empty' }
+        @{ Case = 'an empty tag value'; Set = @{ Tags = @{ k = '' } }; Expect = 'Tags value'; Reason = 'is empty' }
+        @{ Case = 'an empty tag key'; Set = @{ Tags = @{ '' = 'v' } }; Expect = 'Tags key'; Reason = 'is empty' }
+        @{ Case = 'a NUL in ResourceGroupName'; Set = @{ ResourceGroupName = "a$([char]0)b" }; Expect = 'ResourceGroupName'; Reason = 'contains a NUL character' }
+        @{ Case = 'a NUL in a tag value'; Set = @{ Tags = @{ k = "a$([char]0)b" } }; Expect = 'Tags value'; Reason = 'contains a NUL character' }
     ) {
         $err = { Invoke-Q (New-QParams $Set) } | Should -Throw -PassThru
         $err.FullyQualifiedErrorId | Should -Be 'OnboardingValueRefused,New-ArcDeployment'
         $err.Exception | Should -BeOfType ([System.ArgumentException])
-        $err.Exception.Message | Should -BeLike "$Expect *"
+        $err.Exception.Message | Should -BeLike "$Expect $Reason. *"
     }
 
     It 'returns <Want> under <Mode> for ResourceGroupName <Value>' -ForEach @(
@@ -405,6 +408,8 @@ Describe 'New-ArcDeployment onboarding command quoting' {
         $withCommand = @($objects | Where-Object { $_.PSObject.Properties.Name -contains 'OnboardingCommand' })
         if ($Want -eq 'no command') {
             $withCommand.Count | Should -Be 0
+            # The record written before the refusal shows the Information stream was captured.
+            @($info).Count | Should -BeGreaterThan 0
             $commandRecords.Count | Should -Be 0
             $caught | Should -Not -BeNullOrEmpty -Because 'the refusal must stop the call'
             $caught.FullyQualifiedErrorId | Should -BeLike 'OnboardingValueRefused,*'
@@ -449,7 +454,7 @@ Describe 'New-ArcDeployment onboarding command quoting' {
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'New-ArcDeployment'
             }, $false)
         $notes = [string]$function.GetHelpContent().Notes
-        foreach ($phrase in 'PowerShell syntax', 'single-quoted PowerShell literal', 'double quote', 'ends in a backslash', 'is empty', 'NUL character') {
+        foreach ($phrase in 'PowerShell syntax', 'single-quoted PowerShell literal', 'double quote, ends in a backslash, is empty or contains a NUL character') {
             $notes.Contains($phrase) | Should -BeTrue -Because "the help NOTES must say '$phrase'"
         }
     }
