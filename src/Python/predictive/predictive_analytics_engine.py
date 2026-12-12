@@ -204,13 +204,19 @@ class PredictiveAnalyticsEngine:
         failure: Dict[str, Any],
         anomaly: Dict[str, Any]
     ) -> float:
-        """Calculate confidence level in the risk assessment"""
-        confidence_factors = [
-            health['prediction']['healthy_probability'],
-            failure['prediction']['failure_probability'],
-            abs(anomaly['anomaly_score'])
+        """Return how certain the health and failure models are, from 0.0 to 1.0.
+
+        Each probability p gives abs(2p - 1): 1.0 at p = 0 or 1, 0.0 at p = 0.5.
+        The result is the mean over P(healthy) and P(failure), clamped to
+        [0, 1]. It is model certainty, not a calibrated probability. The
+        anomaly score is left out: IsolationForest's score_samples is not a
+        probability.
+        """
+        certainties = [
+            abs(2 * health['prediction']['healthy_probability'] - 1),
+            abs(2 * failure['prediction']['failure_probability'] - 1),
         ]
-        return np.mean(confidence_factors)
+        return np.clip(np.mean(certainties), 0.0, 1.0)
 
     def _identify_risk_factors(
         self,
@@ -245,7 +251,7 @@ class PredictiveAnalyticsEngine:
         if anomaly['is_anomaly']:
             risk_factors.append({
                 'factor': 'Anomalous Behavior',
-                'impact': anomaly['anomaly_score'],
+                'impact': abs(anomaly['anomaly_score']),
                 'category': 'Anomaly'
             })
 
@@ -347,8 +353,16 @@ class PredictiveAnalyticsEngine:
                     collected.extend(iter_recs(item))
             return collected
 
+        # The same recommendation can sit at several levels (for example
+        # performance and performance.resource_usage); keep the first copy
+        # of each (action, details) pair, in the order found.
         recommendations: List[Dict[str, Any]] = []
+        seen_recs = set()
         for rec in iter_recs(patterns):
+            rec_key = (rec.get('action', ''), rec.get('details', ''))
+            if rec_key in seen_recs:
+                continue
+            seen_recs.add(rec_key)
             recommendations.append(
                 {
                     'category': 'Pattern',
