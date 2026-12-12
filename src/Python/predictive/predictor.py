@@ -195,6 +195,11 @@ class ArcPredictor:
 
         self.logger.info("Model load completed.")
 
+        # A refusal is never cached (PR-120): after a refusal, the next instance runs the check
+        # again, so a directory fixed in-process, or a change of effective uid, is judged afresh.
+        if refusal is not None:
+            return
+
         # PERF-003: Store in cache for future instantiations with same model_dir.
         ArcPredictor._model_cache[cache_key] = {
             'models': dict(self.models),
@@ -205,27 +210,38 @@ class ArcPredictor:
         }
 
     def _artifact_path(self, model_type: str, suffix: str) -> str:
-        """Path of one artifact; the trust check and the loads both build paths here."""
+        """Path of one artifact; the trust check and the loads both build paths here.
+
+        Raises ValueError for a suffix outside _ARTIFACT_SUFFIXES, the files the trust check covers.
+        """
+        if suffix not in _ARTIFACT_SUFFIXES:
+            raise ValueError(f"unknown model artifact suffix {suffix!r}")
         return f"{self.model_dir}/{model_type}_{suffix}.pkl"
 
     def _artifact_fingerprint(self, model_types: List[str]) -> tuple:
-        """(file name, st_mtime_ns, st_size) for each artifact load_models reads (AR-98).
+        """Stat key of the model directory and of each artifact load_models reads (AR-98, PR-120).
 
-        Keyed by file name, not path, so two spellings of one directory share a cache entry.
-        A file that cannot be stat'ed (missing included) gets (file name, None, <error type>)
-        instead of raising; the trust check and the loads then behave as on a cold load (a
-        missing file is reported; another OSError can raise from __init__).
+        Each key is (name, st_mtime_ns, st_size, st_mode, st_uid, st_ctime_ns), the directory's
+        under the name '.'. Keyed by file name, not path, so two spellings of one directory share a
+        cache entry. st_mode and st_uid make a chmod or chown a cache miss. On POSIX, st_ctime_ns
+        catches a same-size rewrite whose mtime was kept or restored (os.utime, cp -p, rsync -t); a
+        rewrite inside one timestamp tick moves neither field, and on Windows st_ctime is the
+        creation time. A path that cannot be stat'ed (missing included)
+        gets (name, None, <error type>) instead of raising; the trust check and the loads then
+        behave as on a cold load.
         """
-        entries = []
+        paths = [('.', self.model_dir)]
         for model_type in model_types:
             for suffix in _ARTIFACT_SUFFIXES:
-                name = f"{model_type}_{suffix}.pkl"
-                try:
-                    st = os.stat(self._artifact_path(model_type, suffix))
-                except OSError as e:
-                    entries.append((name, None, type(e).__name__))
-                    continue
-                entries.append((name, st.st_mtime_ns, st.st_size))
+                paths.append((f"{model_type}_{suffix}.pkl", self._artifact_path(model_type, suffix)))
+        entries = []
+        for name, path in paths:
+            try:
+                st = os.stat(path)
+            except OSError as e:
+                entries.append((name, None, type(e).__name__))
+                continue
+            entries.append((name, st.st_mtime_ns, st.st_size, st.st_mode, st.st_uid, st.st_ctime_ns))
         return tuple(entries)
 
     def _model_dir_trust_problem(self, artifact_paths: List[str]) -> Optional[str]:
@@ -236,7 +252,8 @@ class ArcPredictor:
         artifact symlink that resolves outside the directory. Mode and owner come from
         os.stat (it follows symlinks); containment comes from os.lstat and realpath. A
         missing directory or artifact is not a refusal: the per-type FileNotFoundError
-        path reports it.
+        path reports it. Any other OSError from those calls (PermissionError, ELOOP,
+        NotADirectoryError) is a refusal, so it does not raise out of __init__ (PR-120).
 
         Not applied on Windows, where these mode bits carry no ACL meaning: the PowerShell
         wrappers check the directory ACL (PR-66), and a direct CLI call on Windows has no
@@ -250,6 +267,8 @@ class ArcPredictor:
             problem = _stat_problem(real_dir, os.stat(real_dir), allowed_owners)
         except FileNotFoundError:
             return None  # missing directory: the per-type load reports it
+        except OSError as e:
+            return f"{real_dir} could not be checked: {e}"
         if problem is not None:
             return problem
         for path in artifact_paths:
@@ -263,6 +282,8 @@ class ArcPredictor:
                 problem = _stat_problem(path, os.stat(path), allowed_owners)
             except FileNotFoundError:
                 continue  # missing artifact: the per-type load reports it
+            except OSError as e:
+                return f"{path} could not be checked: {e}"
             if problem is not None:
                 return problem
         return None

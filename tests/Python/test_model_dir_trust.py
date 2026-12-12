@@ -13,6 +13,7 @@ The POSIX rows need POSIX modes and uids. On Windows the check is not applied (P
 PowerShell wrappers check the directory ACL; AD-8 records the direct-CLI gap), so they are
 skipped there, and one Windows row pins that a trusted directory still loads.
 """
+import errno
 import os
 import stat
 
@@ -104,18 +105,36 @@ def _assert_not_refused(p):
         assert not err.startswith(REFUSED_PREFIX), err
 
 
+class _CheckCalls(list):
+    """Realpaths os.stat was asked about while _model_dir_trust_problem ran; .entered counts its runs."""
+
+    entered = 0
+
+
 def _fake_owner_stat(monkeypatch, uid_for):
     """Wrap os.stat so selected paths (matched by realpath) report another owner.
 
-    Returns the list of realpaths the wrapper was asked about.
+    Returns the realpaths the wrapper was asked about while the trust check ran (PR-82 R14): the
+    cache fingerprint also stats every artifact, so calls outside the check are not recorded.
     """
     real_stat = os.stat
-    calls = []
+    real_check = ArcPredictor._model_dir_trust_problem
+    calls = _CheckCalls()
+    inside = []
+
+    def check(self, artifact_paths):
+        calls.entered += 1
+        inside.append(True)
+        try:
+            return real_check(self, artifact_paths)
+        finally:
+            inside.pop()
 
     def fake_stat(path, *args, **kwargs):
         st = real_stat(path, *args, **kwargs)
         resolved = os.path.realpath(os.fspath(path))
-        calls.append(resolved)
+        if inside:
+            calls.append(resolved)
         uid = uid_for(resolved)
         if uid is None:
             return st
@@ -123,6 +142,7 @@ def _fake_owner_stat(monkeypatch, uid_for):
         fields[stat.ST_UID] = uid
         return os.stat_result(fields, {name: getattr(st, name) for name in STAT_TIME_FIELDS})
 
+    monkeypatch.setattr(ArcPredictor, "_model_dir_trust_problem", check)
     monkeypatch.setattr(predictor_module.os, "stat", fake_stat)
     return calls
 
@@ -175,6 +195,7 @@ def test_model_dir_owned_by_another_user_is_refused(tmp_path, monkeypatch, real_
     real_dir = os.path.realpath(str(d))
     calls = _fake_owner_stat(monkeypatch, lambda path: real_uid + 1 if path == real_dir else None)
     p = ArcPredictor(model_dir=str(d))
+    assert calls.entered == 1, "premise: the trust check ran once"
     assert real_dir in calls, "the wrapped os.stat was never asked about the model directory"
     _assert_refused(p, f"{real_dir} is owned by uid {real_uid + 1}")
 
@@ -206,6 +227,7 @@ def test_artifact_owned_by_another_user_is_refused(tmp_path, monkeypatch, real_u
     target = os.path.realpath(str(d / "anomaly_detection_model.pkl"))
     calls = _fake_owner_stat(monkeypatch, lambda path: real_uid + 1 if path == target else None)
     p = ArcPredictor(model_dir=str(d))
+    assert calls.entered == 1, "premise: the trust check ran once"
     assert target in calls, "the wrapped os.stat was never asked about the artifact"
     _assert_refused(p, f"anomaly_detection_model.pkl is owned by uid {real_uid + 1}")
 
@@ -226,8 +248,9 @@ def test_root_owned_artifacts_are_accepted(tmp_path, monkeypatch, real_uid):
     )
     p = ArcPredictor(model_dir=str(d))
     assert geteuid_calls, "the check never asked for the effective uid"
-    assert under in calls
-    assert {os.path.join(under, a) for a in ARTIFACTS} <= set(calls)
+    assert calls.entered == 1, "premise: the trust check ran once"
+    assert under in calls, "the trust check never stat'ed the model directory"
+    assert {os.path.join(under, a) for a in ARTIFACTS} <= set(calls), "the trust check skipped an artifact"
     _assert_not_refused(p)
     assert len(CANARY_HITS) == len(ARTIFACTS)
 
@@ -314,6 +337,139 @@ def test_nonexistent_model_dir_keeps_file_not_found_path(tmp_path):
     p = ArcPredictor(model_dir=str(tmp_path / "absent"))
     assert set(p.model_load_errors) == set(MODEL_TYPES)
     _assert_not_refused(p)
+
+
+# --- PR-120: symlinked model directory (guard rows; base already accepts it) -------------------
+
+
+@POSIX_ONLY
+def test_symlinked_model_dir_loads(tmp_path):
+    d = _model_dir(tmp_path)
+    link = tmp_path / "link"
+    link.symlink_to(d)
+    p = ArcPredictor(model_dir=str(link))
+    _assert_not_refused(p)
+    assert sorted(CANARY_HITS) == sorted(a[:-4] for a in ARTIFACTS)
+
+
+@POSIX_ONLY
+def test_symlinked_model_dir_with_in_dir_artifact_symlink_loads(tmp_path):
+    # Containment is judged against realpath(model_dir); judged against the link's own path, the
+    # in-directory symlink's target would look outside the directory.
+    d = _model_dir(tmp_path, artifacts=[a for a in ARTIFACTS if a != "health_prediction_model.pkl"])
+    _write_canary(str(d / "real_health.pkl"), "real_health")
+    (d / "health_prediction_model.pkl").symlink_to(d / "real_health.pkl")
+    link = tmp_path / "link"
+    link.symlink_to(d)
+    p = ArcPredictor(model_dir=str(link))
+    _assert_not_refused(p)
+    assert "real_health" in CANARY_HITS
+
+
+@POSIX_ONLY
+def test_symlinked_model_dir_with_writable_target_is_refused(tmp_path):
+    d = _model_dir(tmp_path, dir_mode=0o777)
+    link = tmp_path / "link"
+    link.symlink_to(d)
+    p = ArcPredictor(model_dir=str(link))
+    _assert_refused(p, f"{os.path.realpath(str(d))} is group-writable")
+
+
+# --- PR-120: an OSError other than FileNotFoundError refuses instead of raising ----------------
+
+
+def _skip_as_root():
+    if os.geteuid() == 0:
+        pytest.skip("root bypasses directory search permission")
+
+
+@POSIX_ONLY
+@pytest.mark.parametrize("suffix", ["model", "feature_importance"])
+def test_looping_artifact_symlink_is_refused_without_raising(tmp_path, suffix):
+    name = f"health_prediction_{suffix}.pkl"
+    d = _model_dir(tmp_path, artifacts=[a for a in ARTIFACTS if a != name])
+    loop = d / name
+    loop.symlink_to(loop)
+    with pytest.raises(OSError) as raised:
+        os.stat(str(loop))
+    assert raised.value.errno == errno.ELOOP, "premise: stat on the artifact fails with ELOOP"
+    p = ArcPredictor(model_dir=str(d))
+    _assert_refused(p, f"{name} could not be checked")
+
+
+@POSIX_ONLY
+def test_unsearchable_model_dir_is_refused_without_raising(tmp_path):
+    _skip_as_root()
+    d = _model_dir(tmp_path)
+    _chmod(str(d), 0o600)
+    try:
+        with pytest.raises(PermissionError):
+            os.stat(str(d / ARTIFACTS[0]))
+        p = ArcPredictor(model_dir=str(d))
+    finally:
+        _chmod(str(d), 0o755)
+    _assert_refused(p, "could not be checked")
+
+
+@POSIX_ONLY
+def test_unsearchable_parent_is_refused_without_raising(tmp_path):
+    _skip_as_root()
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    d = _model_dir(parent)
+    _chmod(str(parent), 0o600)
+    try:
+        with pytest.raises(PermissionError):
+            os.stat(str(d))
+        p = ArcPredictor(model_dir=str(d))
+    finally:
+        _chmod(str(parent), 0o755)
+    _assert_refused(p, "models could not be checked")
+
+
+@POSIX_ONLY
+def test_model_dir_that_is_a_file_is_refused_without_raising(tmp_path):
+    f = tmp_path / "notadir"
+    f.write_text("x")
+    _chmod(str(f), 0o644)
+    p = ArcPredictor(model_dir=str(f))
+    _assert_refused(p, "could not be checked")
+
+
+# --- PR-120: a refusal is never served from the cache -------------------------------------------
+
+
+@POSIX_ONLY
+def test_refusal_is_not_served_from_cache(tmp_path, monkeypatch, real_uid):
+    if real_uid == 0:
+        pytest.skip("root-owned artifacts are accepted, so a faked effective uid cannot refuse them")
+    d = _model_dir(tmp_path)
+    geteuid_calls = []
+
+    def other_euid():
+        geteuid_calls.append(True)
+        return real_uid + 1
+
+    with monkeypatch.context() as m:
+        m.setattr(predictor_module.os, "geteuid", other_euid)
+        first = ArcPredictor(model_dir=str(d))
+    assert geteuid_calls, "premise: the check asked for the faked effective uid"
+    _assert_refused(first, f"is owned by uid {real_uid}")
+    assert os.path.realpath(str(d)) not in ArcPredictor._model_cache, "a refusal must not be cached"
+    second = ArcPredictor(model_dir=str(d))
+    _assert_not_refused(second)
+    assert sorted(CANARY_HITS) == sorted(a[:-4] for a in ARTIFACTS)
+
+
+@POSIX_ONLY
+def test_refused_then_fixed_dir_loads_in_same_process(tmp_path):
+    d = _model_dir(tmp_path, dir_mode=0o777)
+    first = ArcPredictor(model_dir=str(d))
+    _assert_refused(first, "is group-writable")
+    _chmod(str(d), 0o755)
+    second = ArcPredictor(model_dir=str(d))
+    _assert_not_refused(second)
+    assert sorted(CANARY_HITS) == sorted(a[:-4] for a in ARTIFACTS)
 
 
 @POSIX_ONLY

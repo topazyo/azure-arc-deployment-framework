@@ -11,8 +11,10 @@ confidence order, so the result does not depend on PYTHONHASHSEED.
 import logging
 import os
 import shutil
+import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import joblib
@@ -28,6 +30,10 @@ SUFFIXES = ("model", "scaler", "feature_importance")
 SRC_DIR = Path(predictor_module.__file__).resolve().parents[2]
 REAL_LOAD = joblib.load
 TWO_SECONDS_NS = 2 * 10**9
+STAT_TIME_FIELDS = ("st_atime", "st_mtime", "st_ctime", "st_atime_ns", "st_mtime_ns", "st_ctime_ns")
+POSIX_ONLY = pytest.mark.skipif(
+    os.name != "posix", reason="POSIX chmod and ctime; on Windows chmod sets only the read-only bit "
+                               "and st_ctime is the creation time")
 
 
 @pytest.fixture(autouse=True)
@@ -225,6 +231,133 @@ def test_cache_reloads_after_artifact_is_removed(tmp_path, load_spy):
     second = ArcPredictor(str(tmp_path))
     assert "failure_prediction" not in second.models
     assert "failure_prediction" in second.model_load_errors
+
+
+# --- PR-120: st_mode, st_uid, st_ctime_ns and the model directory in the fingerprint --------------
+
+
+def _override_in_fingerprint(monkeypatch, target, field_index, value_for):
+    """While _artifact_fingerprint runs, os.stat of target (by realpath) reports one field changed.
+
+    The time fields are kept, so only that field differs; the trust check sees the real stat.
+    Returns a list that gets one entry per changed stat result.
+    """
+    real_stat = os.stat
+    real_fingerprint = ArcPredictor._artifact_fingerprint
+    inside = []
+    applied = []
+
+    def fingerprint(self, model_types):
+        inside.append(True)
+        try:
+            return real_fingerprint(self, model_types)
+        finally:
+            inside.pop()
+
+    def fake_stat(path, *args, **kwargs):
+        st = real_stat(path, *args, **kwargs)
+        if not inside or os.path.realpath(os.fspath(path)) != target:
+            return st
+        fields = list(st[:10])
+        fields[field_index] = value_for(st)
+        applied.append(fields[field_index])
+        return os.stat_result(fields, {name: getattr(st, name) for name in STAT_TIME_FIELDS})
+
+    monkeypatch.setattr(ArcPredictor, "_artifact_fingerprint", fingerprint)
+    monkeypatch.setattr(predictor_module.os, "stat", fake_stat)
+    return applied
+
+
+@pytest.mark.parametrize("which,field_index,value_for", [
+    pytest.param("artifact", stat.ST_MODE, lambda st: st.st_mode ^ stat.S_IXUSR, id="artifact_st_mode"),
+    pytest.param("artifact", stat.ST_UID, lambda st: st.st_uid + 1, id="artifact_st_uid"),
+    pytest.param("dir", stat.ST_MODE, lambda st: st.st_mode ^ stat.S_IXGRP, id="model_dir_st_mode"),
+    pytest.param("dir", stat.ST_UID, lambda st: st.st_uid + 1, id="model_dir_st_uid"),
+])
+def test_cache_reloads_when_only_one_stat_field_differs(tmp_path, monkeypatch, load_spy, which, field_index,
+                                                       value_for):
+    _write_small_artifacts(tmp_path)
+    _first_instance_loads_all(tmp_path, load_spy)
+    target = os.path.realpath(str(tmp_path) if which == "dir" else _artifact(tmp_path, "health_prediction", "model"))
+    applied = _override_in_fingerprint(monkeypatch, target, field_index, value_for)
+    second = ArcPredictor(str(tmp_path))
+    assert applied, f"premise: the fingerprint stat'ed the {which} and saw the changed field"
+    assert len(load_spy.calls) == 18, f"a changed {which} stat field must invalidate the cache entry"
+    assert sorted(second.models) == sorted(MODEL_TYPES), second.model_load_errors
+
+
+@POSIX_ONLY
+def test_cache_reloads_after_artifact_chmod(tmp_path, load_spy):
+    _write_small_artifacts(tmp_path)
+    _first_instance_loads_all(tmp_path, load_spy)
+    path = _artifact(tmp_path, "anomaly_detection", "scaler")
+    os.chmod(path, 0o600)
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600, "premise: the chmod applied"
+    ArcPredictor(str(tmp_path))
+    assert len(load_spy.calls) == 18, "a chmod of an artifact must invalidate the cache entry"
+
+
+@POSIX_ONLY
+def test_cache_reloads_after_model_dir_chmod(tmp_path, load_spy):
+    os.chmod(str(tmp_path), 0o755)
+    _write_small_artifacts(tmp_path)
+    _first_instance_loads_all(tmp_path, load_spy)
+    os.chmod(str(tmp_path), 0o700)
+    assert stat.S_IMODE(os.stat(str(tmp_path)).st_mode) == 0o700, "premise: the chmod applied"
+    ArcPredictor(str(tmp_path))
+    assert len(load_spy.calls) == 18, "a chmod of the model directory must invalidate the cache entry"
+
+
+@POSIX_ONLY
+def test_cache_reloads_after_same_size_rewrite_with_restored_mtime(tmp_path, load_spy):
+    """PR-82 O4, partly: a same-size rewrite whose st_mtime_ns is restored is seen through st_ctime_ns."""
+    _write_small_artifacts(tmp_path, tag="v1")
+    first = _first_instance_loads_all(tmp_path, load_spy)
+    assert first.models["health_prediction"]["tag"] == "v1", "premise: the first instance loaded v1"
+    path = _artifact(tmp_path, "health_prediction", "model")
+    before = os.stat(path)
+    joblib.dump({"model": "health_prediction", "tag": "v2"}, path)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = os.stat(path)
+    for _ in range(200):  # a coarse ctime clock can tie; a chmod to the same mode moves only ctime
+        if after.st_ctime_ns != before.st_ctime_ns:
+            break
+        time.sleep(0.01)
+        os.chmod(path, stat.S_IMODE(before.st_mode))
+        after = os.stat(path)
+    assert after.st_size == before.st_size, "premise: the rewrite keeps the size"
+    assert after.st_mtime_ns == before.st_mtime_ns, "premise: the mtime is restored"
+    assert after.st_mode == before.st_mode and after.st_uid == before.st_uid, "premise: mode and owner kept"
+    assert after.st_ctime_ns != before.st_ctime_ns, "premise: the ctime moved"
+    second = ArcPredictor(str(tmp_path))
+    assert second.models["health_prediction"]["tag"] == "v2", "a same-size rewrite must not serve the cached v1"
+
+
+# --- PR-120: _artifact_path refuses a suffix outside _ARTIFACT_SUFFIXES --------------------------
+
+
+def _path_predictor(model_dir):
+    predictor = ArcPredictor.__new__(ArcPredictor)
+    predictor.model_dir = str(model_dir)
+    return predictor
+
+
+@pytest.mark.parametrize("suffix", [
+    pytest.param("other", id="other"),
+    pytest.param("mode", id="mode"),
+    pytest.param("", id="empty"),
+    pytest.param("model.pkl", id="model.pkl"),
+])
+def test_artifact_path_refuses_unknown_suffix(tmp_path, suffix):
+    with pytest.raises(ValueError):
+        _path_predictor(tmp_path)._artifact_path("health_prediction", suffix)
+
+
+def test_artifact_path_accepts_each_listed_suffix(tmp_path):
+    predictor = _path_predictor(tmp_path)
+    for suffix in SUFFIXES:
+        assert predictor._artifact_path("health_prediction", suffix) == \
+            f"{tmp_path}/health_prediction_{suffix}.pkl"
 
 
 # --- AR-106: non-finite feature values -----------------------------------------------------------
