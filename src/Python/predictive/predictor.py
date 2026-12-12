@@ -1,3 +1,4 @@
+import math
 import os
 import stat
 import numpy as np
@@ -46,10 +47,18 @@ class ArcPredictor:
 
     def load_models(self):
         """Load all trained models and scalers."""
-        # PERF-003: Check the process-level artifact cache first.
+        model_types = [
+            'health_prediction',
+            'anomaly_detection',
+            'failure_prediction']
+
+        # PERF-003: Check the process-level artifact cache first. AR-98: an entry is used only
+        # while the artifacts' fingerprint is unchanged; it is taken before any load, so a file
+        # replaced during the loads below is seen by the next instance.
         cache_key = os.path.realpath(self.model_dir)
-        if cache_key in ArcPredictor._model_cache:
-            cached = ArcPredictor._model_cache[cache_key]
+        fingerprint = self._artifact_fingerprint(model_types)
+        cached = ArcPredictor._model_cache.get(cache_key)
+        if cached is not None and cached['fingerprint'] == fingerprint:
             self.models = dict(cached['models'])
             self.scalers = dict(cached['scalers'])
             self.feature_info = dict(cached['feature_info'])
@@ -59,11 +68,9 @@ class ArcPredictor:
                 "(skipped disk I/O)."
             )
             return
-
-        model_types = [
-            'health_prediction',
-            'anomaly_detection',
-            'failure_prediction']
+        if cached is not None:
+            self.logger.info(
+                "ArcPredictor: model artifacts changed since they were cached; reloading.")
 
         # AR-63: joblib.load runs pickle, which executes code, so check every artifact
         # path before the first load and refuse the whole directory on any problem.
@@ -194,11 +201,32 @@ class ArcPredictor:
             'scalers': dict(self.scalers),
             'feature_info': dict(self.feature_info),
             'model_load_errors': dict(self.model_load_errors),
+            'fingerprint': fingerprint,
         }
 
     def _artifact_path(self, model_type: str, suffix: str) -> str:
         """Path of one artifact; the trust check and the loads both build paths here."""
         return f"{self.model_dir}/{model_type}_{suffix}.pkl"
+
+    def _artifact_fingerprint(self, model_types: List[str]) -> tuple:
+        """(file name, st_mtime_ns, st_size) for each artifact load_models reads (AR-98).
+
+        Keyed by file name, not path, so two spellings of one directory share a cache entry.
+        A file that cannot be stat'ed (missing included) gets (file name, None, <error type>)
+        instead of raising; the trust check and the loads then behave as on a cold load (a
+        missing file is reported; another OSError can raise from __init__).
+        """
+        entries = []
+        for model_type in model_types:
+            for suffix in _ARTIFACT_SUFFIXES:
+                name = f"{model_type}_{suffix}.pkl"
+                try:
+                    st = os.stat(self._artifact_path(model_type, suffix))
+                except OSError as e:
+                    entries.append((name, None, type(e).__name__))
+                    continue
+                entries.append((name, st.st_mtime_ns, st.st_size))
+        return tuple(entries)
 
     def _model_dir_trust_problem(self, artifact_paths: List[str]) -> Optional[str]:
         """Why the model directory must not be unpickled from, or None (AR-63).
@@ -441,11 +469,20 @@ class ArcPredictor:
                         feature_values.append(0.0)
                     else:
                         try:
-                            feature_values.append(float(value))
+                            numeric_value = float(value)
                         except ValueError:
                             self.logger.warning(
                                 f"Could not convert feature '{feature_name}' value '{value}' to float. Using 0.0.")
                             feature_values.append(0.0)
+                            continue
+                        # AR-106: 'nan', 'inf' and overflowing strings convert without error.
+                        if not math.isfinite(numeric_value):
+                            self.logger.warning(
+                                f"Feature '{feature_name}' value '{value}' is not finite for '{model_type}'. "
+                                f"Using 0.0 as default."
+                            )
+                            numeric_value = 0.0
+                        feature_values.append(numeric_value)
 
             # Convert to numpy array and reshape for a single sample
             features_array = np.array([feature_values], dtype=float)
