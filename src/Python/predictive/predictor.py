@@ -195,8 +195,8 @@ class ArcPredictor:
 
         self.logger.info("Model load completed.")
 
-        # A refusal is never cached (PR-120): the next instance runs the check again, so a
-        # directory fixed in-process (or a changed effective uid) is judged afresh.
+        # A refusal is never cached (PR-120): after a refusal, the next instance runs the check
+        # again, so a directory fixed in-process, or a change of effective uid, is judged afresh.
         if refusal is not None:
             return
 
@@ -223,8 +223,10 @@ class ArcPredictor:
 
         Each key is (name, st_mtime_ns, st_size, st_mode, st_uid, st_ctime_ns), the directory's
         under the name '.'. Keyed by file name, not path, so two spellings of one directory share a
-        cache entry. st_mode and st_uid make a chmod or chown a cache miss; st_ctime_ns catches a
-        same-size rewrite within one mtime tick. A path that cannot be stat'ed (missing included)
+        cache entry. st_mode and st_uid make a chmod or chown a cache miss. On POSIX, st_ctime_ns
+        catches a same-size rewrite whose mtime was kept or restored (os.utime, cp -p, rsync -t); a
+        rewrite inside one timestamp tick moves neither field, and on Windows st_ctime is the
+        creation time. A path that cannot be stat'ed (missing included)
         gets (name, None, <error type>) instead of raising; the trust check and the loads then
         behave as on a cold load.
         """

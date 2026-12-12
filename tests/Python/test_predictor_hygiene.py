@@ -309,8 +309,8 @@ def test_cache_reloads_after_model_dir_chmod(tmp_path, load_spy):
 
 
 @POSIX_ONLY
-def test_cache_reloads_after_same_size_rewrite_within_one_mtime(tmp_path, load_spy):
-    """PR-82 O4: a rewrite with the same size and st_mtime_ns is seen through st_ctime_ns."""
+def test_cache_reloads_after_same_size_rewrite_with_restored_mtime(tmp_path, load_spy):
+    """PR-82 O4, partly: a same-size rewrite whose st_mtime_ns is restored is seen through st_ctime_ns."""
     _write_small_artifacts(tmp_path, tag="v1")
     first = _first_instance_loads_all(tmp_path, load_spy)
     assert first.models["health_prediction"]["tag"] == "v1", "premise: the first instance loaded v1"
