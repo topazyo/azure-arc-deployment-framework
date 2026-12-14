@@ -698,6 +698,7 @@ def test_no_descriptor_left_open(tmp_path, scenario):
         joblib.dump(_Boom(), str(d / "health_prediction_model.pkl"))
         _chmod(str(d / "health_prediction_model.pkl"), 0o644)
     assert _open_fds_under(root) == [], "premise: nothing under tmp_path is open before the instance"
+    gc.collect()  # collect earlier rows' garbage first, so a ResourceWarning below is this instance's
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         if scenario == "load_raises":
