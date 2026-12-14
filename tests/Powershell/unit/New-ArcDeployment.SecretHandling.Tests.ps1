@@ -242,6 +242,19 @@ Describe 'New-ArcDeployment onboarding command quoting' {
         Assert-QLiteral (Get-QArgument $parse '--tags') 'k=x$(Write-Output PWNED)'
     }
 
+    It 'joins the tags as Key=Value pairs separated by commas, without inner quotes (card proof)' {
+        $r = Invoke-Q (New-QParams @{ Tags = @{ a = '1'; b = 'Team A' } })
+        $parse = Get-QParse $r.OnboardingCommand
+        $parse.Errors | Should -Be 0
+        $parse.Statements | Should -Be 1
+        $element = Get-QArgument $parse '--tags'
+        $element.StringConstantType | Should -Be 'SingleQuoted'
+        # Hashtable key order is not fixed, so the pairs are compared sorted.
+        @($element.Value -split ',' | Sort-Object) | Should -Be @('a=1', 'b=Team A')
+        $element.Value.Contains(';') | Should -BeFalse
+        $element.Value.Contains("'") | Should -BeFalse
+    }
+
     It 'quotes <Param> as one literal argument' -ForEach @(
         @{ Param = 'ResourceGroupName'; Extra = @{} }
         @{ Param = 'SubscriptionId'; Extra = @{} }
@@ -303,7 +316,7 @@ Describe 'New-ArcDeployment onboarding command quoting' {
         $element.StringConstantType | Should -Be 'SingleQuoted'
         # --tags is emitted last, so its value is the command's last element.
         [object]::ReferenceEquals($element, $parse.Commands[0].CommandElements[-1]) | Should -BeTrue
-        @($element.Value -split ';' | Sort-Object) | Should -Be @('a=1', 'b=2 3')
+        @($element.Value -split ',' | Sort-Object) | Should -Be @('a=1', 'b=2 3')
         $element.Value.Contains('"') | Should -BeFalse
     }
 
@@ -366,11 +379,23 @@ Describe 'New-ArcDeployment onboarding command quoting' {
         @{ Case = 'an empty tag key'; Set = @{ Tags = @{ '' = 'v' } }; Expect = 'Tags key'; Reason = 'is empty' }
         @{ Case = 'a NUL in ResourceGroupName'; Set = @{ ResourceGroupName = "a$([char]0)b" }; Expect = 'ResourceGroupName'; Reason = 'contains a NUL character' }
         @{ Case = 'a NUL in a tag value'; Set = @{ Tags = @{ k = "a$([char]0)b" } }; Expect = 'Tags value'; Reason = 'contains a NUL character' }
+        @{ Case = 'a comma in a tag key'; Set = @{ Tags = @{ 'x,y' = 'v' } }; Expect = 'Tags key'; Reason = 'contains a comma' }
+        @{ Case = 'a comma in a tag value'; Set = @{ Tags = @{ k = 'x,y' } }; Expect = 'Tags value'; Reason = 'contains a comma' }
+        @{ Case = 'an equals sign in a tag key'; Set = @{ Tags = @{ 'x=y' = 'v' } }; Expect = 'Tags key'; Reason = 'contains an equals sign' }
+        @{ Case = 'an equals sign in a tag value'; Set = @{ Tags = @{ k = 'x=y' } }; Expect = 'Tags value'; Reason = 'contains an equals sign' }
+        # The double-quote check runs after the comma check, so its reason is the one reported.
+        @{ Case = 'a comma and a double quote in a tag value'; Set = @{ Tags = @{ k = 'a,b"' } }; Expect = 'Tags value'; Reason = 'contains a double quote' }
     ) {
         $err = { Invoke-Q (New-QParams $Set) } | Should -Throw -PassThru
         $err.FullyQualifiedErrorId | Should -Be 'OnboardingValueRefused,New-ArcDeployment'
         $err.Exception | Should -BeOfType ([System.ArgumentException])
         $err.Exception.Message | Should -BeLike "$Expect $Reason. *"
+    }
+
+    It 'names the comma-separated tags list in a tag refusal' {
+        $err = { Invoke-Q (New-QParams @{ Tags = @{ k = 'x,y' } }) } | Should -Throw -PassThru
+        $err.FullyQualifiedErrorId | Should -Be 'OnboardingValueRefused,New-ArcDeployment'
+        $err.Exception.Message | Should -BeExactly 'Tags value contains a comma. New-ArcDeployment refuses such a value because a tag key or value must pass the same checks wherever it sits in the comma-separated Key=Value list of the tags argument.'
     }
 
     It 'returns <Want> under <Mode> for ResourceGroupName <Value>' -ForEach @(
@@ -427,6 +452,8 @@ Describe 'New-ArcDeployment onboarding command quoting' {
         @{ Case = 'a proxy bypass list'; Set = @{ ProxyUrl = 'http://proxy.contoso.com:8080'; ProxyBypass = 'localhost,127.0.0.1,.contoso.com' }; Flag = '--proxy-bypass'; Expected = 'localhost,127.0.0.1,.contoso.com' }
         @{ Case = 'a tag value with a space'; Set = @{ Tags = @{ Owner = 'Team A' } }; Flag = '--tags'; Expected = 'Owner=Team A' }
         @{ Case = 'a newline in CorrelationId'; Set = @{ CorrelationId = "a`nb" }; Flag = '--correlation-id'; Expected = "a`nb" }
+        @{ Case = 'a semicolon in a tag value'; Set = @{ Tags = @{ k = 'a;b' } }; Flag = '--tags'; Expected = 'k=a;b' }
+        @{ Case = 'an equals sign in ProxyUrl'; Set = @{ ProxyUrl = 'http://proxy.contoso.com:8080/?a=b' }; Flag = '--proxy-url'; Expected = 'http://proxy.contoso.com:8080/?a=b' }
     ) {
         $r = Invoke-Q (New-QParams $Set)
         $parse = Get-QParse $r.OnboardingCommand
@@ -454,7 +481,8 @@ Describe 'New-ArcDeployment onboarding command quoting' {
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'New-ArcDeployment'
             }, $false)
         $notes = [string]$function.GetHelpContent().Notes
-        foreach ($phrase in 'PowerShell syntax', 'single-quoted PowerShell literal', 'double quote, ends in a backslash, is empty or contains a NUL character') {
+        foreach ($phrase in 'PowerShell syntax', 'single-quoted PowerShell literal', 'double quote, ends in a backslash, is empty or contains a NUL character',
+            'separated by commas', 'contains a comma or an equals sign') {
             $notes.Contains($phrase) | Should -BeTrue -Because "the help NOTES must say '$phrase'"
         }
     }
@@ -465,5 +493,21 @@ Describe 'New-ArcDeployment onboarding command quoting' {
         $null = New-ArcDeployment @base -Confirm:$false -InformationVariable info -InformationAction SilentlyContinue -WarningAction SilentlyContinue
         $text = @($info | ForEach-Object { [string]$_.MessageData }) -join "`n"
         $text.Contains('PowerShell syntax') | Should -BeTrue
+    }
+
+    It 'tells the reader to run the command in a PowerShell session in <Doc>' -ForEach @(
+        @{ Doc = 'docs/Usage.md' }
+        @{ Doc = 'README.md' }
+        @{ Doc = 'docs/runbooks/Operations-Runbook.md' }
+    ) {
+        # .NET reads the file, so the read does not go through a Get-Content stub that another test file may leave behind.
+        $docPath = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../../$Doc"))
+        $lines = [System.IO.File]::ReadAllLines($docPath)
+        $lines.Count | Should -BeGreaterThan 0
+        $runLines = @($lines | Where-Object {
+                $_.Contains('PowerShell session') -and
+                ($_.Contains('azcmagent connect') -or $_.Contains('this command') -or $_.Contains('OnboardingCommand'))
+            })
+        $runLines.Count | Should -BeGreaterThan 0 -Because "$Doc must say to run the generated command in a PowerShell session"
     }
 }
