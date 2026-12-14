@@ -383,8 +383,9 @@ Describe 'New-ArcDeployment onboarding command quoting' {
         @{ Case = 'a comma in a tag value'; Set = @{ Tags = @{ k = 'x,y' } }; Expect = 'Tags value'; Reason = 'contains a comma' }
         @{ Case = 'an equals sign in a tag key'; Set = @{ Tags = @{ 'x=y' = 'v' } }; Expect = 'Tags key'; Reason = 'contains an equals sign' }
         @{ Case = 'an equals sign in a tag value'; Set = @{ Tags = @{ k = 'x=y' } }; Expect = 'Tags value'; Reason = 'contains an equals sign' }
-        # The double-quote check runs after the comma check, so its reason is the one reported.
+        # The double-quote check runs after the comma and equals-sign checks, so its reason is the one reported.
         @{ Case = 'a comma and a double quote in a tag value'; Set = @{ Tags = @{ k = 'a,b"' } }; Expect = 'Tags value'; Reason = 'contains a double quote' }
+        @{ Case = 'an equals sign and a double quote in a tag value'; Set = @{ Tags = @{ k = 'a=b"' } }; Expect = 'Tags value'; Reason = 'contains a double quote' }
     ) {
         $err = { Invoke-Q (New-QParams $Set) } | Should -Throw -PassThru
         $err.FullyQualifiedErrorId | Should -Be 'OnboardingValueRefused,New-ArcDeployment'
@@ -482,7 +483,7 @@ Describe 'New-ArcDeployment onboarding command quoting' {
             }, $false)
         $notes = [string]$function.GetHelpContent().Notes
         foreach ($phrase in 'PowerShell syntax', 'single-quoted PowerShell literal', 'double quote, ends in a backslash, is empty or contains a NUL character',
-            'separated by commas', 'contains a comma or an equals sign') {
+            'separated by commas', 'contains a comma or an equals sign', 'emitted without quotes') {
             $notes.Contains($phrase) | Should -BeTrue -Because "the help NOTES must say '$phrase'"
         }
     }

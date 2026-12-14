@@ -65,7 +65,8 @@ program, and a NUL character ends the native command line.
 
 The tags are one argument: Key=Value pairs separated by commas (the azcmagent
 connect reference documents --tags as a comma-delimited list). New-ArcDeployment
-refuses a tag key or value that contains a comma or an equals sign.
+refuses a tag key or value that contains a comma or an equals sign. A tag key or
+value that contains a space is emitted without quotes.
 #>
 function New-ArcDeployment {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
@@ -169,7 +170,8 @@ function New-ArcDeployment {
         # Windows PowerShell 5.1 can split or alter when passing it to a native program
         # (a double quote, a trailing backslash, an empty value), or that a NUL would cut
         # short, is refused before any command text is written. With -TagText, a comma or
-        # an equals sign is refused too: both separate the Key=Value list of the tags argument.
+        # an equals sign is refused too: in the tags argument a comma separates the pairs and
+        # an equals sign separates a key from its value.
         function Assert-OnboardingValue(
             [string]$Name,
             [string]$Value,
