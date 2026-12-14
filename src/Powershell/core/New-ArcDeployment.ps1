@@ -66,7 +66,8 @@ program, and a NUL character ends the native command line.
 The tags are one argument: Key=Value pairs separated by commas (the azcmagent
 connect reference documents --tags as a comma-delimited list). New-ArcDeployment
 refuses a tag key or value that contains a comma or an equals sign. A tag key or
-value that contains a space is emitted without quotes.
+value that contains a space is emitted without quotes of its own inside the tags
+literal.
 #>
 function New-ArcDeployment {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
