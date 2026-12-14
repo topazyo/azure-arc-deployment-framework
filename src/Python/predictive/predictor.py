@@ -1,3 +1,4 @@
+import errno
 import math
 import os
 import stat
@@ -24,6 +25,11 @@ def _stat_problem(path: str, st: os.stat_result, allowed_owners: set) -> Optiona
     return None
 
 
+def _missing(path: str) -> FileNotFoundError:
+    """The FileNotFoundError a load by path would raise for path (its text names the full path)."""
+    return FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path)
+
+
 class ArcPredictor:
     """Loads trained models and makes predictions."""
 
@@ -46,7 +52,19 @@ class ArcPredictor:
         self.load_models()
 
     def load_models(self):
-        """Load all trained models and scalers."""
+        """Load all trained models and scalers.
+
+        PR-121: on POSIX the trust check opens the artifacts it checks and keeps the open files in
+        _checked_artifacts; the loads read those files. Any file still open at the end (unused after a
+        missing model, or after a load raised) is closed here.
+        """
+        self._checked_artifacts: Dict[str, Any] = {}
+        try:
+            self._load_models()
+        finally:
+            self._close_checked_artifacts()
+
+    def _load_models(self):
         model_types = [
             'health_prediction',
             'anomaly_detection',
@@ -124,8 +142,8 @@ class ArcPredictor:
                 continue  # refused: nothing is unpickled
 
             try:
-                self.models[model_type] = joblib.load(model_path)
-                self.scalers[model_type] = joblib.load(scaler_path)
+                self.models[model_type] = self._load_artifact(model_path)
+                self.scalers[model_type] = self._load_artifact(scaler_path)
             except FileNotFoundError as e:
                 self.model_load_errors[model_type] = str(e)
                 self.logger.warning(
@@ -141,7 +159,7 @@ class ArcPredictor:
                 continue
 
             try:
-                loaded_feature_info = joblib.load(feature_info_path)
+                loaded_feature_info = self._load_artifact(feature_info_path)
                 if isinstance(loaded_feature_info, dict):
                     self.feature_info[model_type]['ordered_features'] = loaded_feature_info.get(
                         'names', [])
@@ -249,44 +267,90 @@ class ArcPredictor:
 
         Refuses, on POSIX, a directory or artifact that is group- or world-writable or owned
         by a uid other than the one this process acts as (os.geteuid) or root, and an
-        artifact symlink that resolves outside the directory. Mode and owner come from
-        os.stat (it follows symlinks); containment comes from os.lstat and realpath. A
-        missing directory or artifact is not a refusal: the per-type FileNotFoundError
-        path reports it. Any other OSError from those calls (PermissionError, ELOOP,
-        NotADirectoryError) is a refusal, so it does not raise out of __init__ (PR-120).
+        artifact that is a symlink. PR-121: the directory is opened once (O_DIRECTORY, and
+        O_PATH where the OS has it, so a directory the process may search but not list still
+        opens) and each artifact is opened by name relative to that descriptor with
+        O_NOFOLLOW. Mode and owner come from os.fstat of the open descriptors, and the open
+        artifact files are kept in _checked_artifacts for the loads, so the bytes checked are
+        the bytes unpickled. A missing directory or artifact is not a refusal: it is recorded
+        as a FileNotFoundError naming the artifact path, which the per-type load raises. Any
+        other OSError from the opens or fstat calls (PermissionError, IsADirectoryError,
+        NotADirectoryError) is a refusal, so it does not raise out of __init__ (PR-120). The
+        files the check opened, on a refusal included, are closed by load_models.
 
         Not applied on Windows, where these mode bits carry no ACL meaning: the PowerShell
         wrappers check the directory ACL (PR-66), and a direct CLI call on Windows has no
-        check (AD-8).
+        check (AD-8); the loads there open each path themselves.
         """
         if os.name != 'posix':
             return None
         allowed_owners = {os.geteuid(), 0}
-        real_dir = os.path.realpath(self.model_dir)
+        real_dir = os.path.realpath(self.model_dir)  # names the directory in messages only
+        dir_flags = os.O_DIRECTORY | getattr(os, 'O_PATH', os.O_RDONLY) | os.O_CLOEXEC
         try:
-            problem = _stat_problem(real_dir, os.stat(real_dir), allowed_owners)
+            dir_fd = os.open(self.model_dir, dir_flags)
         except FileNotFoundError:
+            for path in artifact_paths:
+                self._checked_artifacts[path] = _missing(path)
             return None  # missing directory: the per-type load reports it
+        except OSError as e:
+            return f"{real_dir} could not be checked: {e}"
+        try:
+            return self._open_checked_artifacts(dir_fd, real_dir, artifact_paths, allowed_owners)
+        finally:
+            os.close(dir_fd)
+
+    def _open_checked_artifacts(self, dir_fd: int, real_dir: str, artifact_paths: List[str],
+                                allowed_owners: set) -> Optional[str]:
+        """Check the open directory, then open and check each artifact in it (PR-121)."""
+        try:
+            problem = _stat_problem(real_dir, os.fstat(dir_fd), allowed_owners)
         except OSError as e:
             return f"{real_dir} could not be checked: {e}"
         if problem is not None:
             return problem
         for path in artifact_paths:
+            name = os.path.basename(path)
             try:
-                is_link = stat.S_ISLNK(os.lstat(path).st_mode)
-                if is_link:
-                    target = os.path.realpath(path)
-                    if os.path.commonpath([target, real_dir]) != real_dir:
-                        return (f"{path} is a symlink that resolves outside the model "
-                                f"directory ({target})")
-                problem = _stat_problem(path, os.stat(path), allowed_owners)
+                f = open(path, 'rb',
+                         opener=lambda _path, flags, _name=name: os.open(
+                             _name, flags | os.O_NOFOLLOW, dir_fd=dir_fd))
             except FileNotFoundError:
+                self._checked_artifacts[path] = _missing(path)
                 continue  # missing artifact: the per-type load reports it
+            except OSError as e:
+                if e.errno == errno.ELOOP:
+                    return f"{path} is a symlink; model artifacts are not opened through links"
+                return f"{path} could not be checked: {e}"
+            self._checked_artifacts[path] = f
+            try:
+                problem = _stat_problem(path, os.fstat(f.fileno()), allowed_owners)
             except OSError as e:
                 return f"{path} could not be checked: {e}"
             if problem is not None:
                 return problem
         return None
+
+    def _load_artifact(self, path: str) -> Any:
+        """Unpickle one artifact; on POSIX, the file the trust check opened and checked (PR-121).
+
+        Never reopens the path on POSIX: a FileNotFoundError recorded by the check is raised, and a
+        path the check did not open raises KeyError.
+        """
+        if os.name != 'posix':
+            return joblib.load(path)  # no check on Windows (AD-8): loads by path as before
+        entry = self._checked_artifacts.pop(path)
+        if isinstance(entry, FileNotFoundError):
+            raise entry
+        with entry as f:
+            return joblib.load(f)
+
+    def _close_checked_artifacts(self) -> None:
+        """Close every file the trust check opened that no load consumed (PR-121)."""
+        for entry in self._checked_artifacts.values():
+            if not isinstance(entry, FileNotFoundError):
+                entry.close()
+        self._checked_artifacts.clear()
 
     def _ensure_model_loaded(
             self, model_type: str) -> Optional[Dict[str, Any]]:

@@ -45,14 +45,19 @@ def _isolate_cache():
 
 @pytest.fixture
 def load_spy(monkeypatch):
-    """Counts predictor.joblib.load calls; optional hooks run before each real load."""
+    """Counts predictor.joblib.load calls; optional hooks run before each real load.
+
+    On POSIX the loads receive the file object the trust check opened (PR-121); its .name is the
+    artifact path, so calls and hooks see the path on both platforms.
+    """
     calls = []
     hooks = []
 
     def spy(path, *args, **kwargs):
-        calls.append(str(path))
+        name = str(getattr(path, "name", path))
+        calls.append(name)
         for hook in hooks:
-            hook(str(path))
+            hook(name)
         return REAL_LOAD(path, *args, **kwargs)
 
     monkeypatch.setattr(predictor_module.joblib, "load", spy)
@@ -182,17 +187,30 @@ def test_reload_reruns_model_dir_trust_check(tmp_path, monkeypatch, load_spy):
         assert second.model_load_errors[model_type].startswith("Refused to load model artifacts")
 
 
-def test_empty_model_dir_stays_a_cache_hit(tmp_path, load_spy):
+def test_empty_model_dir_stays_a_cache_hit(tmp_path, monkeypatch):
+    # The trust check runs only on a cache miss, on both platforms (a load count cannot tell: on POSIX
+    # a file missing at the check is never passed to joblib.load, PR-121).
+    real_check = ArcPredictor._model_dir_trust_problem
+    runs = []
+
+    def counting_check(self, artifact_paths):
+        runs.append(True)
+        return real_check(self, artifact_paths)
+
+    monkeypatch.setattr(ArcPredictor, "_model_dir_trust_problem", counting_check)
     ArcPredictor(str(tmp_path))
-    assert len(load_spy.calls) == 3, "premise: the first instance tried each model file (FileNotFoundError)"
+    assert len(runs) == 1, "premise: the first instance ran the trust check (a cache miss)"
     ArcPredictor(str(tmp_path))
-    assert len(load_spy.calls) == 3, "an unchanged empty directory must stay a cache hit"
+    assert len(runs) == 1, "an unchanged empty directory must stay a cache hit"
 
 
 def test_unstattable_artifact_does_not_raise(tmp_path, monkeypatch):
-    """The fingerprint step records a stat error instead of raising (the loads open files themselves)."""
+    """The fingerprint step records a stat error instead of raising.
+
+    The trust check reads owner and mode from os.fstat of the files it opens (PR-121), so a denied
+    os.stat of an artifact reaches only the fingerprint.
+    """
     _write_small_artifacts(tmp_path)
-    monkeypatch.setattr(ArcPredictor, "_model_dir_trust_problem", lambda self, paths: None)
     denied = os.path.realpath(_artifact(tmp_path, "anomaly_detection", "scaler"))
     real_stat = os.stat
     raised = []
