@@ -752,10 +752,19 @@ def test_fstat_error_is_refused_without_leaking(tmp_path, monkeypatch, which):
 
     monkeypatch.setattr(ArcPredictor, "_model_dir_trust_problem", check)
     monkeypatch.setattr(predictor_module.os, "fstat", failing_fstat)
-    p = ArcPredictor(model_dir=str(d))
-    assert len(calls) == nth, "premise: the check stopped at the planned fstat failure"
-    _assert_refused(p, f"could not be checked: [Errno {errno.EIO}] {os.strerror(errno.EIO)}")
-    assert _open_fds_under(root) == []
+    gc.collect()  # collect earlier rows' garbage first, so a ResourceWarning below is this instance's
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        p = ArcPredictor(model_dir=str(d))
+        assert len(calls) == nth, "premise: the check stopped at the planned fstat failure"
+        _assert_refused(p, f"could not be checked: [Errno {errno.EIO}] {os.strerror(errno.EIO)}")
+        assert _open_fds_under(root) == []
+        # a file object the check opened but did not register would be closed only by the collector,
+        # with a ResourceWarning (code review F3)
+        del p
+        gc.collect()
+    leaked = [w for w in caught if issubclass(w.category, ResourceWarning)]
+    assert leaked == [], [str(w.message) for w in leaked]
 
 
 @POSIX_ONLY
@@ -834,6 +843,18 @@ def test_unreadable_artifact_is_refused_without_raising(tmp_path, suffix):
     p = ArcPredictor(model_dir=str(d))
     _assert_refused(p, f"{name} could not be checked")
     _assert_refused(p, os.strerror(errno.EACCES))
+
+
+@POSIX_ONLY
+def test_unopenable_artifact_under_missing_model_refuses_every_type(tmp_path):
+    # The check opens every artifact it reaches, a scaler whose model is missing included, so an
+    # unreadable one refuses the directory (code review F2a; by reading, base never opened that
+    # scaler and loaded the other two types).
+    _skip_as_root()
+    d = _model_dir(tmp_path, artifacts=[a for a in ARTIFACTS if a != "health_prediction_model.pkl"],
+                   artifact_modes={"health_prediction_scaler.pkl": 0o000})
+    p = ArcPredictor(model_dir=str(d))
+    _assert_refused(p, "health_prediction_scaler.pkl could not be checked")
 
 
 @POSIX_ONLY
