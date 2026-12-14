@@ -47,7 +47,7 @@ Automation framework for Azure Arc agent deployment and troubleshooting: a Power
    $result = New-ArcDeployment -ServerName "TESTSERVER" -ResourceGroupName "your-arc-rg" -SubscriptionId "your-subscription-id" -Location "eastus" -TenantId "your-tenant-id"
    $result.OnboardingCommand
    ```
-   With `-WhatIf`, `Initialize-ArcDeployment` does not create the resource group. `New-ArcDeployment` does not connect the server: it returns an object whose `OnboardingCommand` property is the `azcmagent connect` command to run on that server. It asks for confirmation before its last step; whether you answer Yes or No, it returns the same object, because it never runs the command.
+   With `-WhatIf`, `Initialize-ArcDeployment` does not create the resource group. `New-ArcDeployment` does not connect the server: it returns an object whose `OnboardingCommand` property is the `azcmagent connect` command to run in a PowerShell session on that server. It asks for confirmation before its last step; whether you answer Yes or No, it returns the same object, because it never runs the command.
 
 ## Prerequisites
 

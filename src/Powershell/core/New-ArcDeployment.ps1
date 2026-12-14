@@ -62,6 +62,12 @@ New-ArcDeployment refuses a value that appears in the command when it contains a
 double quote, ends in a backslash, is empty or contains a NUL character: Windows
 PowerShell 5.1 can split or alter such values when it passes them to a native
 program, and a NUL character ends the native command line.
+
+The tags are one argument: Key=Value pairs separated by commas (the azcmagent
+connect reference documents --tags as a comma-delimited list). New-ArcDeployment
+refuses a tag key or value that contains a comma or an equals sign. A tag key or
+value that contains a space is emitted without quotes of its own inside the tags
+literal.
 #>
 function New-ArcDeployment {
     [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'High')]
@@ -164,13 +170,18 @@ function New-ArcDeployment {
         # U+2018-U+201B, which PowerShell also reads as single quotes. A value that
         # Windows PowerShell 5.1 can split or alter when passing it to a native program
         # (a double quote, a trailing backslash, an empty value), or that a NUL would cut
-        # short, is refused before any command text is written.
+        # short, is refused before any command text is written. With -TagText, a comma or
+        # an equals sign is refused too: in the tags argument a comma separates the pairs and
+        # an equals sign separates a key from its value.
         function Assert-OnboardingValue(
             [string]$Name,
             [string]$Value,
-            [string]$Why = 'PowerShell can split, alter or cut it short when passing it to a native program') {
+            [string]$Why = 'PowerShell can split, alter or cut it short when passing it to a native program',
+            [switch]$TagText) {
             $reason = $null
             if ([string]::IsNullOrEmpty($Value)) { $reason = 'is empty' }
+            if ($TagText -and $Value.Contains(',')) { $reason = 'contains a comma' }
+            if ($TagText -and $Value.Contains('=')) { $reason = 'contains an equals sign' }
             if ($Value.Contains('"')) { $reason = 'contains a double quote' }
             if ($Value.EndsWith('\', [StringComparison]::Ordinal)) { $reason = 'ends in a backslash' }
             if ($Value.IndexOf([char]0) -ge 0) { $reason = 'contains a NUL character' }
@@ -216,15 +227,15 @@ function New-ArcDeployment {
         }
 
         if ($Tags.Count -gt 0) {
-            # Each key and each value is checked on its own, and the joined string
-            # again when it is quoted.
-            $tagWhy = 'a tag key or value must pass the same checks wherever it sits in the tags argument'
+            # The tags argument is one list of Key=Value pairs separated by commas. Each key
+            # and each value is checked on its own, and the joined string again when it is quoted.
+            $tagWhy = 'a tag key or value must pass the same checks wherever it sits in the comma-separated Key=Value list of the tags argument'
             $tagPairs = foreach ($key in $Tags.Keys) {
-                Assert-OnboardingValue -Name 'Tags key' -Value ([string]$key) -Why $tagWhy
-                Assert-OnboardingValue -Name 'Tags value' -Value ([string]$Tags[$key]) -Why $tagWhy
+                Assert-OnboardingValue -Name 'Tags key' -Value ([string]$key) -Why $tagWhy -TagText
+                Assert-OnboardingValue -Name 'Tags value' -Value ([string]$Tags[$key]) -Why $tagWhy -TagText
                 "$key=$($Tags[$key])"
             }
-            $connectCommand += ' --tags ' + (ConvertTo-OnboardingLiteral -Name 'Tags' -Value (@($tagPairs) -join ';'))
+            $connectCommand += ' --tags ' + (ConvertTo-OnboardingLiteral -Name 'Tags' -Value (@($tagPairs) -join ','))
         }
 
         Write-Information "Generated azcmagent connect command (PowerShell syntax; run it in a PowerShell session):"

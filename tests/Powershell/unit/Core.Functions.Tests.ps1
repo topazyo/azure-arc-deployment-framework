@@ -303,10 +303,12 @@ Describe "Core Deployment Functions" {
         It "should correctly format tags in the command" {
             $tags = @{ Key1 = "Value1"; "Key With Space" = "Value With Space" }
             $result = New-ArcDeployment -ServerName $script:serverName -ResourceGroupName $script:rgName -SubscriptionId $script:subId -Location $script:loc -TenantId $script:tenId -Tags $tags -AzcmagentPath $script:azcmagentPath -Confirm:$false
-            # Pester's string matching might be tricky with hashtable key order. Check for essential parts.
-            $result.OnboardingCommand | Should -Match ([regex]::Escape("--tags '"))
-            $result.OnboardingCommand | Should -Match ([regex]::Escape("Key1=Value1"))
-            $result.OnboardingCommand | Should -Match ([regex]::Escape("Key With Space=Value With Space"))
+            # Hashtable key order is not fixed, so either order of the two pairs is accepted.
+            $accepted = @(
+                "--tags 'Key1=Value1,Key With Space=Value With Space'"
+                "--tags 'Key With Space=Value With Space,Key1=Value1'"
+            )
+            @($accepted | Where-Object { $result.OnboardingCommand.EndsWith($_, [StringComparison]::Ordinal) }).Count | Should -Be 1
         }
 
         It "should respect -WhatIf for the azcmagent connect command" {

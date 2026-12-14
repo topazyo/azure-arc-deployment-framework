@@ -157,7 +157,7 @@ Operational notes:
 
 ### Step 3: Execute onboarding on the target server
 
-Run the generated `azcmagent connect` command on the target server after the Azure Connected Machine agent is installed.
+Run the generated `azcmagent connect` command in a PowerShell session on the target server after the Azure Connected Machine agent is installed.
 
 Execution checklist:
 
