@@ -638,11 +638,16 @@ class TestFormalSchemaValidation:
             pytest.fail(f"stderr is not valid JSON: {exc}\nstderr={result.stderr!r}")
 
         # Validate the actual error object against the errorResponse schema definition.
-        # Only the AR-34 defect (details typed string, emitted as an object) may fail here.
+        # The AR-34 defect (details typed string, emitted as an object) is the one error allowed here.
         errors = sorted(validator.iter_errors(error_obj), key=lambda e: list(e.absolute_path))
         others = [
             e for e in errors
-            if not (list(e.absolute_path) == ['details'] and e.validator == 'type' and e.validator_value == 'string')
+            if not (
+                list(e.absolute_path) == ['details']
+                and e.validator == 'type'
+                and e.validator_value == 'string'
+                and isinstance(e.instance, dict)
+            )
         ]
         if others:
             pytest.fail(
