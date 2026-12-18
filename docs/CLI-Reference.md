@@ -106,35 +106,51 @@ python invoke_ai_engine.py --servername <name> [options]
 
 ```json
 {
-  "input_servername": "server-001",
-  "input_analysistype": "Full",
-  "risk_score": 0.35,
-  "risk_level": "medium",
-  "timestamp": "2024-01-15T10:30:15.123456",
-  "predictions": {
-    "failure_probability": 0.15,
-    "predicted_failures": [],
-    "confidence": 0.85
+  "overall_risk": {
+    "score": 0.41,
+    "level": "Medium",
+    "confidence": 0.47,
+    "contributing_factors": [
+      {"factor": "Anomalous Behavior", "impact": 0.61, "category": "Anomaly"}
+    ],
+    "analysis_scope": ["health_prediction", "failure_prediction", "anomaly_detection"]
+  },
+  "health_status": {
+    "prediction": {"healthy_probability": 0.6, "unhealthy_probability": 0.4},
+    "feature_impacts": {"cpu_usage": 0.18, "memory_usage": 0.07, "error_count": -0.43},
+    "timestamp": "2026-12-18T10:55:59.863409"
+  },
+  "failure_risk": {
+    "prediction": {"failure_probability": 0.13, "normal_probability": 0.87},
+    "feature_impacts": {"service_restarts": -0.3, "error_count": -0.51},
+    "risk_level": "Low",
+    "timestamp": "2026-12-18T10:55:59.870471"
   },
   "anomalies": {
-    "detected": true,
-    "anomaly_score": 0.42,
-    "anomalous_features": ["cpu_usage", "memory_spikes"]
+    "is_anomaly": true,
+    "anomaly_score": -0.61,
+    "timestamp": "2026-12-18T10:55:59.881595"
+  },
+  "patterns": {
+    "temporal": {"daily": {}, "weekly": {}, "monthly": {}, "recommendations": []},
+    "behavioral": {"clusters": {}, "recommendations": []},
+    "failure": {"common_causes": [], "precursors": [], "impact_analysis": {}, "recommendations": []},
+    "performance": {"bottlenecks": {}, "resource_usage": {}, "trends": {}, "recommendations": []}
   },
   "recommendations": [
     {
-      "priority": "medium",
-      "action": "Monitor CPU usage trends",
-      "reason": "Elevated CPU spike count detected"
+      "category": "Anomaly",
+      "action": "Investigate Anomalous Behavior",
+      "priority": 0.61,
+      "details": "Investigate and address detected anomalous behavior"
     }
   ],
-  "patterns": {
-    "behavior_patterns": [],
-    "performance_patterns": [],
-    "failure_patterns": []
-  }
+  "input_servername": "server-001",
+  "input_analysistype": "Full"
 }
 ```
+
+Under `--analysistype` Health, Failure or Anomaly, the keys of the predictors that did not run (`health_status`, `failure_risk`, `anomalies`) are `null`, and `overall_risk.confidence` is `null` under Anomaly. The example is shortened: it lists some of the feature impacts and one recommendation, and trims the contents of the four pattern families.
 
 #### Error Response (stderr)
 
@@ -243,14 +259,16 @@ python run_predictor.py --server-name <name> --telemetrydatajson <json> [options
 {
   "server_name": "server-001",
   "analysis_type": "Health",
-  "timestamp": "2024-01-15T10:30:15.123456+00:00",
-  "predictions": {
-    "health_prediction": 1,
-    "confidence": 0.92,
-    "probabilities": [0.08, 0.92]
+  "timestamp": "2026-12-18T08:56:03.172205+00:00",
+  "health_prediction": {
+    "prediction": {"healthy_probability": 0.65, "unhealthy_probability": 0.35},
+    "feature_impacts": {"cpu_usage": 0.18, "memory_usage": -0.48, "error_count": -0.43},
+    "timestamp": "2026-12-18T10:56:03.181108"
   }
 }
 ```
+
+The output holds the result of each predictor `--analysis-type` ran (`health_prediction`, `failure_prediction`, `anomaly_detection`) at the top level; the keys of the others are absent.
 
 #### Error Response (stderr)
 
@@ -330,7 +348,7 @@ $insights = Get-PredictiveInsights -ServerName "server-001" -AnalysisType "Full"
 }
 
 # Access results
-$insights.risk_score
+$insights.overall_risk.score
 $insights.recommendations
 ```
 

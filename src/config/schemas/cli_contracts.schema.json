@@ -144,73 +144,364 @@
     "successResponse": {
       "$id": "#successResponse",
       "title": "AI Engine Success Response",
-      "description": "Successful response from invoke_ai_engine.py",
+      "description": "Successful response from invoke_ai_engine.py (written to stdout). health_status, failure_risk and anomalies hold the result of each predictor --analysistype ran and null for each it skipped.",
       "type": "object",
-      "required": ["input_servername", "input_analysistype"],
+      "required": [
+        "input_servername",
+        "input_analysistype",
+        "overall_risk",
+        "health_status",
+        "failure_risk",
+        "anomalies",
+        "patterns",
+        "recommendations"
+      ],
       "properties": {
         "input_servername": {
           "type": "string",
-          "description": "Echo of the input server name"
+          "description": "Echo of --servername"
         },
         "input_analysistype": {
           "type": "string",
-          "enum": ["Full", "Health", "Failure", "Anomaly"],
-          "description": "Echo of the analysis type requested"
+          "enum": [
+            "Full",
+            "Health",
+            "Failure",
+            "Anomaly"
+          ],
+          "description": "Echo of --analysistype"
         },
-        "risk_score": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1,
-          "description": "Overall risk score (0.0 = low risk, 1.0 = high risk)"
-        },
-        "risk_level": {
+        "correlation_id": {
           "type": "string",
-          "enum": ["Low", "Medium", "High", "Critical"],
-          "description": "Categorical risk level"
+          "description": "Echo of --correlation-id (present when the caller passed a non-empty value)"
         },
-        "health_prediction": {
-          "$ref": "#/$defs/predictionResult"
+        "overall_risk": {
+          "$ref": "#/$defs/overallRisk"
         },
-        "anomaly_detection": {
-          "$ref": "#/$defs/anomalyResult"
+        "health_status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/healthPrediction"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "failure_prediction": {
-          "$ref": "#/$defs/predictionResult"
+        "failure_risk": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/failurePrediction"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "pattern_analysis": {
-          "$ref": "#/$defs/patternAnalysisResult"
+        "anomalies": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/anomalyDetection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "patterns": {
+          "type": "object",
+          "description": "PatternAnalyzer results, one object per pattern family",
+          "required": [
+            "temporal",
+            "behavioral",
+            "failure",
+            "performance"
+          ]
         },
         "recommendations": {
           "type": "array",
           "items": {
             "type": "object",
+            "required": [
+              "category",
+              "action",
+              "priority",
+              "details"
+            ],
             "properties": {
-              "action": { "type": "string" },
-              "priority": { "type": "string" },
-              "reason": { "type": "string" }
+              "category": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              },
+              "priority": {
+                "type": "number",
+                "description": "A number: a feature impact, the absolute anomaly score, or a pattern priority"
+              },
+              "details": {
+                "type": "string"
+              }
             }
           }
         },
         "remediation_outcome": {
           "type": "object",
-          "description": "Result of recording remediation outcome (if --remediationoutcomejson provided)"
+          "description": "Result of recording the remediation outcome (present with --remediationoutcomejson)"
         },
         "retrain_export": {
           "type": "object",
-          "description": "Result of exporting retrain requests (if --exportretrainpath provided)"
+          "description": "Result of exporting retrain requests (present with --remediationoutcomejson and --exportretrainpath)"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "input_analysistype": {
+                "const": "Full"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "health_status": {
+                "type": "object"
+              },
+              "failure_risk": {
+                "type": "object"
+              },
+              "anomalies": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "input_analysistype": {
+                "const": "Health"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "health_status": {
+                "type": "object"
+              },
+              "failure_risk": {
+                "type": "null"
+              },
+              "anomalies": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "input_analysistype": {
+                "const": "Failure"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "health_status": {
+                "type": "null"
+              },
+              "failure_risk": {
+                "type": "object"
+              },
+              "anomalies": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "input_analysistype": {
+                "const": "Anomaly"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "health_status": {
+                "type": "null"
+              },
+              "failure_risk": {
+                "type": "null"
+              },
+              "anomalies": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      ]
+    },
+
+    "overallRisk": {
+      "type": "object",
+      "description": "Risk combined from the predictors that ran",
+      "required": [
+        "score",
+        "level",
+        "confidence",
+        "contributing_factors",
+        "analysis_scope"
+      ],
+      "properties": {
+        "score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "Minimal",
+            "Low",
+            "Medium",
+            "High",
+            "Critical"
+          ]
+        },
+        "confidence": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Certainty of the health and failure models that ran; null when neither ran (--analysistype Anomaly)"
+        },
+        "contributing_factors": {
+          "type": "array"
+        },
+        "analysis_scope": {
+          "type": "array",
+          "description": "The predictors that ran"
+        }
+      }
+    },
+
+    "healthPrediction": {
+      "type": "object",
+      "required": [
+        "prediction",
+        "feature_impacts",
+        "timestamp"
+      ],
+      "properties": {
+        "prediction": {
+          "type": "object",
+          "required": [
+            "healthy_probability",
+            "unhealthy_probability"
+          ],
+          "properties": {
+            "healthy_probability": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "unhealthy_probability": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        "feature_impacts": {
+          "type": "object"
         },
         "timestamp": {
           "type": "string",
-          "format": "date-time"
+          "description": "Local time without a UTC offset (datetime.now().isoformat())"
         }
-      },
-      "additionalProperties": true
+      }
+    },
+
+    "failurePrediction": {
+      "type": "object",
+      "required": [
+        "prediction",
+        "feature_impacts",
+        "risk_level",
+        "timestamp"
+      ],
+      "properties": {
+        "prediction": {
+          "type": "object",
+          "required": [
+            "failure_probability",
+            "normal_probability"
+          ],
+          "properties": {
+            "failure_probability": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "normal_probability": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        "feature_impacts": {
+          "type": "object"
+        },
+        "risk_level": {
+          "type": "string",
+          "enum": [
+            "Low",
+            "Medium",
+            "High",
+            "Critical"
+          ]
+        },
+        "timestamp": {
+          "type": "string",
+          "description": "Local time without a UTC offset (datetime.now().isoformat())"
+        }
+      }
+    },
+
+    "anomalyDetection": {
+      "type": "object",
+      "required": [
+        "is_anomaly",
+        "anomaly_score",
+        "timestamp"
+      ],
+      "properties": {
+        "is_anomaly": {
+          "type": "boolean"
+        },
+        "anomaly_score": {
+          "type": "number",
+          "description": "The anomaly model's score_samples value for the input"
+        },
+        "timestamp": {
+          "type": "string",
+          "description": "Local time without a UTC offset (datetime.now().isoformat())"
+        }
+      }
     },
 
     "errorResponse": {
       "$id": "#errorResponse",
       "title": "AI Engine Error Response",
-      "description": "Error response from invoke_ai_engine.py (written to stderr)",
+      "description": "Error response written to stderr by invoke_ai_engine.py and run_predictor.py",
       "type": "object",
       "required": ["error", "message"],
       "properties": {
@@ -223,8 +514,8 @@
           "description": "Human-readable error message"
         },
         "details": {
-          "type": "string",
-          "description": "Additional error details or context"
+          "type": "object",
+          "description": "Additional error context as an object, for example the path or parameter the error concerns (omitted when there is none)"
         },
         "input_servername": {
           "type": "string",
@@ -246,106 +537,41 @@
       }
     },
 
-    "predictionResult": {
-      "type": "object",
-      "properties": {
-        "prediction": {
-          "oneOf": [
-            { "type": "boolean" },
-            { "type": "integer" },
-            { "type": "string" }
-          ],
-          "description": "Model prediction (class label or boolean)"
-        },
-        "probability": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1,
-          "description": "Prediction probability/confidence"
-        },
-        "probabilities": {
-          "type": "object",
-          "description": "Per-class probabilities",
-          "additionalProperties": { "type": "number" }
-        },
-        "model_used": {
-          "type": "string",
-          "description": "Name of the model that produced this prediction"
-        },
-        "features_used": {
-          "type": "array",
-          "items": { "type": "string" },
-          "description": "Features used for this prediction"
-        }
-      }
-    },
-
-    "anomalyResult": {
-      "type": "object",
-      "properties": {
-        "is_anomaly": {
-          "type": "boolean",
-          "description": "Whether the data point is anomalous"
-        },
-        "anomaly_score": {
-          "type": "number",
-          "description": "Anomaly score (model-specific)"
-        },
-        "anomalous_features": {
-          "type": "array",
-          "items": { "type": "string" },
-          "description": "Features contributing to anomaly detection"
-        }
-      }
-    },
-
-    "patternAnalysisResult": {
-      "type": "object",
-      "properties": {
-        "temporal": {
-          "type": "object",
-          "description": "Temporal pattern analysis results"
-        },
-        "behavioral": {
-          "type": "object",
-          "description": "Behavioral pattern analysis results"
-        },
-        "failure": {
-          "type": "object",
-          "description": "Failure pattern analysis results"
-        },
-        "performance": {
-          "type": "object",
-          "description": "Performance pattern analysis results"
-        }
-      }
-    },
-
     "predictorSuccessResponse": {
       "$id": "#predictorSuccessResponse",
       "title": "Predictor Success Response",
-      "description": "Successful response from run_predictor.py",
+      "description": "Successful response from run_predictor.py (written to stdout). It holds the result of each predictor --analysis-type ran; the keys of the others are absent.",
       "type": "object",
+      "required": [
+        "server_name",
+        "analysis_type",
+        "timestamp"
+      ],
       "properties": {
         "server_name": {
-          "type": "string"
+          "type": "string",
+          "description": "Echo of --server-name"
         },
         "analysis_type": {
-          "type": "string"
-        },
-        "predictions": {
-          "type": "object",
-          "properties": {
-            "health": { "$ref": "#/$defs/predictionResult" },
-            "anomaly": { "$ref": "#/$defs/anomalyResult" },
-            "failure": { "$ref": "#/$defs/predictionResult" }
-          }
+          "type": "string",
+          "description": "Echo of --analysis-type"
         },
         "timestamp": {
           "type": "string",
-          "format": "date-time"
+          "format": "date-time",
+          "description": "ISO 8601 UTC timestamp"
+        },
+        "health_prediction": {
+          "$ref": "#/$defs/healthPrediction"
+        },
+        "failure_prediction": {
+          "$ref": "#/$defs/failurePrediction"
+        },
+        "anomaly_detection": {
+          "$ref": "#/$defs/anomalyDetection"
         }
-      }
+      },
+      "additionalProperties": false
     },
 
     "predictorErrorResponse": {
