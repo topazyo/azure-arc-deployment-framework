@@ -20,7 +20,7 @@ The primary goal of the training process is to produce reliable models that can 
         *   **Data Preparation (`prepare_data` method)**:
             *   Takes an input DataFrame of training data. It does not run `FeatureEngineer`.
             *   Selects the columns named in `model_config.features[model_type].required_features`, by exact name. It logs a warning naming any listed column the data lacks, and raises `ValueError` when none is present.
-            *   Handles any remaining missing values based on `model_config.features[model_type].missing_strategy`.
+            *   Handles missing values in the selected columns based on `model_config.features[model_type].missing_strategy`.
             *   Applies `StandardScaler` to numerical features.
             *   Separates the target variable (e.g., `is_healthy`, `will_fail`) for supervised learning tasks.
         *   **Data Splitting**: For supervised models, splits the data into training and testing sets using `train_test_split` (configurable `test_split_ratio` and `random_state`).

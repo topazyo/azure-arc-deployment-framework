@@ -13,7 +13,7 @@ Understanding and correctly setting these configurations is crucial for tailorin
 |----------|----------|---------|-------------|------------|
 | PYTHONPATH | No | N/A | Add src/Python for AI scripts | Python AI components |
 
-Do not commit secrets (e.g., workspace keys) to repo.
+Do not commit secrets (e.g., workspace keys) to repo; use secure storage.
 
 ## Main Configuration Structure: `ai_config.json`
 
