@@ -524,6 +524,23 @@ class TestTimestampContract:
             assert_error_timestamp(subprocess.CompletedProcess([], 1, stderr=stderr))
 
 
+def _contract_validator(contracts, name):
+    """Return a validator for one definition in cli_contracts.schema.json.
+
+    The definitions live under the root's "$defs". The validator class comes from
+    the root's "$schema" (draft-07) and checks the definition against that
+    meta-schema first. A definition passed alone to jsonschema.validate carries no
+    "$schema", so jsonschema checks it against the 2020-12 meta-schema, which
+    rejects the definitions' "#name" "$id" values. Checking only the root would
+    skip the definitions: draft-07 has no "$defs" keyword.
+    """
+    definition = contracts.get('$defs', {}).get(name)
+    assert definition is not None, f"{name} definition not found under $defs in cli_contracts.schema.json"
+    validator_cls = jsonschema.validators.validator_for(contracts)
+    validator_cls.check_schema(definition)
+    return validator_cls(definition)
+
+
 class TestFormalSchemaValidation:
     """Formal JSON Schema validation tests (CONT-002).
 
@@ -577,6 +594,20 @@ class TestFormalSchemaValidation:
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate(instance={}, schema=schema)
 
+    @pytest.mark.parametrize('name', ['errorResponse', 'serverDataInput'])
+    def test_contract_definition_exists(self, name):
+        """Each definition the contract tests use is present under $defs and passes the draft-07 meta-schema."""
+        with open(CLI_CONTRACTS_SCHEMA_PATH, 'r', encoding='utf-8') as f:
+            contracts = json.load(f)
+
+        _contract_validator(contracts, name)
+
+    @pytest.mark.xfail(
+        strict=True,
+        raises=jsonschema.ValidationError,
+        reason="AR-34: errorResponse.details is typed string while the engine emits an object "
+               "(plan: fixed with AR-39/AR-90)",
+    )
     def test_error_response_validates_against_cli_contracts_schema(self):
         """CLI error output MUST conform to the errorResponse schema in cli_contracts.schema.json.
 
@@ -586,12 +617,7 @@ class TestFormalSchemaValidation:
         with open(CLI_CONTRACTS_SCHEMA_PATH, 'r', encoding='utf-8') as f:
             contracts = json.load(f)
 
-        error_schema = contracts.get('definitions', {}).get('errorResponse')
-        if error_schema is None:
-            # Some schema layouts put definitions at top-level properties
-            error_schema = contracts.get('properties', {}).get('errorResponse')
-        if error_schema is None:
-            pytest.skip("errorResponse definition not found in cli_contracts.schema.json")
+        validator = _contract_validator(contracts, 'errorResponse')
 
         result = subprocess.run(
             [
@@ -611,19 +637,27 @@ class TestFormalSchemaValidation:
         except json.JSONDecodeError as exc:
             pytest.fail(f"stderr is not valid JSON: {exc}\nstderr={result.stderr!r}")
 
-        # Validate the actual error object against the errorResponse schema definition
-        jsonschema.validate(instance=error_obj, schema=error_schema)
+        # Validate the actual error object against the errorResponse schema definition.
+        # Only the AR-34 defect (details typed string, emitted as an object) may fail here.
+        errors = sorted(validator.iter_errors(error_obj), key=lambda e: list(e.absolute_path))
+        others = [
+            e for e in errors
+            if not (list(e.absolute_path) == ['details'] and e.validator == 'type' and e.validator_value == 'string')
+        ]
+        if others:
+            pytest.fail(
+                "errorResponse violations other than the AR-34 details type: "
+                + "; ".join(f"{list(e.absolute_path)} {e.validator}: {e.message}" for e in others)
+            )
+        if errors:
+            raise errors[0]
 
     def test_server_data_input_example_validates_against_cli_contracts_schema(self):
         """Canonical serverDataInput payload must conform to the serverDataInput schema."""
         with open(CLI_CONTRACTS_SCHEMA_PATH, 'r', encoding='utf-8') as f:
             contracts = json.load(f)
 
-        server_data_schema = contracts.get('definitions', {}).get('serverDataInput')
-        if server_data_schema is None:
-            server_data_schema = contracts.get('properties', {}).get('serverDataInput')
-        if server_data_schema is None:
-            pytest.skip("serverDataInput definition not found in cli_contracts.schema.json")
+        validator = _contract_validator(contracts, 'serverDataInput')
 
         # Canonical minimal serverDataInput (matches CLI-Reference.md examples)
         canonical_payload = {
@@ -640,4 +674,4 @@ class TestFormalSchemaValidation:
         }
 
         # Must not raise
-        jsonschema.validate(instance=canonical_payload, schema=server_data_schema)
+        validator.validate(canonical_payload)
