@@ -37,6 +37,8 @@ CHECKED_DOCS: dict[str, tuple[str, ...]] = {
     "docs/runbooks/Operations-Runbook.md": ("C1", "C2", "C3", "C4", "C5", "C6"),
     "docs/Installation.md": ("C1", "C2", "C3", "C4", "C5", "C6"),
     "src/Python/README.md": ("C1", "C2", "C3", "C4", "C5", "C6"),
+    "docs/Configuration.md": ("C7",),
+    "docs/Model-Training.md": ("C7",),
 }
 RUNBOOK = "docs/runbooks/Operations-Runbook.md"
 
@@ -664,6 +666,13 @@ def test_runbook_is_enrolled_with_its_rules() -> None:
 )
 def test_install_docs_are_enrolled_with_their_rules(path: str) -> None:
     assert CHECKED_DOCS[path] == ("C1", "C2", "C3", "C4", "C5", "C6")
+
+
+@pytest.mark.parametrize(
+    "path", ["docs/Configuration.md", "docs/Model-Training.md"], ids=["configuration", "model-training"]
+)
+def test_ai_config_docs_are_enrolled_with_c7(path: str) -> None:
+    assert "C7" in CHECKED_DOCS[path]
 
 
 def test_runbook_dry_run_passes_whatif() -> None:
