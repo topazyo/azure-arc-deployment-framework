@@ -12,7 +12,11 @@ Contract tests ensure:
 """
 
 import pytest
+import contextlib
+import copy
+import io
 import json
+import re
 import subprocess
 import sys
 import os
@@ -21,6 +25,10 @@ from datetime import datetime
 
 # Add src to path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../src')))
+
+import Python.invoke_ai_engine as engine_cli  # noqa: E402
+import Python.run_predictor as predictor_cli  # noqa: E402
+from Python.common.resilience import ErrorCategory, create_error_response  # noqa: E402
 
 # Test constants
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -31,6 +39,7 @@ SCHEMA_DIR = os.path.join(CONFIG_DIR, 'schemas')
 AI_CONFIG_PATH = os.path.join(CONFIG_DIR, 'ai_config.json')
 AI_CONFIG_SCHEMA_PATH = os.path.join(SCHEMA_DIR, 'ai_config.schema.json')
 CLI_CONTRACTS_SCHEMA_PATH = os.path.join(SCHEMA_DIR, 'cli_contracts.schema.json')
+CLI_REFERENCE_PATH = os.path.abspath(os.path.join(SCRIPT_DIR, '../../docs/CLI-Reference.md'))
 INVOKE_AI_ENGINE = os.path.join(PYTHON_DIR, 'invoke_ai_engine.py')
 RUN_PREDICTOR = os.path.join(PYTHON_DIR, 'run_predictor.py')
 
@@ -533,12 +542,15 @@ def _contract_validator(contracts, name):
     "$schema", so jsonschema checks it against the 2020-12 meta-schema, which
     rejects the definitions' "#name" "$id" values. Checking only the root would
     skip the definitions: draft-07 has no "$defs" keyword.
+
+    The validator's schema is a root that refers to the definition, so the
+    definition's "#/$defs/..." references resolve against the contracts' "$defs".
     """
     definition = contracts.get('$defs', {}).get(name)
     assert definition is not None, f"{name} definition not found under $defs in cli_contracts.schema.json"
     validator_cls = jsonschema.validators.validator_for(contracts)
     validator_cls.check_schema(definition)
-    return validator_cls(definition)
+    return validator_cls({"$schema": contracts["$schema"], "$defs": contracts["$defs"], "$ref": f"#/$defs/{name}"})
 
 
 class TestFormalSchemaValidation:
@@ -594,7 +606,10 @@ class TestFormalSchemaValidation:
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate(instance={}, schema=schema)
 
-    @pytest.mark.parametrize('name', ['errorResponse', 'serverDataInput'])
+    @pytest.mark.parametrize('name', [
+        'errorResponse', 'serverDataInput', 'successResponse', 'predictorSuccessResponse',
+        'overallRisk', 'healthPrediction', 'failurePrediction', 'anomalyDetection',
+    ])
     def test_contract_definition_exists(self, name):
         """Each definition the contract tests use is present under $defs and passes the draft-07 meta-schema."""
         with open(CLI_CONTRACTS_SCHEMA_PATH, 'r', encoding='utf-8') as f:
@@ -602,12 +617,6 @@ class TestFormalSchemaValidation:
 
         _contract_validator(contracts, name)
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=jsonschema.ValidationError,
-        reason="AR-34: errorResponse.details is typed string while the engine emits an object "
-               "(plan: fixed with AR-39/AR-90)",
-    )
     def test_error_response_validates_against_cli_contracts_schema(self):
         """CLI error output MUST conform to the errorResponse schema in cli_contracts.schema.json.
 
@@ -638,24 +647,7 @@ class TestFormalSchemaValidation:
             pytest.fail(f"stderr is not valid JSON: {exc}\nstderr={result.stderr!r}")
 
         # Validate the actual error object against the errorResponse schema definition.
-        # The AR-34 defect (details typed string, emitted as an object) is the one error allowed here.
-        errors = sorted(validator.iter_errors(error_obj), key=lambda e: list(e.absolute_path))
-        others = [
-            e for e in errors
-            if not (
-                list(e.absolute_path) == ['details']
-                and e.validator == 'type'
-                and e.validator_value == 'string'
-                and isinstance(e.instance, dict)
-            )
-        ]
-        if others:
-            pytest.fail(
-                "errorResponse violations other than the AR-34 details type: "
-                + "; ".join(f"{list(e.absolute_path)} {e.validator}: {e.message}" for e in others)
-            )
-        if errors:
-            raise errors[0]
+        validator.validate(error_obj)
 
     def test_server_data_input_example_validates_against_cli_contracts_schema(self):
         """Canonical serverDataInput payload must conform to the serverDataInput schema."""
@@ -680,3 +672,332 @@ class TestFormalSchemaValidation:
 
         # Must not raise
         validator.validate(canonical_payload)
+
+
+# ----- PR-63 (AR-39, AR-90, AR-34): the output definitions describe what the CLIs print -----
+
+ANALYSIS_TYPES = ['Full', 'Health', 'Failure', 'Anomaly']
+OUTPUT_SERVER_DATA = {
+    "server_name_id": "SRV63", "timestamp": "2026-12-18T09:00:00",
+    "cpu_usage": 0.75, "memory_usage": 0.60, "disk_usage": 0.45, "network_latency": 50,
+    "error_count": 2, "warning_count": 5, "service_restarts": 0, "cpu_spikes": 1,
+    "memory_spikes": 0, "connection_drops": 0, "request_count": 1000, "response_time": 150,
+}
+REMEDIATION_OUTCOME = {
+    "error_type": "ServiceRestartLoop", "action": "REM_RestartService_Generic", "success": True,
+    "outcome": "Success", "server_name": "SERVER01", "context": {"severity": "High"},
+}
+ERROR_DICT = {"error": "ModelError", "message": "m"}
+ENVELOPES = ['engine-config', 'predictor-modeldir', 'predictor-json', 'built-modelerror', 'built-no-details']
+DROP = object()       # remove the key
+FROM_FULL = object()  # copy this top-level key from the Full output of the same CLI
+RESULT_KEYS = {'Health': 'health_status', 'Failure': 'failure_risk', 'Anomaly': 'anomalies'}
+SUCCESS_REQUIRED = ['overall_risk', 'health_status', 'failure_risk', 'anomalies', 'patterns', 'recommendations']
+RISK_REQUIRED = ['score', 'level', 'confidence', 'contributing_factors', 'analysis_scope']
+RECOMMENDATION_REQUIRED = ['category', 'action', 'priority', 'details']
+PATTERN_FAMILIES = ['temporal', 'behavioral', 'failure', 'performance']
+LEVELS = ['Minimal', 'Low', 'Medium', 'High', 'Critical']
+RISK_LEVELS = ['Low', 'Medium', 'High', 'Critical']
+PREDICTION_RESULTS = {
+    # id prefix: (engine key, required keys, probability keys)
+    'health': ('health_status', ['prediction', 'feature_impacts', 'timestamp'],
+               ['healthy_probability', 'unhealthy_probability']),
+    'failure': ('failure_risk', ['prediction', 'feature_impacts', 'risk_level', 'timestamp'],
+                ['failure_probability', 'normal_probability']),
+}
+
+
+def _variant_rows():
+    """Per-type variants: a predictor that ran holds an object and a skipped one holds null."""
+    rows = [pytest.param('Full', [key], None, id=f'Full-{key}-null') for key in RESULT_KEYS.values()]
+    for analysis_type, own in RESULT_KEYS.items():
+        rows.append(pytest.param(analysis_type, [own], None, id=f'{analysis_type}-{own}-null'))
+        rows += [pytest.param(analysis_type, [key], FROM_FULL, id=f'{analysis_type}-{key}-object')
+                 for key in RESULT_KEYS.values() if key != own]
+    return rows
+
+
+def _prediction_result_rows():
+    rows = []
+    for prefix, (key, required, probabilities) in PREDICTION_RESULTS.items():
+        rows += [pytest.param('Full', [key, name], DROP, id=f'{prefix}-required-{name}') for name in required]
+        for name in probabilities:
+            path = [key, 'prediction', name]
+            rows += [pytest.param('Full', path, DROP, id=f'{prefix}-required-{name}'),
+                     pytest.param('Full', path, 1.01, id=f'{prefix}-{name}-above'),
+                     pytest.param('Full', path, -0.01, id=f'{prefix}-{name}-below'),
+                     pytest.param('Full', path, '0.5', id=f'{prefix}-type-{name}')]
+        rows += [pytest.param('Full', [key, 'prediction'], 'x', id=f'{prefix}-type-prediction'),
+                 pytest.param('Full', [key, 'feature_impacts'], [], id=f'{prefix}-type-feature_impacts'),
+                 pytest.param('Full', [key, 'timestamp'], 5, id=f'{prefix}-type-timestamp')]
+    return rows
+
+
+ENGINE_REJECTED = (
+    [pytest.param('Full', [key], DROP, id=f'required-{key}') for key in SUCCESS_REQUIRED]
+    + [pytest.param('Full', ['risk_score'], 0.35, id='extra-risk_score'),
+       pytest.param('Full', ['predictions'], {}, id='extra-predictions'),
+       pytest.param('Full', ['correlation_id'], 5, id='type-correlation_id'),
+       pytest.param('Full', ['remediation_outcome'], 'x', id='type-remediation_outcome'),
+       pytest.param('Full', ['retrain_export'], 'x', id='type-retrain_export')]
+    + [pytest.param('Full', [key], {}, id=f'shape-{key}') for key in RESULT_KEYS.values()]
+    + [pytest.param('Full', ['health_status'], ERROR_DICT, id='error-dict-health_status')]
+    + _variant_rows()
+    + [pytest.param('Full', ['overall_risk', 'confidence'], 1.01, id='confidence-above'),
+       pytest.param('Full', ['overall_risk', 'confidence'], -0.01, id='confidence-below'),
+       pytest.param('Full', ['overall_risk', 'confidence'], '0.9', id='confidence-string'),
+       pytest.param('Full', ['overall_risk', 'score'], 1.01, id='score-above'),
+       pytest.param('Full', ['overall_risk', 'score'], -0.01, id='score-below'),
+       pytest.param('Full', ['overall_risk', 'score'], '0.3', id='score-string'),
+       pytest.param('Full', ['overall_risk', 'level'], 'medium', id='level-medium'),
+       pytest.param('Full', ['overall_risk', 'level'], 'Severe', id='level-Severe'),
+       pytest.param('Full', ['overall_risk', 'contributing_factors'], 'x', id='risk-type-contributing_factors'),
+       pytest.param('Full', ['overall_risk', 'analysis_scope'], 'x', id='risk-type-analysis_scope')]
+    + [pytest.param('Full', ['overall_risk', key], DROP, id=f'risk-required-{key}') for key in RISK_REQUIRED]
+    + [pytest.param('Full', ['recommendations', 0, 'priority'], 'medium', id='priority-string')]
+    + [pytest.param('Full', ['recommendations', 0, key], DROP, id=f'rec-required-{key}')
+       for key in RECOMMENDATION_REQUIRED]
+    + [pytest.param('Full', ['patterns', key], DROP, id=f'patterns-required-{key}') for key in PATTERN_FAMILIES]
+    + [pytest.param('Full', ['patterns'], 'x', id='patterns-type')]
+    + _prediction_result_rows()
+    + [pytest.param('Full', ['failure_risk', 'risk_level'], 'Minimal', id='failure-risk_level-Minimal'),
+       pytest.param('Full', ['failure_risk', 'risk_level'], 'medium', id='failure-risk_level-medium')]
+    + [pytest.param('Full', ['anomalies', key], DROP, id=f'anomaly-required-{key}')
+       for key in ('is_anomaly', 'anomaly_score', 'timestamp')]
+    + [pytest.param('Full', ['anomalies', 'is_anomaly'], 'true', id='anomaly-type-is_anomaly'),
+       pytest.param('Full', ['anomalies', 'anomaly_score'], '0.1', id='anomaly-type-anomaly_score'),
+       pytest.param('Full', ['anomalies', 'timestamp'], 5, id='anomaly-type-timestamp')]
+)
+
+ENGINE_ACCEPTED = (
+    [pytest.param('Full', ['overall_risk', key], edge, id=f'{key}-at-{edge}')
+     for key in ('score', 'confidence') for edge in (0, 1)]
+    + [pytest.param('Full', [key, 'prediction', name], edge, id=f'{prefix}-{name}-at-{edge}')
+       for prefix, (key, _, probabilities) in PREDICTION_RESULTS.items()
+       for name in probabilities for edge in (0, 1)]
+    + [pytest.param('Full', ['overall_risk', 'level'], level, id=f'level-{level}') for level in LEVELS]
+    + [pytest.param('Full', ['failure_risk', 'risk_level'], level, id=f'failure-risk_level-{level}')
+       for level in RISK_LEVELS]
+)
+
+PREDICTOR_REJECTED = (
+    [pytest.param('Full', [key], DROP, id=f'required-{key}') for key in ('server_name', 'analysis_type', 'timestamp')]
+    + [pytest.param('Full', ['predictions'], {}, id='extra-predictions'),
+       pytest.param('Full', ['error'], 'x', id='extra-error')]
+    + [pytest.param('Full', [key], {}, id=f'shape-{key}')
+       for key in ('health_prediction', 'failure_prediction', 'anomaly_detection')]
+    + [pytest.param('Full', ['health_prediction'], ERROR_DICT, id='error-dict-health_prediction')]
+)
+
+
+def _run_main(monkeypatch, module, argv):
+    """Run module.main() in-process with argv; return (exit code, stdout, stderr). A normal return is exit 0."""
+    monkeypatch.setattr(sys, 'argv', argv)
+    stdout, stderr = io.StringIO(), io.StringIO()
+    code = 0
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        try:
+            module.main()
+        except SystemExit as exc:
+            code = 0 if exc.code is None else exc.code
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
+def _success_output(monkeypatch, module, argv):
+    code, stdout, stderr = _run_main(monkeypatch, module, argv)
+    assert code == 0, f"exit code {code}; stderr ends: {stderr[-800:]}"
+    return json.loads(stdout)
+
+
+def _error_envelope(monkeypatch, module, argv, expected_code):
+    """The JSON object starting at the last stderr line that is exactly '{' (emit_error writes indent=4)."""
+    code, stdout, stderr = _run_main(monkeypatch, module, argv)
+    assert code == expected_code, f"exit code {code}; stderr ends: {stderr[-800:]}"
+    assert stdout == '', f"stdout on an error: {stdout[-300:]!r}"
+    lines = stderr.splitlines(keepends=True)
+    starts = [index for index, line in enumerate(lines) if line.rstrip('\r\n') == '{']
+    assert starts, stderr[-800:]
+    body, _ = json.JSONDecoder().raw_decode(''.join(lines[starts[-1]:]))
+    return body
+
+
+def _engine_argv(model_dir, analysis_type, *extra):
+    return ['invoke_ai_engine.py', '--servername', 'SRV63', '--analysistype', analysis_type,
+            '--configpath', AI_CONFIG_PATH, '--modeldir', str(model_dir),
+            '--serverdatajson', json.dumps(OUTPUT_SERVER_DATA), *extra]
+
+
+def _predictor_argv(model_dir, analysis_type):
+    return ['run_predictor.py', '--server-name', 'SRV63', '--analysis-type', analysis_type,
+            '--model-dir', str(model_dir), '--config-path', AI_CONFIG_PATH,
+            '--telemetrydatajson', json.dumps(OUTPUT_SERVER_DATA)]
+
+
+@pytest.fixture(scope='module')
+def real_outputs(trained_model_dir, tmp_path_factory):
+    """What the two CLIs print, run in-process on the trained models, keyed by (kind, name).
+
+    kind 'engine' and 'predictor' hold the stdout JSON per analysis type, ('engine', 'optional') the engine's
+    Full output with the three optional keys, and kind 'envelope' the error objects: three written to stderr by
+    the CLIs and two built with create_error_response (a ModelError with and without details).
+    """
+    work = tmp_path_factory.mktemp('pr63_outputs')
+    outputs = {}
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        for analysis_type in ANALYSIS_TYPES:
+            outputs['engine', analysis_type] = _success_output(
+                monkeypatch, engine_cli, _engine_argv(trained_model_dir, analysis_type))
+            outputs['predictor', analysis_type] = _success_output(
+                monkeypatch, predictor_cli, _predictor_argv(trained_model_dir, analysis_type))
+        outputs['engine', 'optional'] = _success_output(monkeypatch, engine_cli, _engine_argv(
+            trained_model_dir, 'Full', '--correlation-id', 'corr-63',
+            '--remediationoutcomejson', json.dumps(REMEDIATION_OUTCOME),
+            '--exportretrainpath', str(work / 'retrain-export.json')))
+        outputs['envelope', 'engine-config'] = _error_envelope(monkeypatch, engine_cli, [
+            'invoke_ai_engine.py', '--servername', 'SRV63', '--configpath', str(work / 'missing.json'),
+            '--modeldir', str(trained_model_dir), '--serverdatajson', json.dumps(OUTPUT_SERVER_DATA)], 2)
+        outputs['envelope', 'predictor-modeldir'] = _error_envelope(monkeypatch, predictor_cli, [
+            'run_predictor.py', '--server-name', 'SRV63', '--model-dir', str(work / 'missing-models'),
+            '--telemetrydatajson', json.dumps(OUTPUT_SERVER_DATA)], 1)
+        outputs['envelope', 'predictor-json'] = _error_envelope(monkeypatch, predictor_cli, [
+            'run_predictor.py', '--server-name', 'SRV63', '--model-dir', str(trained_model_dir),
+            '--telemetrydatajson', 'not json'], 2)
+    outputs['envelope', 'built-modelerror'] = create_error_response(
+        ErrorCategory.MODEL_ERROR, 'Model not loaded', details={'model_type': 'health_prediction'},
+        server_name='SRV63', analysis_type='Full')
+    outputs['envelope', 'built-no-details'] = create_error_response(ErrorCategory.MODEL_ERROR, 'Model not loaded')
+    # Premises of the change rows: recommendations[0] exists, and the bounded Full values lie strictly inside (0, 1),
+    # so the accept rows at 0 and 1 change the value.
+    for analysis_type in ANALYSIS_TYPES:
+        assert outputs['engine', analysis_type]['recommendations'], analysis_type
+    full = outputs['engine', 'Full']
+    bounded = [full['overall_risk']['score'], full['overall_risk']['confidence']] + [
+        full[key]['prediction'][name] for key, _, names in PREDICTION_RESULTS.values() for name in names]
+    assert all(0 < value < 1 for value in bounded), bounded
+    return outputs
+
+
+@pytest.fixture(scope='module')
+def contracts():
+    with open(CLI_CONTRACTS_SCHEMA_PATH, 'r', encoding='utf-8') as f:
+        return json.load(f)
+
+
+def _changed(outputs, kind, analysis_type, path, value):
+    """A deep copy of one real output with one change at path (a list of keys and indexes)."""
+    document = copy.deepcopy(outputs[kind, analysis_type])
+    parent = document
+    for key in path[:-1]:
+        parent = parent[key]
+    if value is DROP:
+        del parent[path[-1]]
+    elif value is FROM_FULL:
+        parent[path[-1]] = copy.deepcopy(outputs[kind, 'Full'][path[-1]])
+    else:
+        parent[path[-1]] = value
+    return document
+
+
+def _errors(validator, instance):
+    return sorted(validator.iter_errors(instance), key=lambda e: [str(p) for p in e.absolute_path])
+
+
+def _describe(errors):
+    return '; '.join(f"{list(e.absolute_path)} {e.validator}: {e.message[:160]}" for e in errors)
+
+
+def _assert_valid(validator, instance):
+    errors = _errors(validator, instance)
+    assert not errors, _describe(errors)
+
+
+def _assert_rejected_at(validator, instance, path):
+    """At least one error, and every error sits on the changed path or one of its parents."""
+    errors = _errors(validator, instance)
+    assert errors, f"the change at {path} was accepted"
+    for error in errors:
+        located = list(error.absolute_path)
+        assert located == list(path[:len(located)]), f"error off the changed path {path}: {_describe([error])}"
+
+
+def _documented_success(script):
+    """The JSON block under '#### Success Response (stdout)' in the script's section of CLI-Reference.md."""
+    with open(CLI_REFERENCE_PATH, 'r', encoding='utf-8') as f:
+        text = f.read()
+    section = text.split(f"\n## {script}\n")[1].split("\n## ")[0]
+    block = re.search(r"#### Success Response \(stdout\)\n\n```json\n(.+?)```", section, re.S)
+    assert block, f"no success example in the {script} section"
+    return json.loads(block.group(1))
+
+
+class TestOutputContracts:
+    """successResponse and predictorSuccessResponse describe what the CLIs print (AR-39, AR-90).
+
+    Real rows validate the CLIs' own stdout on trained dummy models. Change rows alter one value of a real
+    output and expect an error on that path, or no error. Envelope rows check that an error object is not a
+    success (the card's Proof) and is an errorResponse, whose details is an object (AR-34).
+    """
+
+    @pytest.mark.parametrize('analysis_type', ANALYSIS_TYPES)
+    def test_engine_output_validates(self, real_outputs, contracts, analysis_type):
+        _assert_valid(_contract_validator(contracts, 'successResponse'), real_outputs['engine', analysis_type])
+
+    def test_engine_output_with_optional_keys_validates(self, real_outputs, contracts):
+        output = real_outputs['engine', 'optional']
+        assert {'correlation_id', 'remediation_outcome', 'retrain_export'} <= set(output)
+        _assert_valid(_contract_validator(contracts, 'successResponse'), output)
+
+    @pytest.mark.parametrize('analysis_type', ANALYSIS_TYPES)
+    def test_predictor_output_validates(self, real_outputs, contracts, analysis_type):
+        _assert_valid(_contract_validator(contracts, 'predictorSuccessResponse'),
+                      real_outputs['predictor', analysis_type])
+
+    @pytest.mark.parametrize('analysis_type, path, value', ENGINE_REJECTED)
+    def test_engine_output_change_rejected(self, real_outputs, contracts, analysis_type, path, value):
+        changed = _changed(real_outputs, 'engine', analysis_type, path, value)
+        _assert_rejected_at(_contract_validator(contracts, 'successResponse'), changed, path)
+
+    @pytest.mark.parametrize('analysis_type, path, value', ENGINE_ACCEPTED)
+    def test_engine_output_change_accepted(self, real_outputs, contracts, analysis_type, path, value):
+        changed = _changed(real_outputs, 'engine', analysis_type, path, value)
+        _assert_valid(_contract_validator(contracts, 'successResponse'), changed)
+
+    @pytest.mark.parametrize('analysis_type, path, value', PREDICTOR_REJECTED)
+    def test_predictor_output_change_rejected(self, real_outputs, contracts, analysis_type, path, value):
+        changed = _changed(real_outputs, 'predictor', analysis_type, path, value)
+        _assert_rejected_at(_contract_validator(contracts, 'predictorSuccessResponse'), changed, path)
+
+    @pytest.mark.parametrize('definition', ['successResponse', 'predictorSuccessResponse'])
+    @pytest.mark.parametrize('envelope', ENVELOPES)
+    def test_error_envelope_is_not_a_success(self, real_outputs, contracts, envelope, definition):
+        """The card's Proof: an error object, a ModelError among them, is rejected by the success schemas."""
+        assert _errors(_contract_validator(contracts, definition), real_outputs['envelope', envelope])
+
+    @pytest.mark.parametrize('envelope', ENVELOPES)
+    def test_error_envelope_validates_as_error(self, real_outputs, contracts, envelope):
+        _assert_valid(_contract_validator(contracts, 'errorResponse'), real_outputs['envelope', envelope])
+
+    def test_error_details_must_be_an_object(self, real_outputs, contracts):
+        """AR-34: details is an object; text in its place is an error at ['details']."""
+        changed = _changed(real_outputs, 'envelope', 'built-modelerror', ['details'], 'text')
+        _assert_rejected_at(_contract_validator(contracts, 'errorResponse'), changed, ['details'])
+
+    @pytest.mark.parametrize('script, definition', [
+        pytest.param('invoke_ai_engine.py', 'successResponse', id='engine'),
+        pytest.param('run_predictor.py', 'predictorSuccessResponse', id='predictor'),
+    ])
+    def test_documented_success_example_validates(self, contracts, script, definition):
+        _assert_valid(_contract_validator(contracts, definition), _documented_success(script))
+
+    def test_contract_validator_resolves_defs_refs(self):
+        contracts = {"$schema": "http://json-schema.org/draft-07/schema#",
+                     "$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"type": "string"}}}
+        validator = _contract_validator(contracts, 'a')
+        assert validator.is_valid('x')
+        assert not validator.is_valid(5)
+
+    def test_contract_validator_checks_definition_meta_schema(self):
+        contracts = {"$schema": "http://json-schema.org/draft-07/schema#",
+                     "$defs": {"a": {"type": "string", "title": 5}}}
+        with pytest.raises(jsonschema.SchemaError):
+            _contract_validator(contracts, 'a')
