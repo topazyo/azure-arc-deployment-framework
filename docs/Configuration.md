@@ -2,25 +2,18 @@
 
 ## Introduction
 
-The Azure Arc Framework uses environment variables for sensitive configuration and optional settings. The primary configuration for the Python AI engine is managed through the `src/config/ai_config.json` file. This JSON file allows users to customize various aspects of data processing, pattern analysis, feature engineering, and model training without modifying the Python code directly.
+The primary configuration for the Python AI engine is managed through the `src/config/ai_config.json` file. This JSON file allows users to customize various aspects of data processing, pattern analysis, feature engineering, and model training without modifying the Python code directly.
 
 Understanding and correctly setting these configurations is crucial for tailoring the AI engine's behavior to specific datasets and operational goals.
 
 ## Environment Variables
 
-### Required Environment Variables
-| Variable | Required | Default | Description | Where Used |
-|----------|----------|---------|-------------|------------|
-| ARC_WORKSPACE_ID | Yes | N/A | Azure Monitor workspace ID | PowerShell cmdlets for monitoring |
-| ARC_WORKSPACE_KEY | Yes | N/A | Azure Monitor workspace key | PowerShell cmdlets for monitoring |
-
 ### Optional Environment Variables
 | Variable | Required | Default | Description | Where Used |
 |----------|----------|---------|-------------|------------|
-| ARC_PREREQ_TESTDATA | No | off | Set to '1' for mock data in tests | Test scripts |
 | PYTHONPATH | No | N/A | Add src/Python for AI scripts | Python AI components |
 
-Do not commit secrets (e.g., workspace keys) to repo; use secure storage or env vars.
+Do not commit secrets (e.g., workspace keys) to repo; use secure storage.
 
 ## Main Configuration Structure: `ai_config.json`
 
@@ -87,7 +80,7 @@ Configures the `SimpleRCAEstimator` within the `RootCauseAnalyzer`.
             "metric_threshold": 0.9
         }
         ```
-*   **`default_cause_confidence`**: (Float, e.g., 0.75) The default confidence score assigned when a rule is triggered.
+*   **`default_confidence`**: (Float, default 0.6) The starting confidence of a triggered rule that sets no `base_confidence` of its own. A rule whose keyword and metric conditions both match gets 0.1 more by default (`multi_condition_confidence_boost`), capped at 0.95.
 
 ### 4. `rca_explainer_config`
 
@@ -118,15 +111,14 @@ Configures the `ArcModelTrainer` class (`src/Python/predictive/model_trainer.py`
     *   Example for `health_prediction`:
         ```json
         "health_prediction": {
-            "required_features_is_output_of_fe": true, // If true, trainer expects features listed here to come from FeatureEngineer's output
-            "required_features": ["engineered_feat1", "cpu_usage_rolling3_mean", ...], // List of feature names
+            "required_features": ["cpu_usage", "memory_usage", "disk_usage", ...], // Column names, used verbatim
             "target_column": "is_healthy",
-            "missing_strategy": "mean" // For ArcModelTrainer's internal prepare_data, if FE didn't run or left NaNs
+            "missing_strategy": "mean" // How ArcModelTrainer's prepare_data handles NaNs in those columns
         }
         ```
-    *   `required_features_is_output_of_fe`: (Boolean) If `true`, `ArcModelTrainer` assumes the features listed in `required_features` are the *output names* from a prior `FeatureEngineer` run. If `false` (or not present), it assumes `required_features` are columns from the *original* dataset passed to `ArcModelTrainer`. This allows flexibility in whether `FeatureEngineer` is run as a separate preceding step or if `ArcModelTrainer` works on a pre-selected raw feature set. **Note**: The current integration tests for `ArcModelTrainer` (Step 13) adapt this list to be the engineered feature names.
+    *   `required_features`: (List of strings) Used verbatim. `ArcModelTrainer.prepare_data` keeps the columns of the DataFrame it is given whose names match these entries exactly, logs a warning naming any entry the data lacks, and raises `ValueError` when none is present. `ArcModelTrainer` does not run `FeatureEngineer`, so list raw field names that your training data holds; the trainer saves the names it found, and `ArcPredictor` reads those saved names from its input at prediction time (see `docs/Model-Training.md`).
     *   `target_column`: Name of the target variable for supervised models.
-    *   `missing_strategy`: Fallback NaN handling strategy within `ArcModelTrainer.prepare_data`.
+    *   `missing_strategy`: NaN handling strategy within `ArcModelTrainer.prepare_data`.
 *   **`models` (nested object, per model type)**:
     *   Specifies hyperparameters for scikit-learn models. The `algorithm` key within each model type's configuration determines which algorithm is used and which corresponding parameter block (e.g., `random_forest_params`, `gradient_boosting_params`) is referenced.
     *   Example for `health_prediction`:
