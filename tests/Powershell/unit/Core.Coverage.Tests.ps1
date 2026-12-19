@@ -2278,6 +2278,8 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
         $result.ConfigDetails.Agent.version | Should -Be '3.1.4'
         $result.ConfigDetails.Settings.workspaceKey | Should -BeExactly '*** REDACTED ***'
         @($result.DCRs).Count | Should -Be 1
+        # config.json is never returned, so the remote script block does not read it.
+        Should -Invoke Get-Content -ParameterFilter { $Path -eq 'C:\Program Files\Azure Monitor Agent\config\config.json' } -Times 0 -Exactly
     }
 
     It 'executes detailed remote scriptblocks locally and populates registry version and Azure associations' {

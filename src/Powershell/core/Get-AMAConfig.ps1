@@ -17,7 +17,8 @@ Target server to inspect.
 Includes registry, version, Azure DCR association, and log collection details.
 
 .PARAMETER IncludeSecrets
-Returns the AMA configuration files without redaction.
+Returns the AMA configuration files without redaction. No in-module caller
+passes it; never log its output.
 
 .OUTPUTS
 PSCustomObject
@@ -75,10 +76,6 @@ function Get-AMAConfig {
                             Get-Content "$configPath\agent.json" -Raw | ConvertFrom-Json
                         } else { $null }
 
-                        ConfigJson = if (Test-Path "$configPath\config.json") {
-                            Get-Content "$configPath\config.json" -Raw | ConvertFrom-Json
-                        } else { $null }
-
                         MonitoringConfigJson = if (Test-Path "$configPath\monitoring_config.json") {
                             Get-Content "$configPath\monitoring_config.json" -Raw | ConvertFrom-Json
                         } else { $null }
@@ -88,10 +85,10 @@ function Get-AMAConfig {
                 return $null
             }
             # A remote failure stops here instead of reaching the caller's error stream, and is
-            # reported without its message. The script block runs on the target's remoting
-            # endpoint, by default Windows PowerShell 5.1, whose ConvertFrom-Json error quotes
-            # the malformed file text ("Invalid JSON primitive: <token>"); Error is written to
-            # the diagnostics report.
+            # reported without its message. The script block runs on the target's default
+            # remoting endpoint, Microsoft.PowerShell, which is Windows PowerShell (5.1 on
+            # current Windows Server); its ConvertFrom-Json error quotes the malformed file text
+            # ("Invalid JSON primitive: <token>"), and Error is written to the diagnostics report.
             try {
                 $configFiles = Invoke-Command -ComputerName $ServerName -ScriptBlock $readConfigFiles -ErrorAction Stop
             }
@@ -111,7 +108,7 @@ function Get-AMAConfig {
             # Redact every returned file before any of its properties is read: under the module's
             # StrictMode a read can throw, and the catch below must then find no unredacted content
             # in the result. ConvertTo-RedactedArcConfig (Get-ArcAgentConfig.ps1) replaces each
-            # secret-named value at any depth. config.json is parsed but never returned.
+            # secret-named value at any depth. config.json is not read: nothing returns it.
             $amaFiles = @{}
             foreach ($fileKey in 'SettingsJson', 'AgentJson', 'MonitoringConfigJson') {
                 $amaFiles[$fileKey] = if ($IncludeSecrets) {
