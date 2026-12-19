@@ -16,7 +16,8 @@ BeforeAll {
     # The parsed AMA files as ConvertFrom-Json returns them, with a per-run sentinel in each
     # secret-named field and a plain sibling value beside it. Container names avoid the
     # walker's pattern (an array named 'keys' would be replaced whole, hiding the array walk).
-    # config.json is never returned; its sentinel catches a future change that returns it.
+    # config.json is not read (K9); this entry only guards a change that would return a
+    # ConfigJson key.
     function script:New-AmaFile {
         param([string]$Sentinel, [switch]$NoWorkspaceId, [switch]$NoDataCollectionRules)
         $settings = [ordered]@{}

@@ -2253,6 +2253,8 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
 
     It 'executes config parsing scriptblock locally and populates config sections' {
         Mock Invoke-Command { & $ScriptBlock }
+        # The config.json entries in both mocks below make the -Times 0 config.json assert able
+        # to fail: without them a reintroduced read would never reach Get-Content.
         Mock Test-Path {
             $Path -in @(
                 'C:\Program Files\Azure Monitor Agent\config',
