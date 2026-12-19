@@ -1074,6 +1074,8 @@ Describe 'Get-AMAConfig.ps1 Coverage' {
             }
         }
         . (Join-Path $script:SrcRoot 'core\Get-AMAConfig.ps1')
+        # Get-AMAConfig redacts its files with ConvertTo-RedactedArcConfig (PR-111).
+        . (Join-Path $script:SrcRoot 'core\Get-ArcAgentConfig.ps1')
         . (Join-Path $script:SrcRoot 'utils\Get-RemoteServiceStatus.ps1')
     }
 
@@ -1089,8 +1091,8 @@ Describe 'Get-AMAConfig.ps1 Coverage' {
         } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'AzureMonitorAgent' }
         Mock Invoke-Command {
             @{
-                SettingsJson = @{ workspaceId = 'ws-123' }
-                AgentJson    = @{ version = '1.0' }
+                SettingsJson = [PSCustomObject]@{ workspaceId = 'ws-123' }
+                AgentJson    = [PSCustomObject]@{ version = '1.0' }
                 ConfigJson   = $null
                 MonitoringConfigJson = $null
             }
@@ -1099,6 +1101,8 @@ Describe 'Get-AMAConfig.ps1 Coverage' {
         $result = Get-AMAConfig -ServerName 'TEST-SRV'
         $result | Should -Not -BeNullOrEmpty
         $result.ServiceStatus | Should -Be 'Running'
+        # The files were parsed, not lost to an Error (a dictionary would overflow the redaction).
+        $result.WorkspaceId | Should -BeExactly 'ws-123'
     }
 
     It 'returns config with service not installed' {
@@ -2161,6 +2165,8 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
         if (-not (Get-Command Get-AMAConfig -ErrorAction SilentlyContinue)) {
             . (Join-Path $script:SrcRoot 'core\Get-AMAConfig.ps1')
         }
+        # Get-AMAConfig redacts its files with ConvertTo-RedactedArcConfig (PR-111).
+        . (Join-Path $script:SrcRoot 'core\Get-ArcAgentConfig.ps1')
         . (Join-Path $script:SrcRoot 'utils\Get-RemoteServiceStatus.ps1')
     }
 
@@ -2174,15 +2180,17 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
     }
 
     It 'populates DCRs when MonitoringConfigJson has dataCollectionRules' {
+        # The parsed files are objects, as ConvertFrom-Json returns them: the redaction does not
+        # take a dictionary (PR-111).
         Mock Invoke-Command {
             @{
-                SettingsJson         = @{ workspaceId = 'ws-dcr-test' }
-                AgentJson            = @{ version = '2.1' }
+                SettingsJson         = [PSCustomObject]@{ workspaceId = 'ws-dcr-test' }
+                AgentJson            = [PSCustomObject]@{ version = '2.1' }
                 ConfigJson           = $null
-                MonitoringConfigJson = @{
+                MonitoringConfigJson = [PSCustomObject]@{
                     dataCollectionRules = @(
-                        @{ id = '/sub/dcr1'; name = 'DCR-One'; streams = @('Event'); dataSources = @('WinEvent') }
-                        @{ id = '/sub/dcr2'; name = 'DCR-Two'; streams = @('Perf');  dataSources = @('WinPerf')  }
+                        [PSCustomObject]@{ id = '/sub/dcr1'; name = 'DCR-One'; streams = @('Event'); dataSources = @('WinEvent') }
+                        [PSCustomObject]@{ id = '/sub/dcr2'; name = 'DCR-Two'; streams = @('Perf');  dataSources = @('WinPerf')  }
                     )
                 }
             }
@@ -2203,7 +2211,7 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
             }
         }
         $result = Get-AMAConfig -ServerName 'TEST-SRV'
-        $result.ConfigDetails.Settings.workspaceKey | Should -Be '***REDACTED***'
+        $result.ConfigDetails.Settings.workspaceKey | Should -BeExactly '*** REDACTED ***'
     }
 
     It 'returns config when config files are null (Invoke-Command returns null)' {
@@ -2215,7 +2223,7 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
 
     It 'runs in -Detailed mode and calls Invoke-Command multiple times' {
         Mock Invoke-Command {
-            @{ SettingsJson = @{ workspaceId = 'ws-det' }; AgentJson = $null; ConfigJson = $null; MonitoringConfigJson = $null }
+            @{ SettingsJson = [PSCustomObject]@{ workspaceId = 'ws-det' }; AgentJson = $null; ConfigJson = $null; MonitoringConfigJson = $null }
         } -ParameterFilter { $ScriptBlock.ToString() -like '*Azure Monitor Agent\config*' }
         Mock Invoke-Command {
             @{ DisplayName = 'Azure Monitor Agent'; ImagePath = 'C:\bin\ama.exe'; Start = 2; Type = 16 }
@@ -2233,7 +2241,7 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
     It 'extracts workspaceId from SettingsJson into top-level property' {
         Mock Invoke-Command {
             @{
-                SettingsJson = @{ workspaceId = 'ws-extract-test' }
+                SettingsJson = [PSCustomObject]@{ workspaceId = 'ws-extract-test' }
                 AgentJson    = $null
                 ConfigJson   = $null
                 MonitoringConfigJson = $null
@@ -2245,6 +2253,8 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
 
     It 'executes config parsing scriptblock locally and populates config sections' {
         Mock Invoke-Command { & $ScriptBlock }
+        # The config.json entries in both mocks below make the -Times 0 config.json assert able
+        # to fail: without them a reintroduced read would never reach Get-Content.
         Mock Test-Path {
             $Path -in @(
                 'C:\Program Files\Azure Monitor Agent\config',
@@ -2268,8 +2278,10 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
         $result.ConfigFound | Should -Be $true
         $result.WorkspaceId | Should -Be 'ws-local'
         $result.ConfigDetails.Agent.version | Should -Be '3.1.4'
-        $result.ConfigDetails.Settings.workspaceKey | Should -Be '***REDACTED***'
+        $result.ConfigDetails.Settings.workspaceKey | Should -BeExactly '*** REDACTED ***'
         @($result.DCRs).Count | Should -Be 1
+        # config.json is never returned, so the remote script block does not read it.
+        Should -Invoke Get-Content -ParameterFilter { $Path -eq 'C:\Program Files\Azure Monitor Agent\config\config.json' } -Times 0 -Exactly
     }
 
     It 'executes detailed remote scriptblocks locally and populates registry version and Azure associations' {

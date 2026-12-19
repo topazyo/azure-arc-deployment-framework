@@ -210,8 +210,8 @@ Describe 'Start-ArcDiagnostics in module mode when a collector fails (AR-11)' {
         $r.Logs.AMA.Status | Should -BeExactly 'NotImplemented'
     }
 
-    # Get-AMAConfig returns the AMA files with at most a top-level workspaceKey redacted, and the
-    # report is written on every run: only a content-free summary may reach it.
+    # Get-AMAConfig returns the AMA files (redacted by property name only, PR-111), and the report is
+    # written on every run: only a content-free summary may reach it.
     It 'keeps AMA configuration content out of the report (<Label>)' -ForEach @(
         @{ Label = 'full read'; WorkspaceIdInSettings = $true }
         @{ Label = 'settings without workspaceId'; WorkspaceIdInSettings = $false }
@@ -247,9 +247,13 @@ Describe 'Start-ArcDiagnostics in module mode when a collector fails (AR-11)' {
             @($r.AMAStatus.Configuration).ConfigFound | Should -Contain $true
         }
         else {
-            # Under StrictMode, Get-AMAConfig's dot-read of the missing workspaceId throws before
-            # its workspaceKey redaction (review F1b), so the raw key sits in its result.
-            "$(@($r.AMAStatus.Configuration).Error)" | Should -Match 'workspaceId'
+            # A settings.json without workspaceId is read without an error under StrictMode
+            # (PR-111; before it, the dot-read threw ahead of the redaction, review F1b).
+            $configuration = @($r.AMAStatus.Configuration)
+            $configuration.Count | Should -Be 1
+            "$($configuration[0].Error)" | Should -BeNullOrEmpty
+            $configuration[0].ConfigFound | Should -BeTrue
+            $configuration[0].WorkspaceId | Should -BeNullOrEmpty
         }
         $reports = Get-ReportFile -Directory $out
         $reports.Count | Should -Be 1
