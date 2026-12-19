@@ -221,12 +221,15 @@ Describe 'Get-AMAConfig secret redaction (PR-111)' {
         $written = @($all | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
         $results = @($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] })
 
+        # The mock throws, so nothing reaches the error stream under any variant: the
+        # -ErrorAction Stop filter below is what fails when the call stops passing Stop.
         $written | Should -HaveCount 0
         $results | Should -HaveCount 1
         $errorText = Get-ErrorText $results[0]
         $errorText | Should -Match '^AMA configuration files could not be read on TEST-SRV\.invalid: '
         $errorText | Should -Not -Match $script:FailSentinel
         $results[0] | ConvertTo-Json -Depth 50 | Should -Not -Match $script:FailSentinel
+        Should -Invoke Write-Log -ModuleName $script:ModuleName -ParameterFilter { "$Message" -like 'Failed to retrieve AMA configuration: AMA configuration files could not be read*' } -Times 1 -Exactly
         Should -Invoke Write-Log -ModuleName $script:ModuleName -ParameterFilter { "$Message" -match $script:FailSentinel } -Times 0 -Exactly
         Should -Invoke Invoke-Command -ModuleName $script:ModuleName -ParameterFilter { $ErrorAction -eq 'Stop' } -Times 1 -Exactly
         Should -Invoke Get-RemoteServiceStatus -ModuleName $script:ModuleName -Times 1 -Exactly
