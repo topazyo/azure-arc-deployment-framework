@@ -165,9 +165,10 @@ function Start-ArcDiagnostics {
             if ($WorkspaceId) {
                 $amaStatus = Invoke-DiagnosticCollector -Name 'AMAStatus' -Collector { Get-DiagnosticServiceState -Name 'AzureMonitorAgent' -ServerName $ServerName }
                 # Only a content-free summary: Get-AMAConfig returns the AMA settings, agent and
-                # monitoring files with at most a top-level workspaceKey redacted, and this report
-                # is written to disk on every run. [PSCustomObject] also normalises its
-                # hashtable result, and Select-Object reads absent properties as $null.
+                # monitoring files, redacted by property name only (a secret under another name
+                # stays), and this report is written to disk on every run. [PSCustomObject]
+                # also normalises its hashtable result, and Select-Object reads absent
+                # properties as $null.
                 $amaStatus['Configuration'] = Invoke-DiagnosticCollector -Name 'AMAStatus.Configuration' -Collector {
                     Get-AMAConfig -ServerName $ServerName | ForEach-Object { [PSCustomObject]$_ } |
                         Select-Object -Property ServerName, ConfigFound, WorkspaceId, ServiceStatus, ServiceStartType, Error

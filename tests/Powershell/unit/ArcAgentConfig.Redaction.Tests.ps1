@@ -68,18 +68,18 @@ Describe 'Get-ArcAgentConfig secret redaction (AR-56)' {
             $script:Json | Should -Not -Match $script:Sentinel
         }
 
-        It 'replaces raw file text with path, length and SHA-256' {
+        # No content hash (PR-111): an unkeyed hash of secret-bearing text lets a reader of
+        # the export test a guessed secret.
+        It 'replaces raw file text with its path and length only' {
             $raw = $script:ConfigText[$script:AgentConfigPath]
-            $stream = [System.IO.MemoryStream]::new([System.Text.Encoding]::UTF8.GetBytes($raw))
-            $expectedHash = (Microsoft.PowerShell.Utility\Get-FileHash -InputStream $stream -Algorithm SHA256).Hash.ToLowerInvariant()
 
             $entry = $script:Result.ConfigFiles.AgentConfig
             $entry | Should -BeOfType [System.Collections.IDictionary]
             $entry.Path | Should -BeExactly $script:AgentConfigPath
             $entry.Length | Should -Be $raw.Length
-            $entry.ContentSha256 | Should -BeExactly $expectedHash
             foreach ($value in $script:Result.ConfigFiles.Values) {
                 $value | Should -BeOfType [System.Collections.IDictionary]
+                (@($value.Keys | Sort-Object) -join ',') | Should -BeExactly 'Length,Path'
             }
         }
 

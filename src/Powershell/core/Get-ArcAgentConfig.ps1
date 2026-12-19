@@ -15,9 +15,9 @@ Controls whether the result includes basic, detailed, or full supporting data.
 
 .PARAMETER IncludeSecrets
 Returns the raw configuration file text in ConfigFiles and parsed values
-without redaction. Without it, ConfigFiles holds only each file's path, text
-length and SHA-256, and parsed values whose names look secret-bearing are
-redacted. No in-module caller passes it; never log its output.
+without redaction. Without it, ConfigFiles holds only each file's path and
+text length, and parsed values whose names look secret-bearing are redacted.
+No in-module caller passes it; never log its output.
 
 .PARAMETER AsObject
 Returns the parsed agent configuration object instead of the full wrapper.
@@ -109,18 +109,11 @@ function Get-ArcAgentConfig {
                             $configResult.ConfigFiles[$configFile.Key] = $content
                         }
                         else {
-                            # Hash of the text as read (UTF-8), not the on-disk file hash.
-                            $sha256 = [System.Security.Cryptography.SHA256]::Create()
-                            try {
-                                $hashBytes = $sha256.ComputeHash([System.Text.Encoding]::UTF8.GetBytes([string]$content))
-                            }
-                            finally {
-                                $sha256.Dispose()
-                            }
+                            # No content hash: an unkeyed hash of secret-bearing text would let a
+                            # reader of the diagnostics export test a guessed secret (PR-111).
                             $configResult.ConfigFiles[$configFile.Key] = @{
                                 Path = $configFile.Value
                                 Length = ([string]$content).Length
-                                ContentSha256 = -join ($hashBytes | ForEach-Object { $_.ToString('x2') })
                             }
                         }
                         $configResult.ConfigFound = $true

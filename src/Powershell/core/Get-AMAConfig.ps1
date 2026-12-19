@@ -5,7 +5,10 @@ Retrieves Azure Monitor Agent configuration and collection status.
 .DESCRIPTION
 Collects AMA service state, configuration files, workspace binding, data
 collection rule metadata, and optional registry, version, Azure association,
-and log-collection details for a target server.
+and log-collection details for a target server. Unless -IncludeSecrets is
+passed, every value whose name matches ConvertTo-RedactedArcConfig's
+secret-name pattern is replaced with '*** REDACTED ***' at any depth in the
+returned settings, agent and monitoring files, the DCR data sources included.
 
 .PARAMETER ServerName
 Target server to inspect.
@@ -14,7 +17,7 @@ Target server to inspect.
 Includes registry, version, Azure DCR association, and log collection details.
 
 .PARAMETER IncludeSecrets
-Returns sensitive AMA configuration values without redaction.
+Returns the AMA configuration files without redaction.
 
 .OUTPUTS
 PSCustomObject
@@ -60,7 +63,7 @@ function Get-AMAConfig {
             $configResult.ServiceStartType = $service.StartType
 
             # Get AMA configuration files
-            $configFiles = Invoke-Command -ComputerName $ServerName -ScriptBlock {
+            $readConfigFiles = {
                 $configPath = "C:\Program Files\Azure Monitor Agent\config"
                 if (Test-Path $configPath) {
                     $files = @{
@@ -84,6 +87,17 @@ function Get-AMAConfig {
                 }
                 return $null
             }
+            # A remote failure stops here instead of reaching the caller's error stream, and is
+            # reported without its message. The script block runs on the target's remoting
+            # endpoint, by default Windows PowerShell 5.1, whose ConvertFrom-Json error quotes
+            # the malformed file text ("Invalid JSON primitive: <token>"); Error is written to
+            # the diagnostics report.
+            try {
+                $configFiles = Invoke-Command -ComputerName $ServerName -ScriptBlock $readConfigFiles -ErrorAction Stop
+            }
+            catch {
+                throw "AMA configuration files could not be read on ${ServerName}: $($_.CategoryInfo.Category) ($($_.CategoryInfo.Reason))"
+            }
 
             if (-not $configFiles) {
                 Write-Verbose "AMA configuration files not found on $ServerName"
@@ -94,33 +108,45 @@ function Get-AMAConfig {
 
             $configResult.ConfigFound = $true
 
-            # Extract workspace information
-            if ($configFiles.SettingsJson) {
-                $configResult.ConfigDetails.Settings = $configFiles.SettingsJson
-
-                # Extract workspace ID
-                if ($configFiles.SettingsJson.workspaceId) {
-                    $configResult.WorkspaceId = $configFiles.SettingsJson.workspaceId
+            # Redact every returned file before any of its properties is read: under the module's
+            # StrictMode a read can throw, and the catch below must then find no unredacted content
+            # in the result. ConvertTo-RedactedArcConfig (Get-ArcAgentConfig.ps1) replaces each
+            # secret-named value at any depth. config.json is parsed but never returned.
+            $amaFiles = @{}
+            foreach ($fileKey in 'SettingsJson', 'AgentJson', 'MonitoringConfigJson') {
+                $amaFiles[$fileKey] = if ($IncludeSecrets) {
+                    $configFiles[$fileKey]
                 }
+                else {
+                    ConvertTo-RedactedArcConfig -InputObject $configFiles[$fileKey]
+                }
+            }
 
-                # Remove secrets if not requested
-                if (-not $IncludeSecrets -and $configFiles.SettingsJson.PSObject.Properties.Name -contains "workspaceKey") {
-                    $configResult.ConfigDetails.Settings.workspaceKey = "***REDACTED***"
+            # Extract workspace information
+            $settings = $amaFiles['SettingsJson']
+            if ($settings) {
+                $configResult.ConfigDetails.Settings = $settings
+
+                # Extract workspace ID. A dot-read of an absent workspaceId throws under StrictMode.
+                $workspaceIdProperty = $settings.PSObject.Properties['workspaceId']
+                if ($workspaceIdProperty -and $workspaceIdProperty.Value) {
+                    $configResult.WorkspaceId = $workspaceIdProperty.Value
                 }
             }
 
             # Extract agent configuration
-            if ($configFiles.AgentJson) {
-                $configResult.ConfigDetails.Agent = $configFiles.AgentJson
+            if ($amaFiles['AgentJson']) {
+                $configResult.ConfigDetails.Agent = $amaFiles['AgentJson']
             }
 
             # Extract monitoring configuration
-            if ($configFiles.MonitoringConfigJson) {
-                $configResult.ConfigDetails.MonitoringConfig = $configFiles.MonitoringConfigJson
+            $monitoringConfig = $amaFiles['MonitoringConfigJson']
+            if ($monitoringConfig) {
+                $configResult.ConfigDetails.MonitoringConfig = $monitoringConfig
 
                 # Extract DCR information
-                if ($configFiles.MonitoringConfigJson.dataCollectionRules) {
-                    foreach ($dcr in $configFiles.MonitoringConfigJson.dataCollectionRules) {
+                if ($monitoringConfig.dataCollectionRules) {
+                    foreach ($dcr in $monitoringConfig.dataCollectionRules) {
                         $configResult.DCRs += @{
                             Id = $dcr.id
                             Name = $dcr.name
