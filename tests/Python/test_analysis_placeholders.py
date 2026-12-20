@@ -44,11 +44,23 @@ def sample_telemetry_df() -> pd.DataFrame:
     return pd.DataFrame(data)
 
 class TestRootCauseAnalyzer:
-    def test_rca_init(self, base_config):
-        rca = RootCauseAnalyzer(config=base_config)
-        assert rca is not None
+    def test_rca_init(self):
+        # Non-empty sub-configs: the estimator and explainer replace a falsy config with {}.
+        pa_cfg = {"dbscan_eps": 0.3}
+        est_cfg = {"marker": "estimator"}
+        expl_cfg = {"marker": "explainer"}
+        rca = RootCauseAnalyzer(config={
+            "pattern_analyzer_config": pa_cfg,
+            "rca_estimator_config": est_cfg,
+            "rca_explainer_config": expl_cfg,
+        })
         assert isinstance(rca.ml_model, SimpleRCAEstimator)
+        assert rca.ml_model.config is est_cfg
         assert isinstance(rca.explainer, SimpleRCAExplainer)
+        assert rca.explainer.config is expl_cfg
+        assert isinstance(rca.pattern_analyzer, PatternAnalyzer)
+        assert rca.pattern_analyzer.config is pa_cfg
+        assert rca.pattern_analyzer.dbscan_eps == 0.3
 
     def test_rca_analyze_incident(self, base_config, sample_incident_data):
         rca = RootCauseAnalyzer(config=base_config)
@@ -70,8 +82,11 @@ class TestRootCauseAnalyzer:
 
 class TestPatternAnalyzer:
     def test_pa_init(self, base_config):
+        # base_config has no dbscan_* keys, so the documented defaults apply.
+        assert "dbscan_eps" not in base_config and "dbscan_min_samples" not in base_config
         pa = PatternAnalyzer(config=base_config)
-        assert pa is not None
+        assert pa.config is base_config
+        assert (pa.dbscan_eps, pa.dbscan_min_samples) == (0.5, 5)
 
     def test_pa_analyze_patterns(self, base_config, sample_telemetry_df):
         pa = PatternAnalyzer(config=base_config)
@@ -112,7 +127,8 @@ class TestPatternAnalyzer:
 class TestTelemetryProcessor:
     def test_tp_init(self, base_config):
         tp = TelemetryProcessor(config=base_config)
-        assert tp is not None
+        assert tp.config is base_config
+        assert tp.pca.n_components == 0.95  # keep 95% of the variance
 
     def test_tp_process_telemetry(self, base_config, sample_telemetry_df):
         tp = TelemetryProcessor(config=base_config)

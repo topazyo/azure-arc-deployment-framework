@@ -514,8 +514,10 @@ class TestTelemetryProcessor:
 # For now, just ensuring it can run with the new config structure.
 class TestPatternAnalyzer_LegacyPlaceholderTests:
     def test_pa_init(self, comprehensive_config):
-        pa = PatternAnalyzer(config=comprehensive_config) # Uses the new comprehensive_config
-        assert pa is not None, "PatternAnalyzer failed to instantiate"
+        # The config's value (2) differs from the default (5), so this pins that it is read.
+        assert comprehensive_config["dbscan_min_samples"] == 2
+        pa = PatternAnalyzer(config=comprehensive_config)
+        assert pa.dbscan_min_samples == 2, "dbscan_min_samples must come from config"
 
     def test_pa_analyze_patterns(self, comprehensive_config, telemetry_df_for_pattern_analyzer):
         pa = PatternAnalyzer(config=comprehensive_config)

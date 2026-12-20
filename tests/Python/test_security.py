@@ -9,6 +9,7 @@ Tests cover:
 
 import json
 import logging
+import re
 import pytest
 
 from Python.common.security import (
@@ -152,9 +153,16 @@ class TestRedactSensitiveData:
             current = current[f"level{i}"]
         current["password"] = "test-placeholder-secret"
 
-        # With limited depth, should not crash
+        # With limited depth, should not crash: the ten levels it walks are
+        # kept and everything below them is replaced by REDACTED_VALUE
         result = redact_sensitive_data(data, max_depth=10)
-        assert isinstance(result, dict)
+        node, path = result, []
+        while isinstance(node, dict):
+            (key, node), = node.items()
+            path.append(key)
+        assert path == [f"level{i}" for i in range(10)]
+        assert node == REDACTED_VALUE
+        assert "test-placeholder-secret" not in json.dumps(result)
 
     def test_scalars_pass_through(self):
         """Scalar values should pass through unchanged."""
@@ -199,8 +207,10 @@ class TestSafeJsonForLogging:
         data = {"obj": NonSerializable()}
         result = safe_json_for_logging(data)
 
-        # Should return string representation, not crash
-        assert isinstance(result, str)
+        # Should return JSON holding the object's string representation, not crash
+        parsed = json.loads(result)
+        assert list(parsed) == ["obj"]
+        assert re.fullmatch(r"<.*\.NonSerializable object at 0x[0-9A-Fa-f]+>", parsed["obj"])
 
 
 # ===========================================================================
