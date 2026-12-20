@@ -190,11 +190,12 @@ class TestArcModelTrainer:
             "model_type": "failure_prediction",
         }
         (sample,) = trainer.remediation_buffer["failure_prediction"]
-        # Numeric context values are buffered as floats
+        # Numeric context values are buffered as floats (the fixture's ints too)
         assert sample["features"] == {
             "cpu_usage": 0.5, "memory_usage": 0.6, "error_count": 5.0,
             "service_status": 1.0, "connection_status": 0.0,
         }
+        assert all(type(v) is float for v in sample["features"].values())
         assert sample["target"] is None
 
 
