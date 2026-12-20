@@ -575,13 +575,12 @@ class TestFormalSchemaValidation:
 
     def test_schema_files_are_valid_json(self):
         """Schema files must parse as valid JSON (syntactic integrity)."""
-        with open(AI_CONFIG_SCHEMA_PATH, 'r', encoding='utf-8') as f:
-            ai_schema = json.load(f)
-        assert isinstance(ai_schema, dict), "ai_config.schema.json must be a JSON object"
-
-        with open(CLI_CONTRACTS_SCHEMA_PATH, 'r', encoding='utf-8') as f:
-            contracts_schema = json.load(f)
-        assert isinstance(contracts_schema, dict), "cli_contracts.schema.json must be a JSON object"
+        for path in (AI_CONFIG_SCHEMA_PATH, CLI_CONTRACTS_SCHEMA_PATH):
+            with open(path, 'r', encoding='utf-8') as f:
+                schema = json.load(f)
+            name = os.path.basename(path)
+            assert schema["$schema"] == "http://json-schema.org/draft-07/schema#", f"{name} must declare draft-07"
+            assert schema["$id"].endswith("/schemas/" + name), f"{name} $id must name the file"
 
     def test_ai_config_validates_against_schema(self):
         """Contract guarantee: ai_config.json MUST validate against ai_config.schema.json.

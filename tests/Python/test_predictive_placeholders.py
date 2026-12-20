@@ -91,12 +91,6 @@ def sample_feature_data_df() -> pd.DataFrame:
 
 
 class TestArcRemediationLearner:
-    def test_arl_init(self):
-        arl = ArcRemediationLearner(config={}) # Pass a default config
-        arl.model = MagicMock() # Mock the model attribute
-        assert arl is not None
-        assert arl.model is not None # Will pass as it's a MagicMock
-
     def test_arl_learn_from_remediation(self, base_predictive_config, sample_remediation_data):
         arl = ArcRemediationLearner(config=base_predictive_config.get('remediation_learner_config', {}))
         arl.model = MagicMock() # Mock the model attribute
@@ -138,8 +132,10 @@ class TestArcRemediationLearner:
 
 class TestFeatureEngineer:
     def test_fe_init(self, base_predictive_config):
-        fe = FeatureEngineer(config=base_predictive_config['feature_engineering'])
-        assert fe is not None
+        fe_cfg = base_predictive_config['feature_engineering']
+        fe = FeatureEngineer(config=fe_cfg)
+        assert fe.config is fe_cfg
+        assert fe.lags == [1, 2]  # from config; the default is [1, 3, 5]
 
     def test_fe_engineer_features(self, base_predictive_config, sample_feature_data_df):
         fe = FeatureEngineer(config=base_predictive_config['feature_engineering'])
@@ -153,8 +149,13 @@ class TestFeatureEngineer:
 
 class TestArcModelTrainer:
     def test_amt_init(self, base_predictive_config):
-        trainer = ArcModelTrainer(config=base_predictive_config['model_config'])
-        assert trainer is not None
+        cfg = base_predictive_config['model_config']
+        trainer = ArcModelTrainer(config=cfg)
+        assert trainer.config is cfg
+        assert trainer.models == {}
+        assert trainer.scalers == {}
+        assert trainer.feature_importance == {}
+        assert trainer.remediation_buffer == {}
 
     def test_amt_train_all_models(self, base_predictive_config, sample_feature_data_df, tmp_path):
         trainer = ArcModelTrainer(config=base_predictive_config['model_config'])
@@ -179,9 +180,22 @@ class TestArcModelTrainer:
 
     def test_amt_update_remediation(self, base_predictive_config, sample_remediation_data):
         trainer = ArcModelTrainer(config=base_predictive_config['model_config'])
-        # This is just a placeholder, so just call it
-        trainer.update_models_with_remediation(sample_remediation_data)
-        # No assertion other than it runs without error for placeholder
+        response = trainer.update_models_with_remediation(sample_remediation_data)
+        # No model_type in the payload and no batch size in config: the defaults apply
+        assert response == {
+            "status": "queued",
+            "reason": "models require offline retrain; sample buffered",
+            "queued_count": 1,
+            "threshold": 10,
+            "model_type": "failure_prediction",
+        }
+        (sample,) = trainer.remediation_buffer["failure_prediction"]
+        # Numeric context values are buffered as floats
+        assert sample["features"] == {
+            "cpu_usage": 0.5, "memory_usage": 0.6, "error_count": 5.0,
+            "service_status": 1.0, "connection_status": 0.0,
+        }
+        assert sample["target"] is None
 
 
 @pytest.fixture
@@ -231,11 +245,14 @@ class TestPredictiveAnalyticsEngine:
                 "behavioral": {} # Added for completeness
             }
 
-            pae = PredictiveAnalyticsEngine(config=base_predictive_config, model_dir=trained_models_path)
-            assert pae is not None
-            assert pae.trainer is not None
-            assert pae.predictor is not None
-            assert pae.pattern_analyzer is not None # This will be the mocked instance
+            pa_cfg = {"dbscan_eps": 0.4}
+            config = dict(base_predictive_config, pattern_analyzer_config=pa_cfg)
+            pae = PredictiveAnalyticsEngine(config=config, model_dir=trained_models_path)
+            assert pae.trainer.config is base_predictive_config['model_config']
+            assert pae.predictor.model_dir == trained_models_path
+            assert pae.pattern_analyzer is mock_pa_instance
+            MockPatternAnalyzer.assert_called_once()
+            assert MockPatternAnalyzer.call_args.kwargs["config"] is pa_cfg
 
     def test_pae_analyze_deployment_risk(self, base_predictive_config, trained_models_path, sample_feature_data_df):
         with patch('Python.predictive.predictive_analytics_engine.PatternAnalyzer') as MockPatternAnalyzer:

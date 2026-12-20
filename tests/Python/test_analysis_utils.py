@@ -133,20 +133,30 @@ class TestFindPatterns:
         })
         result = find_patterns(df, algorithm='correlation', distance_threshold=0.1)
         
-        # Should detect correlation between cpu and memory
-        correlation_patterns = [p for p in result if p['type'] == 'correlation']
-        assert len(correlation_patterns) > 0
+        # The two columns rise in lockstep: one strong pair at correlation 1.0
+        assert result == [{
+            'type': 'correlation',
+            'metrics': ['cpu', 'memory'],
+            'correlation': pytest.approx(1.0),
+            'strength': 'strong',
+        }]
 
     def test_change_point_detection(self):
         """Test detection of change points."""
         # Create data with a clear change point
         df = pd.DataFrame({
-            'value': [10.0] * 10 + [100.0] * 10  # Big jump at index 10
+            'value': [10.0] * 10 + [100.0] * 10  # one jump, from row 9 to row 10
         })
         result = find_patterns(df, algorithm='clustering')
         
-        change_patterns = [p for p in result if p['type'] == 'change_points']
-        assert len(change_patterns) > 0
+        # change_indices are np.diff indices: index i is the step from row i
+        # to row i + 1, so the one jump reports index 9
+        assert result == [{
+            'type': 'change_points',
+            'metric': 'value',
+            'change_indices': [9],
+            'count': 1,
+        }]
 
 
 class TestRunStatisticalTests:

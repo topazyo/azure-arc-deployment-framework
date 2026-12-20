@@ -105,8 +105,10 @@ def test_edge_cases(sample_config):
         'memory_usage': [50]
     })
     result = processor.process_telemetry(minimal_data.to_dict('records'))
-    assert isinstance(result, dict)
-    
+    assert result['flattened_features']['cpu_usage'] == 50.0
+    assert result['flattened_features']['memory_usage'] == 50.0
+    assert result['insights'] == []  # 50% is below the CPU (80%) and memory (90%) thresholds
+
     # Test with large values
     large_data = pd.DataFrame({
         'timestamp': [datetime.now()],
@@ -114,4 +116,6 @@ def test_edge_cases(sample_config):
         'memory_usage': [1e6]
     })
     result = processor.process_telemetry(large_data.to_dict('records'))
-    assert isinstance(result, dict)
+    assert result['flattened_features']['cpu_usage'] == 1e6
+    assert [(i['component'], i['priority']) for i in result['insights']] == [
+        ('CPU', 'high'), ('Memory', 'high')]
