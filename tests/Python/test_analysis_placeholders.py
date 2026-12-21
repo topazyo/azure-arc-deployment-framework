@@ -16,7 +16,6 @@ from Python.analysis.telemetry_processor import TelemetryProcessor
 def base_config() -> Dict[str, Any]:
     # Basic config for testing, parts of this would come from ai_config.json
     return {
-        "clustering": {"eps": 0.5, "min_samples": 5},
         # Add other necessary minimal config if methods directly use it
     }
 
