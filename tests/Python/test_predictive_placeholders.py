@@ -22,9 +22,7 @@ def base_predictive_config() -> Dict[str, Any]:
     # From src/config/ai_config.json structure
     return {
         "feature_engineering": {
-            "rolling_window": 3, # Smaller for test data
             "lags": [1, 2],      # Smaller for test data
-            "selected_k_features": 10
         },
         "model_config": {
             "features": {
@@ -49,7 +47,6 @@ def base_predictive_config() -> Dict[str, Any]:
                 "failure_prediction": {"n_estimators": 10, "max_depth": 3} # Faster training
             }
         },
-         "clustering": {"eps": 0.5, "min_samples": 2}, # For PatternAnalyzer used in PAE
     }
 
 @pytest.fixture

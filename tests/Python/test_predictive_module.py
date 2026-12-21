@@ -77,7 +77,7 @@ def comprehensive_predictive_config() -> Dict[str, Any]:
         },
         # PatternAnalyzer config (if PAE initializes it with a specific sub-config key)
         "pattern_analyzer_config": {
-             "clustering": {"eps": 0.5, "min_samples": 2},
+             "dbscan_min_samples": 2,  # a key PatternAnalyzer reads (default 5); non-empty, so test_pae_init's called-with check can tell it from the engine's {} default
              # other PA configs from comprehensive_config in test_analysis_module could go here
         }
     }
@@ -685,7 +685,10 @@ class TestPredictiveAnalyticsEngine: # Basic tests, PAE is mostly an orchestrato
 
             assert "overall_risk" in risk_analysis
             assert "score" in risk_analysis["overall_risk"]
-            assert "recommendations" in risk_analysis
-            assert len(risk_analysis["recommendations"]) >= 0
-            # Check if PA's recommendation is included
-            assert any("Test Rec Daily" in rec.get("action", "") for rec in risk_analysis["recommendations"])
+            recommendations = risk_analysis["recommendations"]
+            # The mocked PatternAnalyzer's one daily rec, as the engine emits it (no details given -> "").
+            assert [rec for rec in recommendations if rec["category"] == "Pattern"] == [
+                {"category": "Pattern", "action": "Test Rec Daily", "priority": 0.5, "details": ""}
+            ]
+            # Entries from the trained models (Health, Failure Prevention, Anomaly): none expected for this row.
+            assert [(rec["category"], rec["action"]) for rec in recommendations if rec["category"] != "Pattern"] == []
