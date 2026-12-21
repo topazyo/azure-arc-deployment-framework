@@ -77,7 +77,7 @@ def comprehensive_predictive_config() -> Dict[str, Any]:
         },
         # PatternAnalyzer config (if PAE initializes it with a specific sub-config key)
         "pattern_analyzer_config": {
-             "dbscan_min_samples": 2,  # a key PatternAnalyzer reads, non-default (5), so test_pae_init can tell this config from the engine's {} default
+             "dbscan_min_samples": 2,  # a key PatternAnalyzer reads (default 5); non-empty, so test_pae_init's called-with check can tell it from the engine's {} default
              # other PA configs from comprehensive_config in test_analysis_module could go here
         }
     }
