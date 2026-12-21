@@ -28,8 +28,16 @@ def _global_state_around(build):
 
 
 def test_two_builds_with_the_same_now_are_equal(sample_telemetry_frame):
-    pd.testing.assert_frame_equal(sample_telemetry_frame(FIXED_NOW), sample_telemetry_frame(FIXED_NOW),
-                                  check_exact=True)
+    # Each build starts from a different numpy global state, so a builder that reads that state differs here.
+    saved = np.random.get_state()
+    try:
+        np.random.seed(1)
+        first = sample_telemetry_frame(FIXED_NOW)
+        np.random.seed(2)
+        second = sample_telemetry_frame(FIXED_NOW)
+    finally:
+        np.random.set_state(saved)
+    pd.testing.assert_frame_equal(first, second, check_exact=True)
 
 
 def test_values_do_not_depend_on_the_clock(sample_telemetry_frame):
