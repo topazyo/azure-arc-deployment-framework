@@ -10,27 +10,42 @@ import sys
 # Ensure tests can import from the repo's src/ directory (e.g., `from Python...`).
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../src')))
 
-@pytest.fixture
-def sample_telemetry_data():
-    """Generate sample telemetry data for testing."""
-    now = datetime.now()
+def _sample_telemetry_frame(now):
+    """100 telemetry rows, one a minute back from `now`, drawn from a generator seeded with 42 (AR-142).
+
+    The generator is local, so building the frame leaves numpy's global random state unchanged. The timestamps
+    follow `now`: TelemetryProcessor._analyze_trends keeps rows newer than datetime.now() minus its windows.
+    """
+    rng = np.random.default_rng(42)
     data = []
-    
+
     for i in range(100):
         timestamp = now - timedelta(minutes=i)
         data.append({
             'timestamp': timestamp.isoformat(),
-            'cpu_usage': np.random.uniform(20, 90),
-            'memory_usage': np.random.uniform(30, 85),
-            'disk_usage': np.random.uniform(40, 75),
-            'network_latency': np.random.uniform(5, 100),
-            'error_count': np.random.randint(0, 5),
-            'warning_count': np.random.randint(0, 10),
-            'connection_status': np.random.choice(['Connected', 'Disconnected']),
-            'service_status': np.random.choice(['Running', 'Stopped', 'Degraded'])
+            'cpu_usage': rng.uniform(20, 90),
+            'memory_usage': rng.uniform(30, 85),
+            'disk_usage': rng.uniform(40, 75),
+            'network_latency': rng.uniform(5, 100),
+            'error_count': rng.integers(0, 5),
+            'warning_count': rng.integers(0, 10),
+            'connection_status': rng.choice(['Connected', 'Disconnected']),
+            'service_status': rng.choice(['Running', 'Stopped', 'Degraded'])
         })
-    
+
     return pd.DataFrame(data)
+
+
+@pytest.fixture
+def sample_telemetry_data():
+    """Generate sample telemetry data for testing: _sample_telemetry_frame at the current time."""
+    return _sample_telemetry_frame(datetime.now())
+
+
+@pytest.fixture
+def sample_telemetry_frame():
+    """The builder behind sample_telemetry_data, so a test can build the frame twice (PR-24)."""
+    return _sample_telemetry_frame
 
 @pytest.fixture
 def sample_config(): # This fixture is used by test_model_trainer.py
