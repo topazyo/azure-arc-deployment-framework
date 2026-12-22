@@ -1,10 +1,27 @@
-"""The shared telemetry fixture gives the same frame for the same clock (AR-142, PR-24)."""
+"""The shared fixtures give repeatable data, and the tests draw from local generators (AR-142, PR-24, PR-128)."""
+import re
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 FIXED_NOW = datetime(2026, 1, 1, 12, 0, 0)
+TESTS_DIR = Path(__file__).parent
+
+# Any np.random call except default_rng or RandomState given an argument.
+GLOBAL_OR_ARGLESS_CALL = re.compile(r'np\.random\.(?!(?:default_rng|RandomState)\(\s*[^)\s])(\w+\(.*)')
+
+# The calls that stay: file, and the line's text after the np.random. prefix. This file is not scanned.
+KEPT_CALLS = [
+    ('test_analysis_utils.py', 'seed(42)'),
+    ('test_analysis_utils.py', 'normal(50, 10, 100)'),
+    ('test_analysis_utils.py', 'normal(0, 0.1) for i in range(50)]'),
+    ('test_dummy_model_helper.py', 'seed() call produces, so a helper that'),  # a comment
+    ('test_dummy_model_helper.py', 'random()'),
+    ('test_dummy_model_helper.py', 'get_state()'),
+    ('test_dummy_model_helper.py', 'set_state(saved)'),
+]
 
 
 def _assert_same_state(before, after):
@@ -70,3 +87,53 @@ def test_rows_are_one_minute_apart_back_from_now(sample_telemetry_frame):
 def test_fixture_timestamps_start_at_the_wall_clock(sample_telemetry_data):
     first = datetime.fromisoformat(sample_telemetry_data['timestamp'].iloc[0])
     assert abs((datetime.now() - first).total_seconds()) < 60
+
+
+def test_telemetry_columns_dtypes_and_draw_bounds(sample_telemetry_frame):
+    frame = sample_telemetry_frame(FIXED_NOW)
+    numeric = {
+        'cpu_usage': (20, 90, 'float64'),
+        'memory_usage': (30, 85, 'float64'),
+        'disk_usage': (40, 75, 'float64'),
+        'network_latency': (5, 100, 'float64'),
+        'error_count': (0, 4, 'int64'),
+        'warning_count': (0, 9, 'int64'),
+    }
+    strings = {'timestamp', 'connection_status', 'service_status'}
+    assert set(frame.columns) == set(numeric) | strings
+    for column, (low, high, dtype) in numeric.items():
+        assert frame[column].dtype == dtype, column
+        assert frame[column].between(low, high).all(), column
+    for column in strings:
+        assert pd.api.types.is_string_dtype(frame[column]), column
+
+
+def test_training_fixture_leaves_numpy_global_state_alone(request):
+    _assert_same_state(*_global_state_around(lambda: request.getfixturevalue('sample_training_data')))
+
+
+def test_training_draws_equal_the_global_seed_42_draws(sample_training_data):
+    saved = np.random.get_state()
+    try:
+        np.random.seed(42)
+        expected = pd.DataFrame({
+            'cpu_usage': np.random.uniform(20, 90, 1000),
+            'memory_usage': np.random.uniform(30, 85, 1000),
+            'disk_usage': np.random.uniform(40, 75, 1000),
+            'error_count': np.random.randint(0, 5, 1000),
+            'warning_count': np.random.randint(0, 10, 1000),
+            'network_latency': np.random.uniform(5, 100, 1000),
+        })
+    finally:
+        np.random.set_state(saved)
+    drawn = sample_training_data.drop(columns=['health_status', 'failure_status'])
+    pd.testing.assert_frame_equal(drawn, expected, check_exact=True)
+
+
+def test_no_global_or_argless_np_random_call_outside_the_kept_ones():
+    found = [
+        (path.relative_to(TESTS_DIR).as_posix(), call)
+        for path in TESTS_DIR.rglob('*.py') if path.name != Path(__file__).name
+        for call in GLOBAL_OR_ARGLESS_CALL.findall(path.read_text(encoding='utf-8'))
+    ]
+    assert [hit for hit in found if hit not in KEPT_CALLS] == []

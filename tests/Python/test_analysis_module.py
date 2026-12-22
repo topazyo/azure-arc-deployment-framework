@@ -429,7 +429,7 @@ class TestTelemetryProcessor:
         freq1 = 0.1 # Hz -> 10s period
         test_data_periodic = pd.DataFrame({
             'timestamp': pd.to_datetime(time, unit='s'),
-            'cpu_usage_avg': 2 * np.sin(2 * np.pi * freq1 * time) + np.random.randn(N) * 0.5
+            'cpu_usage_avg': 2 * np.sin(2 * np.pi * freq1 * time) + np.random.default_rng(42).standard_normal(N) * 0.5
         })
 
         patterns = tp._detect_periodic_patterns(test_data_periodic)
@@ -447,7 +447,7 @@ class TestTelemetryProcessor:
         tp = TelemetryProcessor(config=comprehensive_config)
         df = telemetry_df_for_processor.copy()
         # Make two columns highly correlated
-        df['memory_usage_avg_corr'] = df['cpu_usage_avg'] * 2 + np.random.randn(len(df)) * 0.01
+        df['memory_usage_avg_corr'] = df['cpu_usage_avg'] * 2 + np.random.default_rng(42).standard_normal(len(df)) * 0.01
         config_with_new_col = {**comprehensive_config, "correlation_features": ["cpu_usage_avg", "memory_usage_avg_corr", "error_count_sum"]}
         tp_corr = TelemetryProcessor(config=config_with_new_col)
 

@@ -493,7 +493,7 @@ class TestFeatureEngineer:
         fe_regr = FeatureEngineer(config=config_regr)
         df = sample_telemetry_df_for_predictive.copy()
         # Create a simple numeric target for f_regression
-        df['numeric_target'] = df['cpu_usage'] * 2 + np.random.rand(len(df)) * 0.1
+        df['numeric_target'] = df['cpu_usage'] * 2 + np.random.default_rng(42).random(len(df)) * 0.1
         # Simulate a processed (filled, scaled, encoded) df for _select_features
         processed_df = df.drop(columns=['timestamp', 'categorical_feat1', 'is_healthy', 'will_fail']).fillna(0)
 
