@@ -3,10 +3,12 @@
 # What AI.Integration.Tests.ps1 and EndToEnd.Tests.ps1 report when their prerequisites are missing (AR-132,
 # AR-133). Each case runs one of those files with Pester in a child pwsh, because the cases differ in
 # environment variables and PATH. Windows only: it starts pwsh.exe and uses .cmd files as a stand-in Python.
+# The expected result lists pin the number of tests in each file: adding a test there means adding an entry here.
 
 BeforeAll {
     # Run a suite in a child process. ARC_* and TEST_* variables are removed from the child, then -Environment
-    # is applied. Returns the run's result, its failed-block messages and one record per test.
+    # is applied. Returns the run's result, its failed-block messages, one record per
+    # test and whether the framework module was loaded.
     function Invoke-SuiteInChild {
         param([string]$Suite, [hashtable]$Environment = @{}, [string]$FullName = '')
 

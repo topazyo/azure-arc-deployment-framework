@@ -80,11 +80,14 @@ Describe "Get-PredictiveInsights - Python Integration Tests" -Tag 'PythonEngine'
         $Global:GetPredictiveInsightsFunctionPath = [System.IO.Path]::GetFullPath($Global:GetPredictiveInsightsFunctionPath)
 
         if (-not (Test-Path $Global:GetPredictiveInsightsFunctionPath)) {
-            Write-Error "Get-PredictiveInsights.ps1 not found at $($Global:GetPredictiveInsightsFunctionPath)"
-            # This would typically cause BeforeAll to fail and skip tests
-        } else {
-            . $Global:GetPredictiveInsightsFunctionPath # Source the function
+            throw "Get-PredictiveInsights.ps1 not found at $($Global:GetPredictiveInsightsFunctionPath)"
         }
+        . $Global:GetPredictiveInsightsFunctionPath
+        # The module loads utils/ itself; dot-sourced, the argument, executable and model-directory
+        # helpers must be loaded here.
+        . (Join-Path (Split-Path -Parent $Global:GetPredictiveInsightsFunctionPath) '..\utils\ConvertTo-NativeArgumentString.ps1')
+        . (Join-Path (Split-Path -Parent $Global:GetPredictiveInsightsFunctionPath) '..\utils\Resolve-NativeExecutable.ps1')
+        . (Join-Path (Split-Path -Parent $Global:GetPredictiveInsightsFunctionPath) '..\utils\Test-ModelDirectoryTrust.ps1')
 
         $Global:ConfigFilePath = Join-Path $PSScriptRootNormalized "../../../src/config/ai_config.json"
         $Global:ConfigFilePath = [System.IO.Path]::GetFullPath($Global:ConfigFilePath)
@@ -92,19 +95,8 @@ Describe "Get-PredictiveInsights - Python Integration Tests" -Tag 'PythonEngine'
         $Global:SetupModelsScriptPath = Join-Path $PSScriptRootNormalized "../../Python/helpers/setup_dummy_models_for_ps_integration.py"
         $Global:SetupModelsScriptPath = [System.IO.Path]::GetFullPath($Global:SetupModelsScriptPath)
 
-        if (-not (Test-Path $Global:GetPredictiveInsightsFunctionPath)) {
-            Write-Error "Get-PredictiveInsights.ps1 not found at $($Global:GetPredictiveInsightsFunctionPath)"
-        } else {
-            . $Global:GetPredictiveInsightsFunctionPath # Source the function AFTER it has been modified to include new params
-            # The module loads utils/ itself; dot-sourced, the argument, executable and model-directory
-            # helpers must be loaded here.
-            . (Join-Path (Split-Path -Parent $Global:GetPredictiveInsightsFunctionPath) '..\utils\ConvertTo-NativeArgumentString.ps1')
-            . (Join-Path (Split-Path -Parent $Global:GetPredictiveInsightsFunctionPath) '..\utils\Resolve-NativeExecutable.ps1')
-            . (Join-Path (Split-Path -Parent $Global:GetPredictiveInsightsFunctionPath) '..\utils\Test-ModelDirectoryTrust.ps1')
-        }
-
         if (-not (Test-Path $Global:ConfigFilePath)) {
-            Write-Warning "Main AI Config file 'src/config/ai_config.json' not found at $($Global:ConfigFilePath). Model setup might fail or use script defaults."
+            Write-Warning "Main AI Config file 'src/config/ai_config.json' not found at $($Global:ConfigFilePath). The model setup below needs it and will fail."
         }
 
         if (-not $Global:PythonExePath) {
@@ -232,7 +224,7 @@ Describe "Get-PredictiveInsights - Python Integration Tests" -Tag 'PythonEngine'
         It "should THROW if Python script execution fails (e.g., config or model dir issue leading to Python error)" {
             # Simulate a missing model directory for the Python script to cause an error
             $badModelDir = Join-Path $env:TEMP "bad_model_dir_$(New-Guid)"
-            # Don't create $badModelDir, so Python script's os.path.isdir(model_dir_abs) fails
+            # Don't create $badModelDir, so the engine reports a missing model directory
 
             # The message carries the exit code, the CorrelationId and the stderr text (AR-47). The engine's
             # exit code and its error text (with a temp path) vary, so this matches the shape.
