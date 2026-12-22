@@ -207,7 +207,10 @@ def test_telemetry_to_predictive_risk_analysis(pae_test_environment, sample_tele
         assert "score" in risk_analysis["overall_risk"]
         assert "level" in risk_analysis["overall_risk"]
         assert "recommendations" in risk_analysis
-        assert len(risk_analysis["recommendations"]) > 0 # PAE generates some based on risk + pattern recs
+        # The mocked daily rec (no details given -> ""); the mocked predictions give no other rec.
+        assert risk_analysis["recommendations"] == [
+            {"category": "Pattern", "action": "Check daily load", "priority": 0.5, "details": ""}
+        ]
 
 
 # Scenario 2: Incident Data to Root Cause Analysis

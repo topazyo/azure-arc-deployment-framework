@@ -462,8 +462,12 @@ class TestPredictiveAnalyticsEngineEdgeCases:
         health = {"feature_impacts": {"cpu_usage": 0.8, "memory_usage": 0.1}}
         recs = pae._get_health_recommendations(health)
         assert isinstance(recs, list)
-        assert len(recs) > 0
-        assert recs[0]["category"] == "Health"
+        assert recs == [{  # memory_usage (0.1) is under the 0.3 threshold
+            "category": "Health",
+            "action": "Improve cpu_usage",
+            "priority": 0.8,
+            "details": "Address issues with cpu_usage to improve health score",
+        }]
 
     def test_get_failure_recommendations_returns_list(self, tmp_path, minimal_pae_config):
         """_get_failure_recommendations returns non-empty list when impact > 0.3."""
@@ -471,8 +475,12 @@ class TestPredictiveAnalyticsEngineEdgeCases:
         failure = {"feature_impacts": {"cpu_usage": 0.9}}
         recs = pae._get_failure_recommendations(failure)
         assert isinstance(recs, list)
-        assert len(recs) > 0
-        assert recs[0]["category"] == "Failure Prevention"
+        assert recs == [{
+            "category": "Failure Prevention",
+            "action": "Address cpu_usage",
+            "priority": 0.9,
+            "details": "Mitigate potential failure risk related to cpu_usage",
+        }]
 
     def test_get_anomaly_recommendations_returns_list(self, tmp_path, minimal_pae_config):
         """_get_anomaly_recommendations always returns one recommendation."""

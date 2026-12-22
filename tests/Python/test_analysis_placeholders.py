@@ -77,7 +77,14 @@ class TestRootCauseAnalyzer:
         analysis_result = rca.analyze_incident(sample_incident_data)
         assert "primary_cause" in analysis_result
         assert "recommendations" in analysis_result
-        assert len(analysis_result["recommendations"]) > 0 # Based on placeholder
+        # No default rule matches this incident, so the one recommendation comes from the fallback cause.
+        assert analysis_result["recommendations"] == [{
+            "action": "Requires further detailed investigation. Review logs and full telemetry.",
+            "priority_score": pytest.approx(0.15),  # impact 0.5 * confidence 0.3
+            "source": "RootCauseEstimator",
+            "details": "Related to cause: Unknown/Complex Issue. "
+                       "Trigger: No specific rule matched the incident data.",
+        }]
 
 class TestPatternAnalyzer:
     def test_pa_init(self, base_config):
