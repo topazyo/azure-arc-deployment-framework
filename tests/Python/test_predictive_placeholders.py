@@ -270,4 +270,7 @@ class TestPredictiveAnalyticsEngine:
             assert "overall_risk" in risk_analysis
             assert "score" in risk_analysis["overall_risk"]
             assert "recommendations" in risk_analysis
-            assert len(risk_analysis["recommendations"]) > 0
+            # The mocked daily rec (no details given -> ""); the trained models add none for this row.
+            assert risk_analysis["recommendations"] == [
+                {"category": "Pattern", "action": "Test Rec Daily", "priority": 0.5, "details": ""}
+            ]
