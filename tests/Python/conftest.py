@@ -115,17 +115,21 @@ def sample_model_artifacts(tmp_path):
 
 @pytest.fixture
 def sample_training_data():
-    """Generate sample training data for model training."""
-    np.random.seed(42)
+    """Generate sample training data for model training.
+
+    The generator is local, so building the frame leaves numpy's global random state unchanged. RandomState(42)
+    gives the values that seeding the global state with 42 gave here before (PR-128).
+    """
+    rng = np.random.RandomState(42)
     n_samples = 1000
     
     data = pd.DataFrame({
-        'cpu_usage': np.random.uniform(20, 90, n_samples),
-        'memory_usage': np.random.uniform(30, 85, n_samples),
-        'disk_usage': np.random.uniform(40, 75, n_samples),
-        'error_count': np.random.randint(0, 5, n_samples),
-        'warning_count': np.random.randint(0, 10, n_samples),
-        'network_latency': np.random.uniform(5, 100, n_samples)
+        'cpu_usage': rng.uniform(20, 90, n_samples),
+        'memory_usage': rng.uniform(30, 85, n_samples),
+        'disk_usage': rng.uniform(40, 75, n_samples),
+        'error_count': rng.randint(0, 5, n_samples),
+        'warning_count': rng.randint(0, 10, n_samples),
+        'network_latency': rng.uniform(5, 100, n_samples)
     })
     
     # Generate target variables
@@ -133,26 +137,6 @@ def sample_training_data():
     data['failure_status'] = (data['error_count'] > 3) | (data['cpu_usage'] > 85)
     
     return data
-
-@pytest.fixture
-def mock_azure_client():
-    """Mock Azure client for testing."""
-    class MockAzureClient:
-        def __init__(self):
-            self.calls = []
-        
-        def get_metrics(self, *args, **kwargs):
-            self.calls.append(('get_metrics', args, kwargs))
-            return pd.DataFrame({
-                'timestamp': pd.date_range(start='2024-01-01', periods=24, freq='h'),
-                'value': np.random.uniform(0, 100, 24)
-            })
-        
-        def update_status(self, *args, **kwargs):
-            self.calls.append(('update_status', args, kwargs))
-            return True
-    
-    return MockAzureClient()
 
 # Comprehensive Configuration Fixture (Moved from test_python_ai_engine_integration.py)
 @pytest.fixture(scope="module")

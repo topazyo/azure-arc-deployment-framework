@@ -62,7 +62,7 @@ def test_scale_features(sample_training_data, sample_config):
 
 def test_encode_categorical_features(sample_training_data, sample_config):
     # Add categorical column
-    sample_training_data['category'] = np.random.choice(['A', 'B', 'C'], size=len(sample_training_data))
+    sample_training_data['category'] = np.random.default_rng(42).choice(['A', 'B', 'C'], size=len(sample_training_data))
     
     engineer = FeatureEngineer(sample_config)
     encoded_features = engineer._encode_categorical_features(sample_training_data)
