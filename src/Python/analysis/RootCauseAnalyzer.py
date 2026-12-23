@@ -3,6 +3,7 @@ import pandas as pd
 import numpy as np
 import logging
 from datetime import datetime
+from ..common.logging_config import get_logger
 from .pattern_analyzer import PatternAnalyzer
 import re  # For keyword searching
 
@@ -28,7 +29,7 @@ class SimpleRCAEstimator:
                     are used.
         """
         self.config = config if config else {}
-        self.logger = logging.getLogger('SimpleRCAEstimator')
+        self.logger = get_logger('SimpleRCAEstimator')
 
         default_rules = {
             "cpu_rule": {
@@ -488,7 +489,7 @@ class SimpleRCAExplainer:
                     Currently unused.
         """
         self.config = config if config else {}
-        self.logger = logging.getLogger('SimpleRCAExplainer')
+        self.logger = get_logger('SimpleRCAExplainer')
 
     def _generate_factor_explanation(
         self, cause: Dict[str, Any], _: Dict[str, Any]
@@ -607,7 +608,7 @@ class RootCauseAnalyzer:
             format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
             filename=log_filename
         )
-        self.logger = logging.getLogger('RootCauseAnalyzer')
+        self.logger = get_logger('RootCauseAnalyzer')
 
     def analyze_incident(
         self, incident_data: Dict[str, Any]
