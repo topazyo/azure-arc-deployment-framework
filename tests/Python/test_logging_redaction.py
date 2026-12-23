@@ -2,6 +2,7 @@
 import ast
 import io
 import logging
+import re
 from pathlib import Path
 
 import pytest
@@ -41,7 +42,12 @@ def written():
         root.removeHandler(handler)
 
 
-NOTE = "[log message or arguments omitted: formatting failed]"
+SITE = "test_logging_redaction.py:LINE"
+NOTE = f"[log message or arguments omitted: formatting failed at {SITE}]"
+
+
+def hide_line_number(text):
+    return re.sub(r"(test_logging_redaction\.py:)[1-9]\d*\]", r"\1LINE]", text)
 
 
 class Unprintable:
@@ -113,7 +119,7 @@ def test_raw_exception_is_removed_from_the_record():
 @pytest.mark.parametrize("exc_info", [(ValueError,), (ValueError, "text", None)], ids=["short tuple", "text value"])
 def test_malformed_exc_info_does_not_raise(written, exc_info):
     get_logger("redaction").error("m", exc_info=exc_info)
-    assert written() == "m\n[traceback omitted: formatting failed]\n"
+    assert hide_line_number(written()) == f"m\n[traceback omitted: formatting failed at {SITE}]\n"
 
 
 def test_traceback_text_already_on_the_record_is_redacted():
@@ -138,7 +144,7 @@ def test_stack_text_is_redacted():
 ], ids=["too few arguments", "missing key", "unprintable argument", "unprintable message", "secret in template"])
 def test_record_that_cannot_be_formatted_does_not_raise_or_leak(written, capsys, message, arguments, expected):
     get_logger("redaction").info(message, *arguments)
-    assert written() == expected
+    assert hide_line_number(written()) == expected
     assert SECRET not in capsys.readouterr().err
 
 
@@ -167,13 +173,15 @@ def test_analysis_logger_redacts(written, component):
 
 
 def bypasses_get_logger(node):
-    """True for code that gets, makes or uses a logger without the filter."""
+    """True for the common ways to get, make or use a logger without the filter."""
     direct = {"debug", "info", "warning", "warn", "error", "critical", "exception", "log", "root"}
     if isinstance(node, ast.Attribute):
         on_logging = isinstance(node.value, ast.Name) and node.value.id == "logging"
         return node.attr in {"getLogger", "getChild"} or (on_logging and node.attr in direct)
     if isinstance(node, ast.Call):
         return isinstance(node.func, ast.Attribute) and node.func.attr == "Logger"
+    if isinstance(node, ast.Import):  # another name for logging would hide the calls above
+        return any(name.name == "logging" and name.asname for name in node.names)
     if isinstance(node, ast.ImportFrom) and node.module == "logging":
         return any(name.name in direct | {"getLogger", "Logger", "*"} for name in node.names)
     return False
@@ -185,6 +193,8 @@ def bypasses_get_logger(node):
     ("logging.warning('x')", True),
     ("logging.Logger('x')", True),
     ("from logging import getLogger", True),
+    ("import logging as lg", True),
+    ("import logging", False),
     ("def f(logger: logging.Logger): logger.warning('x')", False),
     ("get_logger('x').info('y')", False),
     ("logging.StreamHandler()", False),

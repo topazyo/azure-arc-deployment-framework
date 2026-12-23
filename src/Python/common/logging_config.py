@@ -74,7 +74,8 @@ def get_logger(name: str) -> logging.Logger:
     if not _logging_configured:
         configure_logging()
 
-    # Imported here because security.py also imports from this module
+    # Imported here because get_secure_logger in security.py imports this
+    # module
     from .security import configure_secure_logging
 
     named_logger = logging.getLogger(name)

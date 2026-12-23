@@ -650,7 +650,8 @@ class SensitiveDataFilter(logging.Filter):
         try:
             return record.getMessage()
         except Exception:
-            note = "[log message or arguments omitted: formatting failed]"
+            note = ("[log message or arguments omitted: formatting failed at "
+                    f"{record.filename}:{record.lineno}]")
             if isinstance(record.msg, str):
                 return f"{record.msg} {note}"
             return note
@@ -669,7 +670,8 @@ class SensitiveDataFilter(logging.Filter):
         try:
             return logging.Formatter().formatException(record.exc_info)
         except Exception:
-            return "[traceback omitted: formatting failed]"
+            return ("[traceback omitted: formatting failed at "
+                    f"{record.filename}:{record.lineno}]")
 
     def _redact_message(self, message: str) -> str:
         """
