@@ -475,6 +475,7 @@ class TestSensitiveDataFilter:
         data_filter.filter(record)
 
         assert "secret123" not in str(record.args)
+        assert "secret123" not in record.getMessage()
 
     def test_filter_with_tuple_args(self):
         """Should redact sensitive data in tuple args."""
@@ -492,6 +493,7 @@ class TestSensitiveDataFilter:
         data_filter.filter(record)
 
         assert "secret123" not in str(record.args)
+        assert "secret123" not in record.getMessage()
 
 
 class TestConfigureSecureLogging:

@@ -581,12 +581,11 @@ class SensitiveDataFilter(logging.Filter):
     """
     Logging filter that redacts sensitive data from log messages.
 
-    This filter scans log messages for patterns that might indicate
-    sensitive data (passwords, keys, tokens) and redacts them.
+    This filter scans the message, traceback and stack text of a record for
+    patterns that might indicate sensitive data (keys, tokens) and redacts them.
 
     Usage:
-        logger = logging.getLogger(__name__)
-        logger.addFilter(SensitiveDataFilter())
+        logger = get_logger(__name__)  # attaches this filter
     """
 
     def __init__(
@@ -616,23 +615,63 @@ class SensitiveDataFilter(logging.Filter):
         Returns:
             True (always allow the record, but with redacted message)
         """
-        if record.msg:
-            record.msg = self._redact_message(str(record.msg))
+        # Redact the finished text, so that arguments of any type are covered
+        record.msg = self._redact_message(self._format_message(record))
+        record.args = ()
 
-        # Also redact args if present
-        if record.args:
-            if isinstance(record.args, dict):
-                record.args = {
-                    k: self._redact_message(str(v)) if isinstance(v, str) else v
-                    for k, v in record.args.items()
-                }
-            elif isinstance(record.args, tuple):
-                record.args = tuple(
-                    self._redact_message(str(a)) if isinstance(a, str) else a
-                    for a in record.args
-                )
+        # logging.Formatter writes exc_text when it is set. The raw exception is
+        # removed, so that no other formatter can write it unredacted
+        if record.exc_info and not record.exc_text:
+            record.exc_text = self._format_traceback(record)
+        record.exc_info = None
+        if record.exc_text:
+            record.exc_text = self._redact_message(record.exc_text)
+        if record.stack_info:
+            record.stack_info = self._redact_message(record.stack_info)
 
         return True
+
+    @staticmethod
+    def _format_message(record: logging.LogRecord) -> str:
+        """
+        Build the message text of a record without raising.
+
+        logging does not catch an exception raised by a logger's filter, so
+        it would reach the code that logged. The arguments are left out when
+        formatting fails, because they may hold a secret that no pattern
+        matches.
+
+        Args:
+            record: Log record to format
+
+        Returns:
+            Message text, not yet redacted
+        """
+        try:
+            return record.getMessage()
+        except Exception:
+            note = ("[log message or arguments omitted: formatting failed at "
+                    f"{record.filename}:{record.lineno}]")
+            if isinstance(record.msg, str):
+                return f"{record.msg} {note}"
+            return note
+
+    @staticmethod
+    def _format_traceback(record: logging.LogRecord) -> str:
+        """
+        Build the traceback text of a record without raising.
+
+        Args:
+            record: Log record that has exc_info
+
+        Returns:
+            Traceback text, not yet redacted
+        """
+        try:
+            return logging.Formatter().formatException(record.exc_info)
+        except Exception:
+            return ("[traceback omitted: formatting failed at "
+                    f"{record.filename}:{record.lineno}]")
 
     def _redact_message(self, message: str) -> str:
         """

@@ -61,7 +61,8 @@ def get_logger(name: str) -> logging.Logger:
     Get a named logger, ensuring logging is configured.
 
     This is the preferred way to get a logger in this codebase.
-    It ensures basicConfig has been called before returning a logger.
+    It ensures basicConfig has been called before returning a logger, and
+    attaches the filter that redacts secrets from the logger's records.
 
     Args:
         name: Logger name (typically __name__ or class name)
@@ -73,7 +74,13 @@ def get_logger(name: str) -> logging.Logger:
     if not _logging_configured:
         configure_logging()
 
-    return logging.getLogger(name)
+    # Imported here because get_secure_logger in security.py imports this
+    # module
+    from .security import configure_secure_logging
+
+    named_logger = logging.getLogger(name)
+    configure_secure_logging(named_logger)
+    return named_logger
 
 
 def set_log_level(level: int, logger_name: Optional[str] = None) -> None:

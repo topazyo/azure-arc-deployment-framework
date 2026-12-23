@@ -7,6 +7,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.decomposition import PCA
 from scipy.fft import rfft, rfftfreq
 from scipy.stats import linregress
+from ..common.logging_config import get_logger
 
 
 class TelemetryProcessor:
@@ -24,7 +25,7 @@ class TelemetryProcessor:
             level=logging.INFO,
             format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
             filename=f'telemetry_processor_{datetime.now().strftime("%Y%m%d")}.log')
-        self.logger = logging.getLogger('TelemetryProcessor')
+        self.logger = get_logger('TelemetryProcessor')
 
     def process_telemetry(
             self, telemetry_data: Dict[str, Any]) -> Dict[str, Any]:
