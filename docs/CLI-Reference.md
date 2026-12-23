@@ -172,6 +172,8 @@ python invoke_ai_engine.py --servername "server-001" --configpath "missing.json"
 }
 ```
 
+In `message`, `details`, `input_servername` and `input_analysistype`, text that looks like a secret is replaced with `*** REDACTED ***`: `AccountKey=`, `AccessKey=` or `SharedAccessSignature=` with everything after it up to the next semicolon, `Bearer` followed by two parts joined by a period, a Microsoft Entra client secret, and a run of 40 or more base64 characters that ends in `=`. Do not rely on this to pass secrets in arguments or configuration values.
+
 ### Exit Codes
 
 | Code | Meaning |
@@ -288,6 +290,8 @@ python run_predictor.py --server-name "server-001" --model-dir "missing" --telem
   "input_analysistype": "Full"
 }
 ```
+
+In `message`, `details`, `input_servername` and `input_analysistype`, text that looks like a secret is replaced with `*** REDACTED ***`: `AccountKey=`, `AccessKey=` or `SharedAccessSignature=` with everything after it up to the next semicolon, `Bearer` followed by two parts joined by a period, a Microsoft Entra client secret, and a run of 40 or more base64 characters that ends in `=`. Do not rely on this to pass secrets in arguments or configuration values.
 
 ### Exit Codes
 
