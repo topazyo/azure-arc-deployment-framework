@@ -20,6 +20,12 @@
         "feature_engineering": {
           "$ref": "#/$defs/featureEngineering"
         },
+        "telemetry_processor": {
+          "$ref": "#/$defs/telemetryProcessor"
+        },
+        "rca_estimator_config": {
+          "$ref": "#/$defs/rcaEstimatorConfig"
+        },
         "model_config": {
           "$ref": "#/$defs/modelConfig"
         },
@@ -159,14 +165,73 @@
           "minimum": 1
         },
         "numerical_nan_fill_strategy": {
-          "type": "string",
-          "enum": ["mean", "median", "zero", "drop"],
+          "description": "Fill strategy for numerical NaNs, or the number to fill with",
+          "anyOf": [
+            { "enum": ["mean", "median", "zero"] },
+            { "type": "number" }
+          ],
           "default": "mean"
         },
         "categorical_nan_fill_strategy": {
           "type": "string",
           "enum": ["unknown", "mode", "drop"],
           "default": "unknown"
+        },
+        "feature_selection_score_func": {
+          "type": "string",
+          "description": "SelectKBest scoring function",
+          "enum": ["f_classif", "f_regression"],
+          "default": "f_classif"
+        }
+      }
+    },
+    "telemetryProcessor": {
+      "type": "object",
+      "description": "Telemetry processor configuration",
+      "properties": {
+        "anomaly_detection_features": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1,
+          "description": "Features used for anomaly detection"
+        },
+        "anomaly_threshold_percentile": {
+          "type": "number",
+          "description": "Percentile of the distances above which a sample is an anomaly",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 95
+        },
+        "trend_p_value_threshold": {
+          "type": "number",
+          "description": "P-value below which a trend is significant",
+          "minimum": 0,
+          "maximum": 0.05
+        },
+        "correlation_threshold": {
+          "type": "number",
+          "description": "Absolute correlation from which a feature pair is reported",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "rcaEstimatorConfig": {
+      "type": "object",
+      "description": "Root cause estimator configuration",
+      "properties": {
+        "rules": {
+          "type": "object",
+          "description": "Estimator rules by keyword",
+          "minProperties": 1,
+          "additionalProperties": { "type": "object" }
+        },
+        "default_confidence": {
+          "type": "number",
+          "description": "Starting confidence of a rule that sets no base_confidence",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.6
         }
       }
     },
@@ -175,18 +240,35 @@
       "description": "ML model configuration including features and hyperparameters",
       "required": ["features", "models"],
       "properties": {
+        "test_split_ratio": {
+          "type": "number",
+          "description": "Share of the data held out for testing",
+          "exclusiveMinimum": 0,
+          "maximum": 0.5,
+          "default": 0.2
+        },
+        "random_state": {
+          "type": "integer",
+          "description": "Seed for the train/test split and the models",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 42
+        },
         "features": {
           "type": "object",
           "description": "Feature definitions per model type",
           "properties": {
             "health_prediction": {
-              "$ref": "#/$defs/featureDefinition"
+              "$ref": "#/$defs/supervisedFeatureDefinition"
             },
             "anomaly_detection": {
-              "$ref": "#/$defs/featureDefinition"
+              "allOf": [
+                { "$ref": "#/$defs/featureDefinition" },
+                { "required": ["missing_strategy"] }
+              ]
             },
             "failure_prediction": {
-              "$ref": "#/$defs/featureDefinition"
+              "$ref": "#/$defs/supervisedFeatureDefinition"
             }
           },
           "additionalProperties": {
@@ -233,7 +315,7 @@
         },
         "missing_strategy": {
           "type": "string",
-          "enum": ["mean", "median", "zero", "drop"],
+          "enum": ["mean", "median", "zero", "dropna"],
           "default": "mean",
           "description": "Strategy for handling missing values"
         },
@@ -242,6 +324,13 @@
           "description": "Name of the target column for supervised models"
         }
       }
+    },
+    "supervisedFeatureDefinition": {
+      "description": "Feature configuration for a model trained on a target column",
+      "allOf": [
+        { "$ref": "#/$defs/featureDefinition" },
+        { "required": ["missing_strategy", "target_column"] }
+      ]
     },
     "modelHyperparameters": {
       "type": "object",
@@ -303,6 +392,22 @@
           "type": "integer",
           "minimum": 1,
           "default": 5
+        },
+        "behavioral_features": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Features used for behavioral clustering"
+        },
+        "precursor_window": {
+          "type": "string",
+          "description": "Pandas timedelta string (e.g., '1H', '30min')",
+          "pattern": "[0-9]",
+          "default": "1H"
+        },
+        "bottleneck_rules": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Rules that define performance bottlenecks"
         }
       }
     },
@@ -325,6 +430,19 @@
           "type": "array",
           "items": { "type": "string" },
           "description": "Features to log in remediation context"
+        },
+        "success_pattern_threshold": {
+          "type": "number",
+          "description": "Minimum success rate for a pattern to be recommended",
+          "minimum": 0.5,
+          "maximum": 1,
+          "default": 0.8
+        },
+        "success_pattern_min_attempts": {
+          "type": "integer",
+          "description": "Minimum attempts before a pattern's success rate is used",
+          "minimum": 3,
+          "default": 5
         }
       }
     }
