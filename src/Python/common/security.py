@@ -51,10 +51,25 @@ SENSITIVE_VALUE_PATTERNS: List[re.Pattern] = [
     ),
     # Bearer tokens
     re.compile(r'Bearer\s+[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+'),
-    # API keys (common patterns: alphanumeric 20+ chars)
-    re.compile(r'[A-Za-z0-9]{32,}'),
-    # Base64 encoded secrets (might be keys)
+    # Microsoft Entra client secrets, with the unbroken run around them, so that
+    # no part of a neighbouring key is left too short for the two patterns below.
+    # The lookbehind keeps the search linear
+    re.compile(
+        r'(?<![A-Za-z0-9+/_~.])[A-Za-z0-9+/_~.]{3,}\dQ~'
+        r'[A-Za-z0-9+/_~.-]{31,}={0,2}'
+    ),
+    # Base64 encoded secrets (might be keys). The next pattern would split them
     re.compile(r'[A-Za-z0-9+/]{40,}={0,2}'),
+    # API keys (common patterns: alphanumeric 32+ chars)
+    re.compile(r'[A-Za-z0-9]{32,}'),
+]
+
+# Patterns for error text, where paths and hashes stay readable: a base64 run
+# counts as a key only when it ends in padding. The lookbehind keeps the search
+# linear on long runs without padding
+ERROR_TEXT_PATTERNS: List[re.Pattern] = [
+    *SENSITIVE_VALUE_PATTERNS[:3],
+    re.compile(r'(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={1,2}'),
 ]
 
 # Redaction placeholder
@@ -102,7 +117,8 @@ def redact_value(value: Any) -> str:
 def redact_sensitive_data(
     data: Any,
     additional_keys: Optional[Set[str]] = None,
-    max_depth: int = 20
+    max_depth: int = 20,
+    match_only: bool = False
 ) -> Any:
     """
     Recursively redact sensitive data from a dictionary or list.
@@ -114,6 +130,8 @@ def redact_sensitive_data(
         data: Input data (dict, list, or scalar)
         additional_keys: Optional set of additional key names to redact
         max_depth: Maximum recursion depth (prevents stack overflow)
+        match_only: Replace only the text that matches ERROR_TEXT_PATTERNS,
+            instead of the whole string
 
     Returns:
         Copy of data with sensitive values redacted
@@ -131,15 +149,22 @@ def redact_sensitive_data(
                 result[key] = REDACTED_VALUE
             else:
                 result[key] = redact_sensitive_data(
-                    value, additional_keys, max_depth - 1
+                    value, additional_keys, max_depth - 1, match_only
                 )
         return result
 
     elif isinstance(data, list):
         return [
-            redact_sensitive_data(item, additional_keys, max_depth - 1)
+            redact_sensitive_data(
+                item, additional_keys, max_depth - 1, match_only
+            )
             for item in data
         ]
+
+    elif isinstance(data, str) and match_only:
+        for pattern in ERROR_TEXT_PATTERNS:
+            data = pattern.sub(REDACTED_VALUE, data)
+        return data
 
     elif isinstance(data, str):
         # Check if the string itself looks like a sensitive value

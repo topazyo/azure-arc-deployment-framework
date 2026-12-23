@@ -20,6 +20,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional, TypeVar
 from enum import IntEnum
 
+from .security import redact_sensitive_data
+
 
 # Schema paths for validation (relative to this file's location)
 _SCHEMA_DIR = os.path.normpath(
@@ -81,6 +83,10 @@ def create_error_response(
 ) -> Dict[str, Any]:
     """Create a structured error response following the CLI contract schema.
 
+    Text that looks like a secret (security.ERROR_TEXT_PATTERNS) is replaced in
+    the message, details, server name and analysis type. A details value whose
+    key names a secret is replaced whole.
+
     Args:
         error_type: Error category (use ErrorCategory constants)
         message: Human-readable error message
@@ -95,7 +101,7 @@ def create_error_response(
     """
     response: Dict[str, Any] = {
         "error": error_type,
-        "message": message,
+        "message": redact_sensitive_data(message, match_only=True),
     }
 
     if include_timestamp:
@@ -105,13 +111,13 @@ def create_error_response(
         response["correlation_id"] = correlation_id
 
     if details:
-        response["details"] = details
+        response["details"] = redact_sensitive_data(details, match_only=True)
 
     if server_name:
-        response["input_servername"] = server_name
+        response["input_servername"] = redact_sensitive_data(server_name, match_only=True)
 
     if analysis_type:
-        response["input_analysistype"] = analysis_type
+        response["input_analysistype"] = redact_sensitive_data(analysis_type, match_only=True)
 
     return response
 
