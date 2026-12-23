@@ -84,7 +84,8 @@ def create_error_response(
     """Create a structured error response following the CLI contract schema.
 
     Text that looks like a secret (security.ERROR_TEXT_PATTERNS) is replaced in
-    the message, details, server name and analysis type.
+    the message, details, server name and analysis type. A details value whose
+    key names a secret is replaced whole.
 
     Args:
         error_type: Error category (use ErrorCategory constants)

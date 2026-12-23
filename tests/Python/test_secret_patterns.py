@@ -73,11 +73,12 @@ def expected_error(text):
 
 @pytest.mark.parametrize("text, expected", [
     (f"open {LABELLED} failed", f"open {REDACTED_VALUE};Suffix=x failed"),
+    ("open AccessKey=x;y failed", f"open {REDACTED_VALUE};y failed"),
     ("open SharedAccessSignature=sv=1&x=2; failed", f"open {REDACTED_VALUE}; failed"),
     ("header Bearer aB3.dE5 refused", f"header {REDACTED_VALUE} refused"),
     *[(f"key '{secret}' refused", f"key '{REDACTED_VALUE}' refused") for secret in SECRETS.values()],
     (f"{KEY_64} and {KEY_32}", f"{REDACTED_VALUE} and {REDACTED_VALUE}"),
-], ids=["account key", "shared access signature", "bearer token", *SECRETS, "two keys"])
+], ids=["account key", "access key", "shared access signature", "bearer token", *SECRETS, "two keys"])
 def test_error_response_hides_only_the_secret(text, expected):
     assert error_with(text) == expected_error(expected)
 
@@ -124,8 +125,9 @@ def test_long_text_without_a_key_is_fast(text):
     (LABELLED, REDACTED_VALUE),
     ([LABELLED], [REDACTED_VALUE]),
     ("header Bearer aB3.dE5 refused", REDACTED_VALUE),
+    (client_secret(34), client_secret(34)),
     ({"a": KEY_64}, {"a": KEY_64}),
-], ids=["string", "list", "bearer token", "unlabelled key"])
+], ids=["string", "list", "bearer token", "client secret", "unlabelled key"])
 def test_redact_sensitive_data_default_is_unchanged(data, expected):
     assert redact_sensitive_data(data) == expected
 
