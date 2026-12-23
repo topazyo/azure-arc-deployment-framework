@@ -102,7 +102,7 @@ Describe 'EndToEnd.Tests.ps1 variable check' {
         $setup = $run.Tests | Where-Object Name -CEQ $script:setupTest
         $setup.Result | Should -BeExactly 'Failed'
         $setup.Message | Should -BeLike "*'TEST_SERVER_NAME, TEST_WORKSPACE_ID, TEST_WORKSPACE_KEY'*"
-        ($run.Tests | Where-Object Name -CNE $script:setupTest).Result | Should -BeExactly @('Skipped', 'Skipped', 'Skipped')
+        ($run.Tests | Where-Object Name -CNE $script:setupTest).Result | Should -BeExactly @('Skipped')
     }
 
     It 'names only the missing variables and not the value of the set one' {
@@ -116,19 +116,19 @@ Describe 'EndToEnd.Tests.ps1 variable check' {
     }
 
     It 'passes the variable check when all three variables are set' {
-        # The filter selects the check alone: the other tests would act on the named server.
+        # The filter selects the check alone: the other test would act on the named server.
         $run = Invoke-SuiteInChild -Suite 'EndToEnd.Tests.ps1' -FullName "*$script:setupTest" -Environment @{
             ARC_E2E_FORCE_RUN = '1'; TEST_SERVER_NAME = 'gating-server'; TEST_WORKSPACE_ID = 'gating-id'; TEST_WORKSPACE_KEY = 'gating-value'
         }
 
         ($run.Tests | Where-Object Name -CEQ $script:setupTest).Result | Should -BeExactly 'Passed'
-        ($run.Tests | Where-Object Name -CNE $script:setupTest).Result | Should -BeExactly @('NotRun', 'NotRun', 'NotRun')
+        ($run.Tests | Where-Object Name -CNE $script:setupTest).Result | Should -BeExactly @('NotRun')
     }
 
     It 'skips with a reason when ARC_E2E_FORCE_RUN is not set' {
         $run = Invoke-SuiteInChild -Suite 'EndToEnd.Tests.ps1'
 
-        $run.Tests.Result | Should -BeExactly @('Skipped', 'Skipped', 'Skipped', 'Skipped')
+        $run.Tests.Result | Should -BeExactly @('Skipped', 'Skipped')
         ($run.Tests | Where-Object Name -CEQ $script:setupTest).Message | Should -BeLike '*E2E tests run only with ARC_E2E_FORCE_RUN=1*'
         $run.FrameworkLoaded | Should -BeFalse
     }
