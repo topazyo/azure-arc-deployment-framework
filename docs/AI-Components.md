@@ -25,13 +25,13 @@ The Python AI engine, primarily located under `src/Python/`, performs the heavy 
 ### 1. Entrypoint: `invoke_ai_engine.py`
     *   **Role**: Acts as the command-line interface (CLI) for the Python AI engine, primarily called by the `Get-PredictiveInsights.ps1` PowerShell cmdlet.
     *   **Inputs**: Accepts arguments like `--servername` and `--analysistype`.
-    *   **Current State**: This script builds the `PredictiveAnalyticsEngine` from the `aiComponents` section of the configuration file, runs the predictors that `--analysistype` selects, and then runs pattern analysis on a single telemetry record. When `--remediationoutcomejson` is given, it also records that outcome with `ArcRemediationLearner` (section 8), and `--exportretrainpath` then writes the pending retrain requests to a JSON file. `TelemetryProcessor`, `RootCauseAnalyzer` and `FeatureEngineer` (sections 2, 4 and 5) are library classes: the engine does not call them.
+    *   **Current State**: This script builds the `PredictiveAnalyticsEngine` from the `aiComponents` section of the configuration file, runs the predictors that `--analysistype` selects, and then runs pattern analysis on a single telemetry record. When `--remediationoutcomejson` is given and the analysis succeeds, it also records that outcome with `ArcRemediationLearner` (section 8), and `--exportretrainpath` then writes the retrain requests still queued in that run to a JSON file. With the default `remediation_update_batch_size` of 10, one run queues no request, so the list in the file is empty. `TelemetryProcessor`, `RootCauseAnalyzer` and `FeatureEngineer` (sections 2, 4 and 5) are library classes: the engine does not call them.
 
 ### 2. Telemetry Processing: `TelemetryProcessor`
     *   **Class**: `src/Python/analysis/telemetry_processor.py::TelemetryProcessor`
     *   **Purpose**: Cleans raw telemetry data, extracts fundamental features, detects trends and rule-based anomaly patterns, and generates initial insights.
     *   **Key Functionalities**:
-        *   `_handle_missing_values`: Fills missing data using configurable strategies (e.g., mean for numerical, 'unknown' for categorical, `False` for the nullable `boolean` dtype). A boolean column with a gap that pandas holds as `object` gets 'unknown'.
+        *   `_handle_missing_values`: Fills missing data using configurable strategies (e.g., mean for numerical, 'unknown' for categorical, `False` for the nullable `boolean` dtype). A boolean column with a gap that pandas holds as `object` gets the categorical fill.
         *   `_extract_features` & `_prepare_feature_matrix`: Prepares data for anomaly detection. `_extract_features` returns nested dictionaries (for example `cpu` and `derived`), and `_flatten_features_for_detection` builds a flat dictionary from the column means, the `derived` values and the CPU and memory averages. Feature selection for the matrix is driven by `config['anomaly_detection_features']`.
         *   `_calculate_derived_features`: Computes new features like `cpu_to_memory_ratio`, `cpu_usage_volatility`, `memory_usage_trend_slope`, and `requests_per_minute`. `cpu_to_memory_ratio` is 0.0 when mean memory usage is zero.
         *   `_detect_anomalies`: Compares the Mahalanobis distance of PCA-transformed features with a configurable percentile of the distances. `process_telemetry` gives it one sample per call, however many rows it processes, so it never reports an anomaly: the distance is 0, or none is computed when `anomaly_detection_features` is not set. The anomaly result of `Get-PredictiveInsights` comes from `ArcPredictor`'s `anomaly_detection` model, an `IsolationForest` (sections 6 and 7).
@@ -103,7 +103,7 @@ The Python AI engine, primarily located under `src/Python/`, performs the heavy 
 
 ### 8. Remediation Learning: `ArcRemediationLearner`
     *   **Class**: `src/Python/predictive/ArcRemediationLearner.py::ArcRemediationLearner`
-    *   **Purpose**: Records the outcomes of remediation actions and recommends actions based on them. The success counts are kept in memory for one engine run and are not saved, so nothing is learned across runs.
+    *   **Purpose**: Records the outcomes of remediation actions and recommends actions based on them. The success counts are kept in memory by the learner object, which the engine creates anew for each run, and are not saved, so nothing is learned across runs.
     *   **Key Functionalities**:
         *   `learn_from_remediation`: Updates `success_patterns` based on `remediation_data`. `success_patterns` track the success rate, attempt counts, and context summaries for `(error_type, action_taken)` pairs. It no longer trains a local model incrementally.
         *   `get_recommendation`: Generates recommendations by:
