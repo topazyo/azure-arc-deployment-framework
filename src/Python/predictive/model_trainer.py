@@ -71,6 +71,8 @@ class ArcModelTrainer:
 
             # Use .copy() to avoid SettingWithCopyWarning later
             features_df = data[actual_features_to_use].copy()
+            # Number the rows: 'dropna' removes some, and an index label can repeat
+            features_df.index = pd.RangeIndex(len(features_df))
 
             # Handle missing values
             features_df = self.handle_missing_values(
@@ -86,7 +88,7 @@ class ArcModelTrainer:
                 if feature_config['target_column'] not in data.columns:
                     raise ValueError(
                         f"Target column '{feature_config['target_column']}' for {model_type} not found in data")
-                target = data[feature_config['target_column']]
+                target = data[feature_config['target_column']].iloc[features_df.index]
                 return scaled_features, target, actual_features_to_use
 
             return scaled_features, None, actual_features_to_use
@@ -387,8 +389,13 @@ class ArcModelTrainer:
                     self.logger.info(
                         f"Saved {model_type} feature importance to {importance_path}")
 
+            configured = [*(self.config.get('features') or {}), *(self.config.get('models') or {})]
+            for model_type in dict.fromkeys(configured):
+                if model_type not in self.models:
+                    self.logger.warning(
+                        f"{model_type} is configured but was not trained, so nothing was saved for it")
             self.logger.info(
-                f"All models, scalers, and feature importance data saved to {output_dir}")
+                f"Saved models, scalers, and feature importance data to {output_dir} for: {list(self.models)}")
 
         except Exception as e:
             self.logger.error(
