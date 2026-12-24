@@ -25,7 +25,7 @@ Automation framework for Azure Arc agent deployment and troubleshooting: a Power
    cd azure-arc-deployment-framework
    ```
 
-2. Set up the dev environment (creates venv, installs dependencies, adds PS profile entries). It also installs a git pre-commit hook that runs the Pester suite on every commit; on a workstation, delete `.git/hooks/pre-commit` after this step (see the caution in step 3):
+2. Set up the dev environment (creates venv, installs dependencies, adds PS profile entries). It also installs a git pre-commit hook that runs pytest, PSScriptAnalyzer (Error severity, as CI does) and flake8 on every commit:
    ```powershell
    pwsh -File scripts/Initialize-DevEnvironment.ps1 -CreateVirtualEnv -InstallDependencies
    ```
@@ -34,7 +34,7 @@ Automation framework for Azure Arc agent deployment and troubleshooting: a Power
    ```bash
    python -m pytest tests/Python
    ```
-   > **Caution:** run the Pester suite only on CI or on a disposable VM, and on a VM from a non-elevated session; never on your workstation or a production host. The tests dot-source framework scripts, which runs them, and load commands that change the host, such as `Start-ArcRemediation`, which can restart services; a run writes logs under `C:\ProgramData\AzureArcFramework\Logs`. CI runs the suite on a throwaway runner, redirects TEMP into a sandbox (`tests/Powershell/_support/Enable-HostMutationGuard.ps1`) and checks the host afterwards (`tests/Powershell/_support/Assert-TestHostClean.ps1`); neither makes a local run safe. The pre-commit hook from step 2 runs this suite on every commit.
+   > **Caution:** run the Pester suite only on CI or on a disposable VM, and on a VM from a non-elevated session; never on your workstation or a production host. The tests dot-source framework scripts, which runs them, and load commands that change the host, such as `Start-ArcRemediation`, which can restart services; a run writes logs under `C:\ProgramData\AzureArcFramework\Logs`. CI runs the suite on a throwaway runner, redirects TEMP into a sandbox (`tests/Powershell/_support/Enable-HostMutationGuard.ps1`) and checks the host afterwards (`tests/Powershell/_support/Assert-TestHostClean.ps1`); neither makes a local run safe. The pre-commit hook from step 2 does not run this suite; a hook that an older version of the script installed still does, so run the script again to replace it.
 
    ```powershell
    pwsh -Command "Invoke-Pester -Path ./tests/Powershell -CI"
@@ -140,7 +140,7 @@ azure-arc-deployment-framework/
 ```
 
 ## CI/CD
-GitHub Actions workflows handle linting and tests (see .github/workflows/). Pre-commit hooks (added by Initialize-DevEnvironment.ps1) run pytest, Pester, flake8, and ScriptAnalyzer.
+GitHub Actions workflows handle linting and tests (see .github/workflows/). The pre-commit hook (added by Initialize-DevEnvironment.ps1) runs pytest, ScriptAnalyzer (Error severity) and flake8; the Pester suite runs in CI.
 
 ## Contributing
 See [`CONTRIBUTING.md`](CONTRIBUTING.md "CONTRIBUTING.md") for setup, standards, and PR process.
