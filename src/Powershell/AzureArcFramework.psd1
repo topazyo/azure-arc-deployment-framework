@@ -2,9 +2,9 @@
     RootModule = 'AzureArcFramework.psm1'
     ModuleVersion = '1.0.0'
     GUID = '9890992f-6a97-4ba0-8ae5-415caa81eaba'
-    Author = 'Project Contributor'
-    CompanyName = 'Community Project'
-    Copyright = '(c) 2024 Your Company. All rights reserved.'
+    Author = 'topazyo'
+    CompanyName = 'topazyo'
+    Copyright = 'Copyright (c) 2025 topazyo'
     Description = 'Azure Arc Deployment and Management Framework'
     PowerShellVersion = '5.1'
 
@@ -50,8 +50,8 @@
     PrivateData = @{
         PSData = @{
             Tags = @('Azure', 'Arc', 'Deployment', 'Management', 'AI', 'Monitoring')
-            LicenseUri = 'https://github.com/project-owner/azure-arc-framework/blob/main/LICENSE'
-            ProjectUri = 'https://github.com/project-owner/azure-arc-framework'
+            LicenseUri = 'https://github.com/topazyo/azure-arc-deployment-framework/blob/main/LICENSE'
+            ProjectUri = 'https://github.com/topazyo/azure-arc-deployment-framework'
             ReleaseNotes = 'Initial release of Azure Arc Framework'
         }
     }

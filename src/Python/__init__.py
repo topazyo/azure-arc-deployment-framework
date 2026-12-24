@@ -4,8 +4,7 @@ Provides AI/ML capabilities for Arc deployment and monitoring
 """
 
 __version__ = '1.0.0'
-__author__ = 'Your Name'
-__email__ = 'your.email@example.com'
+__author__ = 'topazyo'
 
 # Version info
 VERSION_INFO = {
@@ -13,16 +12,4 @@ VERSION_INFO = {
     'minor': 0,
     'patch': 0,
     'status': 'stable'
-}
-
-# Package metadata
-PACKAGE_INFO = {
-    'name': 'arc_deployment_framework',
-    'description': 'AI/ML components for Azure Arc deployment and monitoring',
-    'requires': [
-        'numpy>=1.19.0',
-        'pandas>=1.2.0',
-        'scikit-learn>=0.24.0',
-        'scipy>=1.6.0'
-    ]
 }
