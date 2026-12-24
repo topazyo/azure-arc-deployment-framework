@@ -172,7 +172,7 @@ python invoke_ai_engine.py --servername "server-001" --configpath "missing.json"
 }
 ```
 
-In `message`, `details`, `input_servername` and `input_analysistype`, text that looks like a secret is replaced with `*** REDACTED ***`: `AccountKey=`, `AccessKey=` or `SharedAccessSignature=` with everything after it up to the next semicolon, `Bearer` followed by two parts joined by a period, a Microsoft Entra client secret, and a run of 40 or more base64 characters that ends in `=`. Do not rely on this to pass secrets in arguments or configuration values.
+In `message`, `details`, `input_servername` and `input_analysistype`, text that looks like a secret is replaced with `*** REDACTED ***`: `AccountKey=`, `AccessKey=` or `SharedAccessSignature=` with everything after it up to the next semicolon, a label such as `password`, `secret`, `token`, `api_key`, `account_key` or `sig` with the word or quoted value after its `=` or `:` (even when that word is not a secret), a bearer token whose parts are joined by periods, a Microsoft Entra client secret, and a run of 40 or more base64 characters that ends in `=`. In `details`, the whole value under such a name is replaced. The text of an argument parsing error is redacted in the same way. Do not rely on this to pass secrets in arguments or configuration values.
 
 ### Exit Codes
 
@@ -291,7 +291,7 @@ python run_predictor.py --server-name "server-001" --model-dir "missing" --telem
 }
 ```
 
-In `message`, `details`, `input_servername` and `input_analysistype`, text that looks like a secret is replaced with `*** REDACTED ***`: `AccountKey=`, `AccessKey=` or `SharedAccessSignature=` with everything after it up to the next semicolon, `Bearer` followed by two parts joined by a period, a Microsoft Entra client secret, and a run of 40 or more base64 characters that ends in `=`. Do not rely on this to pass secrets in arguments or configuration values.
+In `message`, `details`, `input_servername` and `input_analysistype`, text that looks like a secret is replaced with `*** REDACTED ***`: `AccountKey=`, `AccessKey=` or `SharedAccessSignature=` with everything after it up to the next semicolon, a label such as `password`, `secret`, `token`, `api_key`, `account_key` or `sig` with the word or quoted value after its `=` or `:` (even when that word is not a secret), a bearer token whose parts are joined by periods, a Microsoft Entra client secret, and a run of 40 or more base64 characters that ends in `=`. In `details`, the whole value under such a name is replaced. The text of an argument parsing error is redacted in the same way. Do not rely on this to pass secrets in arguments or configuration values.
 
 ### Exit Codes
 

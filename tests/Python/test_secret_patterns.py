@@ -25,7 +25,7 @@ import Python.run_predictor as predictor_cli  # noqa: E402
 from Python.common.logging_config import get_logger  # noqa: E402
 from Python.common.resilience import create_error_response  # noqa: E402
 from Python.common.security import (  # noqa: E402
-    REDACTED_VALUE, load_cli_contracts_schema_definition, redact_sensitive_data)
+    REDACTED_VALUE, SensitiveDataFilter, load_cli_contracts_schema_definition, redact_sensitive_data)
 
 ENGINE = SRC_DIR / "Python" / "invoke_ai_engine.py"
 PREDICTOR = SRC_DIR / "Python" / "run_predictor.py"
@@ -213,3 +213,122 @@ def test_log_message_hides_the_whole_key(secret):
     finally:
         logger.removeHandler(handler)
     assert handler.stream.getvalue() == f"key '{REDACTED_VALUE}' refused\n"
+
+
+# PR-131: a value that only its label or the word before it gives away. Each text runs as error text and as a log line.
+TOKEN = ".".join(["aB3dE5", "fG7hJ9", "kL2mN4"])
+SPACED = f"a {VALUE}"
+LABELS = ["password", "passwd", "pwd", "secret", "token", "credential", "credentials", "apikey", "api_key", "api-key", *[
+    f"{word}{sign}key" for word in ("account", "access", "shared", "private", "workspace", "subscription")
+    for sign in ("", "_", "-")]]
+LABELLED_TEXT = {
+    **{f"{label} and a colon": (f"open {label}: {VALUE} failed", f"open {REDACTED_VALUE} failed") for label in LABELS},
+    **{f"value before {sign}": (f"password={VALUE}{sign}next", f"{REDACTED_VALUE}{sign}next") for sign in " ,;&}])'\""},
+    **{f"{label} and an equals sign": (f"open {label}={VALUE} failed", f"open {REDACTED_VALUE} failed")
+       for label in ("password", "secret", "token", "credentials")},
+    "capital letters": (f"PASSWORD={VALUE} x", f"{REDACTED_VALUE} x"),
+    "four spaces": (f"password    =    {VALUE} x", f"{REDACTED_VALUE} x"),
+    "connection string": (f"Server=a;Pwd={VALUE};x=1", f"Server=a;{REDACTED_VALUE};x=1"),
+    "form field": (f"id=1&client_secret={VALUE}&x=1", f"id=1&client_{REDACTED_VALUE}&x=1"),
+    "signature in a URL": (f"https://a.b/c?sv=1&sig={VALUE}%3D&se=2", f"https://a.b/c?sv=1&{REDACTED_VALUE}&se=2"),
+    "signature first in a URL": (f"https://a.b/c?sig={VALUE}", f"https://a.b/c?{REDACTED_VALUE}"),
+    "dictionary": (repr({"password": SPACED}), f"{{'{REDACTED_VALUE}'}}"),
+    "dictionary with both quotes": (repr({"password": f"a' \" {VALUE}"}), f"{{'{REDACTED_VALUE}'}}"),
+    "dictionary with an account key": (repr({"AccountKey": VALUE}), f"{{'{REDACTED_VALUE}'}}"),
+    "bytes": (repr({"password": SPACED.encode()}), f"{{'{REDACTED_VALUE}'}}"),
+    "bytes with an apostrophe": (repr({"password": f"a' {VALUE}".encode()}), f"{{'{REDACTED_VALUE}\"}}"),
+    "JSON": (json.dumps({"password": SPACED}), f'{{"{REDACTED_VALUE}"}}'),
+    "JSON with a quote": (json.dumps({"password": f'a" {VALUE}'}), f'{{"{REDACTED_VALUE}"}}'),
+    "JSON in JSON": (f'{{\\"password\\": \\"{SPACED}\\"}}', f'{{\\"{REDACTED_VALUE}"}}'),
+    "JSON in JSON with an apostrophe": (f'{{\\"password\\": \\"a\' {VALUE}\\"}}', f'{{\\"{REDACTED_VALUE}"}}'),
+    "dictionary in a dictionary": (f"{{\\'password\\': \\'{SPACED}\\'}}", f"{{\\'{REDACTED_VALUE}'}}"),
+    "quotes after two backslashes": (f'password: \\\\"{SPACED}\\\\" x', f'{REDACTED_VALUE}" x'),
+    "apostrophes after two backslashes": (f"password: \\\\'{SPACED}\\\\' x", f"{REDACTED_VALUE}' x"),
+    "open quote": (f'{{"password": "{SPACED}', f'{{"{REDACTED_VALUE}'),
+    "open apostrophe": (f"{{'password': '{SPACED}", f"{{'{REDACTED_VALUE}"),
+    "line break in quotes": (f'password="a\\\n {VALUE}" x', f'{REDACTED_VALUE}" x'),
+    "line break in apostrophes": (f"password='a\\\n {VALUE}' x", f"{REDACTED_VALUE}' x"),
+    "client secret inside the value": (f"password=ab!{client_secret(34)}!tail x", f"{REDACTED_VALUE} x"),
+    "label before a bearer token": (f"access_token: Bearer {TOKEN} x", f"access_{REDACTED_VALUE} x"),
+    **{f"{word} and three parts": (f"x {word} {TOKEN} y", f"x {REDACTED_VALUE} y") for word in ("Bearer", "bearer", "BEARER")},
+    "bearer token with signs": ("x Bearer aB-3_.dE5-fG_7~hJ+9/kL2== y", f"x {REDACTED_VALUE} y"),
+    "two bearer tokens": ("x Bearer aB3.dE5Bearer fG7.hJ9 y", f"x {REDACTED_VALUE} y"),
+    "Bearer inside a word": ("aB3Bearer fG7.hJ9 y", f"aB3{REDACTED_VALUE} y"),
+    "file name after a bearer token": ("Bearer aB3.dE5 file.json", f"{REDACTED_VALUE} file.json"),
+    **{text: (text, text) for text in (
+        "'password' is a required property", "password must not be empty", "config=ai_config.json", "design: v2",
+        "max_keys: 100", "max_tokens: 100", "bearer token. See docs", "Unknown key: account_key", "hasSig=true", "dsig=5")},
+}
+
+
+def error_text(text):
+    return create_error_response("ValidationError", text)["message"]
+
+
+def log_text(text):
+    record = logging.LogRecord("n", logging.WARNING, "", 0, text, (), None)
+    assert SensitiveDataFilter().filter(record)
+    return record.getMessage()
+
+
+@pytest.mark.parametrize("show", [error_text, log_text])
+@pytest.mark.parametrize("name", LABELLED_TEXT)
+def test_labelled_secret_is_hidden(name, show):
+    text, expected = LABELLED_TEXT[name]
+    assert show(text) == expected
+
+
+@pytest.mark.parametrize("show", [error_text, log_text])
+@pytest.mark.parametrize("last", "Jx7-_~./+")
+def test_client_secret_that_runs_into_bearer_is_hidden(last, show):
+    secret = "aB3" + "8" + "Q~" + "dE5fG7hJ" * 3 + last  # with 'bearer', just long enough for a client secret
+    assert "dE5f" not in show(f"x {secret}bearer fG7.hJ9 y")
+
+
+@pytest.mark.parametrize("key", [
+    "AccountKey", "account_key", "access-key", "accesskey", "passwd", "DB_PWD", "token", "refreshToken", "Sig"])
+def test_error_details_hide_a_value_under_a_secret_name(key):
+    details = create_error_response("ValidationError", "m", details={key: VALUE, "list": [{key: VALUE}]})["details"]
+    assert details == {key: REDACTED_VALUE, "list": [{key: REDACTED_VALUE}]}
+
+
+def test_error_details_keep_values_under_ordinary_names():
+    details = dict.fromkeys(
+        ["max_tokens", "required_key", "available_keys", "max_keys", "token_count", "sigma", "dsig"], VALUE)
+    assert create_error_response("ValidationError", "m", details=details)["details"] == details
+
+
+PARSER_CASES = {
+    "engine unknown option": (ENGINE, ["--servername", "srv1", f"--bogus=password={VALUE}"]),
+    "predictor unknown option": (PREDICTOR, [
+        "--server-name", "srv1", "--model-dir", "m", "--telemetrydatajson", "{}", f"--bogus=password={VALUE}"]),
+    "predictor analysis type": (PREDICTOR, [
+        "--server-name", "srv1", "--model-dir", "m", "--telemetrydatajson", "{}", "--analysis-type", f"password={VALUE}"]),
+}
+
+
+@pytest.mark.parametrize("name", PARSER_CASES)
+def test_argument_error_hides_the_secret(name):
+    program, arguments = PARSER_CASES[name]
+    result = subprocess.run([sys.executable, str(program), *arguments], capture_output=True, text=True, timeout=120)
+    assert (result.returncode, result.stdout) == (2, "")
+    assert result.stderr.startswith("usage: ")
+    assert REDACTED_VALUE in result.stderr
+    assert VALUE not in result.stderr
+
+
+@pytest.mark.parametrize("cli, option", [(engine_cli, "--servername"), (predictor_cli, "--server-name")])
+def test_argument_error_still_names_a_missing_option(cli, option, capsys):
+    with pytest.raises(SystemExit) as stop:
+        cli.build_parser().parse_args([])
+    assert stop.value.code == 2
+    assert f"error: the following arguments are required: {option}" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("show", [error_text, log_text])
+@pytest.mark.parametrize("text", ["pwd " * 10000, "pwd='" * 8000, "Bearer a" * 5000, "pwd=" + "\\" * 40000],
+                         ids=["labels", "quotes", "bearer", "backslashes"])
+def test_long_text_with_labels_is_fast(text, show):
+    start = time.perf_counter()
+    show(text)
+    assert time.perf_counter() - start < 1
