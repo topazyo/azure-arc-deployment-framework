@@ -1,8 +1,6 @@
 from typing import Dict, List, Any
 import pandas as pd
 import numpy as np
-import logging
-from datetime import datetime
 from ..common.logging_config import get_logger
 from .pattern_analyzer import PatternAnalyzer
 import re  # For keyword searching
@@ -369,9 +367,12 @@ class SimpleRCAEstimator:
             metrics: Dict[str, Any],
             metric_name: str,
             metric_contains: str) -> Any:
-        """Resolve a metric by exact name or substring match."""
+        """Resolve a metric by exact name, then without its _avg suffix, or by substring match."""
         if metric_name:
-            return metrics.get(metric_name)
+            value = metrics.get(metric_name)
+            if value is None and metric_name.endswith('_avg'):
+                value = metrics.get(metric_name.removesuffix('_avg'))
+            return value
         if metric_contains:
             return self._metric_value_from_contains(metrics, str(metric_contains))
         return None
@@ -594,20 +595,7 @@ class RootCauseAnalyzer:
         self.setup_logging()
 
     def setup_logging(self):
-        """
-        Sets up logging for the RootCauseAnalyzer.
-
-        Configures basic logging to write to a file named with the
-        current date. Initializes a logger instance for the class.
-        """
-        log_filename = (
-            f'root_cause_analyzer_{datetime.now().strftime("%Y%m%d")}.log'
-        )
-        logging.basicConfig(
-            level=logging.INFO,
-            format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-            filename=log_filename
-        )
+        """Get the class logger from the shared logging configuration."""
         self.logger = get_logger('RootCauseAnalyzer')
 
     def analyze_incident(
