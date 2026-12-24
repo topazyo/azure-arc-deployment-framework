@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
-from typing import Dict, Any, Iterable, Optional, Tuple
+from typing import Dict, Any, Iterable, List, Optional, Tuple
+from sklearn.exceptions import NotFittedError
 from sklearn.preprocessing import StandardScaler, OneHotEncoder
 # Added f_regression
 from sklearn.feature_selection import SelectKBest, f_classif, f_regression
@@ -18,6 +19,9 @@ class FeatureEngineer:
         self.scalers: Dict[str, StandardScaler] = {}
         self.encoders: Dict[str, OneHotEncoder] = {}
         self.feature_selectors: Dict[str, SelectKBest] = {}
+        # What transform repeats; None until an engineer_features call has succeeded
+        self._fitted: Optional[Dict[str, Any]] = None
+        self._fill_values: Dict[str, Any] = {}
 
         # Initialize common config values with defaults
         self.rolling_window_sizes = self.config.get(
@@ -50,13 +54,12 @@ class FeatureEngineer:
         The target and the columns named in exclude_columns are label columns: no feature is
         built from them, even when the configuration lists them. Name in exclude_columns each
         other outcome the data holds, for example the target of another model.
+
+        The first call that succeeds fits the scaler and the encoders, and later calls reuse them. A
+        later call whose columns differ from the fitted ones raises ValueError: use a new
+        FeatureEngineer for other columns.
         """
-        if data is None:
-            raise ValueError("Input data is None")
-        if not isinstance(data, pd.DataFrame):
-            raise TypeError("Input data must be a pandas DataFrame")
-        if data.empty:
-            raise ValueError("Input data is empty")
+        self._check_input(data)
         if target is not None and target not in data.columns:
             raise ValueError(
                 f"Target column '{target}' not found in input data")
@@ -64,79 +67,24 @@ class FeatureEngineer:
         try:
             self.logger.info(
                 f"Starting feature engineering. Initial data shape: {data.shape}")
+            if self._fitted is None:
+                # An earlier call that failed part way must not count as a fit
+                self.scalers.clear()
+                self.encoders.clear()
 
             # The feature steps read source; only feature selection reads the target
             source = self._drop_label_columns(data, target, exclude_columns)
 
-            # 1. Identify original features to keep based on config
-            original_numerical_features = self.config.get(
-                'original_numerical_features', [])
-            original_categorical_features = self.config.get(
-                'original_categorical_features', [])
-
-            # Ensure configured original features exist in data
-            original_numerical_to_keep = [
-                f for f in original_numerical_features
-                if f in source.columns and is_numeric_dtype(source[f])]
-            original_categorical_to_keep = [f
-                                            for f in original_categorical_features
-                                            if f in source.columns]  # Type check later
-
-            original_selected_cols = list(
-                set(original_numerical_to_keep + original_categorical_to_keep))
-            if not original_selected_cols:
-                self.logger.warning(
-                    "No original features specified or found in data "
-                    "based on configuration. Proceeding with generated "
-                    "features only."
-                )
-                original_selected_df = pd.DataFrame(index=data.index)
-            else:
-                original_selected_df = source[original_selected_cols].copy()
-            self.logger.debug(
-                f"Selected original features: {original_selected_cols}")
-
-            # 2. Create new features from original data (or a relevant subset)
-            # These methods should use source directly to avoid processing
-            # already processed features.
-            temporal_features_df = self._create_temporal_features(source)
-            statistical_features_df = self._create_statistical_features(source)
-            interaction_features_df = self._create_interaction_features(source)
-            self.logger.debug(
-                f"Created temporal features: {temporal_features_df.shape[1]}, "
-                f"statistical: {statistical_features_df.shape[1]}, "
-                f"interaction: {interaction_features_df.shape[1]}"
-            )
-
-            # 3. Combine: original selected + new features
-            # Ensure all parts have the same index as original_selected_df
-            dfs_to_concat = [original_selected_df]
-            if not temporal_features_df.empty:
-                dfs_to_concat.append(
-                    temporal_features_df.reindex(
-                        original_selected_df.index))
-            if not statistical_features_df.empty:
-                dfs_to_concat.append(
-                    statistical_features_df.reindex(
-                        original_selected_df.index))
-            if not interaction_features_df.empty:
-                dfs_to_concat.append(
-                    interaction_features_df.reindex(
-                        original_selected_df.index))
-
-            combined_df = pd.concat(dfs_to_concat, axis=1)
-
-            # Handle duplicate column names that might arise (e.g., if a
-            # generated feature has same name as an original one)
-            combined_df = combined_df.loc[:, ~combined_df.columns.duplicated()]
-            self.logger.info(
-                f"Combined features. Shape before NaN handling: {combined_df.shape}")
+            # 1-3. Original features to keep, plus the new features
+            combined_df = self._build_features(source)
 
             # 4. Handle Missing Values for the entire combined_df
             # Pass copy to avoid modifying combined_df inplace if
             # _handle_missing_values does that
             combined_df_filled = self._handle_missing_values(
                 combined_df.copy())
+            columns = self._columns_by_kind(combined_df_filled)
+            self._check_fitted_columns(columns)
 
             # 5. Scale Numerical Features
             scaled_df = self._scale_features(combined_df_filled)
@@ -174,12 +122,138 @@ class FeatureEngineer:
                 selected_features_df)
             self.logger.info(
                 f"Feature engineering complete. Final features shape: {selected_features_df.shape}")
+            self._fitted = {
+                'labels': [name for name in data.columns if name not in source.columns],
+                # For transform: the values that belong to the scaler. A later engineer_features call
+                # still fills its own NaNs from its own rows.
+                'fill_values': self._fitted['fill_values'] if self._fitted else self._fill_values,
+                'columns': columns,
+                'output': list(selected_features_df.columns)}
             return selected_features_df, feature_metadata
 
         except Exception as e:
             self.logger.error(
                 f"Feature engineering failed: {str(e)}", exc_info=True)
             raise
+
+    def transform(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Build the features of the last successful engineer_features call from other data, fitting nothing.
+
+        The label columns that call dropped are dropped here when data has them, and the columns it
+        returned come back in its order, with every row of data. The NaN fill values, the scaler and
+        the encoders are the ones of the first successful call. Raises NotFittedError when no
+        engineer_features call has succeeded, and ValueError when the feature columns differ from the
+        fitted ones. Data with fewer rows than a rolling window or lag lacks those columns, so it is
+        refused too.
+        """
+        if self._fitted is None:
+            raise NotFittedError(
+                "This FeatureEngineer is not fitted yet. Call engineer_features before transform.")
+        self._check_input(data)
+
+        source = data.drop(columns=self._fitted['labels'], errors='ignore')
+        features = self._build_features(source).fillna(self._fitted['fill_values'])
+        self._check_fitted_columns(self._columns_by_kind(features))
+        encoded_df = self._encode_categorical_features(self._scale_features(features))
+        return encoded_df[self._fitted['output']]
+
+    @staticmethod
+    def _check_input(data: pd.DataFrame) -> None:
+        """Raise unless data is a DataFrame that holds something."""
+        if data is None:
+            raise ValueError("Input data is None")
+        if not isinstance(data, pd.DataFrame):
+            raise TypeError("Input data must be a pandas DataFrame")
+        if data.empty:
+            raise ValueError("Input data is empty")
+
+    @staticmethod
+    def _columns_by_kind(features: pd.DataFrame) -> Dict[str, List[str]]:
+        """Return the columns that are scaled, the ones that are encoded and the rest, each in order."""
+        scaled = list(features.select_dtypes(include=[np.number, 'bool']).columns)
+        encoded = list(features.select_dtypes(include=['object', 'category']).columns)
+        return {'numerical': scaled, 'categorical': encoded,
+                'other': [name for name in features.columns if name not in scaled + encoded]}
+
+    def _check_fitted_columns(self, columns: Dict[str, List[str]]) -> None:
+        """Raise ValueError when columns differ from the fitted ones in name, kind or order."""
+        if self._fitted is None:
+            return
+        for kind, fitted in self._fitted['columns'].items():
+            if columns[kind] != fitted:
+                missing = [name for name in fitted if name not in columns[kind]]
+                unexpected = [name for name in columns[kind] if name not in fitted]
+                raise ValueError(
+                    f"The {kind} feature columns differ from the fitted ones in name or order. "
+                    f"Missing: {missing}. Unexpected: {unexpected}.")
+
+    def _build_features(self, source: pd.DataFrame) -> pd.DataFrame:
+        """Return the configured original columns and the features derived from source, before NaN handling."""
+        # 1. Identify original features to keep based on config
+        original_numerical_features = self.config.get(
+            'original_numerical_features', [])
+        original_categorical_features = self.config.get(
+            'original_categorical_features', [])
+
+        # Ensure configured original features exist in data
+        original_numerical_to_keep = [
+            f for f in original_numerical_features
+            if f in source.columns and is_numeric_dtype(source[f])]
+        original_categorical_to_keep = [f
+                                        for f in original_categorical_features
+                                        if f in source.columns]  # Type check later
+
+        # dict.fromkeys drops repeats and keeps the configured order
+        original_selected_cols = list(dict.fromkeys(
+            original_numerical_to_keep + original_categorical_to_keep))
+        if not original_selected_cols:
+            self.logger.warning(
+                "No original features specified or found in data "
+                "based on configuration. Proceeding with generated "
+                "features only."
+            )
+            original_selected_df = pd.DataFrame(index=source.index)
+        else:
+            original_selected_df = source[original_selected_cols].copy()
+        self.logger.debug(
+            f"Selected original features: {original_selected_cols}")
+
+        # 2. Create new features from original data (or a relevant subset)
+        # These methods should use source directly to avoid processing
+        # already processed features.
+        temporal_features_df = self._create_temporal_features(source)
+        statistical_features_df = self._create_statistical_features(source)
+        interaction_features_df = self._create_interaction_features(source)
+        self.logger.debug(
+            f"Created temporal features: {temporal_features_df.shape[1]}, "
+            f"statistical: {statistical_features_df.shape[1]}, "
+            f"interaction: {interaction_features_df.shape[1]}"
+        )
+
+        # 3. Combine: original selected + new features
+        # Ensure all parts have the same index as original_selected_df
+        dfs_to_concat = [original_selected_df]
+        if not temporal_features_df.empty:
+            dfs_to_concat.append(
+                temporal_features_df.reindex(
+                    original_selected_df.index))
+        if not statistical_features_df.empty:
+            dfs_to_concat.append(
+                statistical_features_df.reindex(
+                    original_selected_df.index))
+        if not interaction_features_df.empty:
+            dfs_to_concat.append(
+                interaction_features_df.reindex(
+                    original_selected_df.index))
+
+        combined_df = pd.concat(dfs_to_concat, axis=1)
+
+        # Handle duplicate column names that might arise (e.g., if a
+        # generated feature has same name as an original one)
+        combined_df = combined_df.loc[:, ~combined_df.columns.duplicated()]
+        self.logger.info(
+            f"Combined features. Shape before NaN handling: {combined_df.shape}")
+        return combined_df
 
     def _drop_label_columns(
         self,
@@ -389,27 +463,32 @@ class FeatureEngineer:
         self.logger.info(
             f"Handling missing values. Initial NaN count: {df.isnull().sum().sum()}")
         df_processed = df.copy()
+        fill_values: Dict[str, Any] = {}
 
         # Handle numerical NaNs
         num_cols = df_processed.select_dtypes(include=np.number).columns
         if not num_cols.empty:
             if self.numerical_nan_fill_strategy == 'mean':
                 fill_values_num = df_processed[num_cols].mean()
+                fill_values.update(fill_values_num)
                 df_processed[num_cols] = df_processed[num_cols].fillna(
                     fill_values_num)
                 self.logger.debug(
                     f"Filled NaNs in numerical columns with mean: {fill_values_num.to_dict()}")
             elif self.numerical_nan_fill_strategy == 'median':
                 fill_values_num = df_processed[num_cols].median()
+                fill_values.update(fill_values_num)
                 df_processed[num_cols] = df_processed[num_cols].fillna(
                     fill_values_num)
                 self.logger.debug(
                     f"Filled NaNs in numerical columns with median: {fill_values_num.to_dict()}")
             elif self.numerical_nan_fill_strategy == 'zero':
+                fill_values.update(dict.fromkeys(num_cols, 0))
                 df_processed[num_cols] = df_processed[num_cols].fillna(0)
                 self.logger.debug("Filled NaNs in numerical columns with 0.")
             # Fill with a specific constant
             elif isinstance(self.numerical_nan_fill_strategy, (int, float)):
+                fill_values.update(dict.fromkeys(num_cols, self.numerical_nan_fill_strategy))
                 df_processed[num_cols] = df_processed[num_cols].fillna(
                     self.numerical_nan_fill_strategy)
                 self.logger.debug(
@@ -425,6 +504,7 @@ class FeatureEngineer:
             if self.categorical_nan_fill_strategy == 'mode':
                 for col in cat_cols:  # Mode can be multi-valued, take the first
                     mode_val = df_processed[col].mode()
+                    fill_values[col] = 'unknown' if mode_val.empty else mode_val[0]
                     if not mode_val.empty:
                         df_processed[col] = df_processed[col].fillna(
                             mode_val[0])
@@ -441,6 +521,7 @@ class FeatureEngineer:
                     'unknown' if self.categorical_nan_fill_strategy == 'unknown'
                     else self.categorical_nan_fill_strategy
                 )
+                fill_values.update(dict.fromkeys(cat_cols, fill_val_cat))
                 df_processed[cat_cols] = df_processed[cat_cols].fillna(
                     fill_val_cat)
                 self.logger.debug(
@@ -451,6 +532,7 @@ class FeatureEngineer:
                     f"{self.categorical_nan_fill_strategy}. NaNs may remain."
                 )
 
+        self._fill_values = fill_values
         final_nan_count = df_processed.isnull().sum().sum()
         self.logger.info(
             f"Missing value handling complete. Final NaN count: {final_nan_count}")
@@ -487,17 +569,9 @@ class FeatureEngineer:
             else:
                 self.logger.info(
                     f"Using existing StandardScaler to transform features: {list(numerical_cols)}")
-                try:
-                    scaled_values = self.scalers[scaler_key].transform(
-                        features[numerical_cols])
-                except Exception as e_transform:  # Catch issues if features changed unexpectedly
-                    self.logger.error(
-                        f"Error transforming features with existing scaler: {e_transform}. Refitting scaler.",
-                        exc_info=True)
-                    # Re-initialize
-                    self.scalers[scaler_key] = StandardScaler()
-                    scaled_values = self.scalers[scaler_key].fit_transform(
-                        features[numerical_cols])
+                # Raises when the values cannot be scaled, for example infinity; never fits again
+                scaled_values = self.scalers[scaler_key].transform(
+                    features[numerical_cols])
 
             scaled_features_df[numerical_cols] = scaled_values
             return scaled_features_df
@@ -540,17 +614,9 @@ class FeatureEngineer:
                         encoded_values = self.encoders[encoder_key].transform(
                             column_data)
                     except Exception as e_transform_enc:
-                        self.logger.error(
-                            (
-                                f"Error transforming column {col} with existing encoder: {e_transform_enc}. "
-                                "Refitting encoder."
-                            ),
-                            exc_info=True
-                        )
-                        self.encoders[encoder_key] = OneHotEncoder(
-                            sparse_output=False, handle_unknown='ignore')  # Re-initialize
-                        encoded_values = self.encoders[encoder_key].fit_transform(
-                            column_data)
+                        raise ValueError(
+                            f"Column {col} does not match its fitted encoder: {e_transform_enc}"
+                        ) from e_transform_enc
 
                 # Get feature names from encoder; handle cases where
                 # categories_ might be empty or not as expected

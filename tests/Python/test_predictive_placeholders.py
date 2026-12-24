@@ -139,9 +139,11 @@ class TestFeatureEngineer:
         # Fill NaNs that will be created by rolling/lag before passing to engineer_features
         # as the method itself also fills them, but target might be affected if used directly
         df_copy = sample_feature_data_df.fillna(0).copy() # use .copy()
-        features, metadata = fe.engineer_features(df_copy, target='is_healthy')
+        features, metadata = fe.engineer_features(
+            df_copy, target='is_healthy', exclude_columns=['will_fail'])
         assert isinstance(features, pd.DataFrame)
         assert not features.isnull().values.any()
+        assert [name for name in features.columns if 'will_fail' in name] == []
         assert "feature_count" in metadata
 
 class TestArcModelTrainer:
