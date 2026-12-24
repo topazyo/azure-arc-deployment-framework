@@ -6,12 +6,11 @@ with open("README.md", "r", encoding="utf-8") as fh:
 setup(
     name="azure-arc-framework",
     version="1.0.0",
-    author="Project Contributor",
-    author_email="contributor@example.com",
+    author="topazyo",
     description="A comprehensive framework for Azure Arc deployment and management",
     long_description=long_description,
     long_description_content_type="text/markdown",
-    url="https://github.com/project-owner/azure-arc-framework",
+    url="https://github.com/topazyo/azure-arc-deployment-framework",
     packages=find_packages(where="src"),
     package_dir={"": "src"},
     classifiers=[
