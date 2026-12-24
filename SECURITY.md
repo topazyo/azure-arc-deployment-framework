@@ -5,7 +5,6 @@
 If you discover a security vulnerability in the Azure Arc Deployment Framework, please report it to us as follows:
 
 ### Contact
-- **Email**: security@topazyo.com (placeholder; update with actual contact)
 - **GitHub Issues**: Create a private security advisory via [GitHub Security Advisories](https://github.com/topazyo/azure-arc-deployment-framework/security/advisories/new)
 
 Please do not report security vulnerabilities through public GitHub issues.
