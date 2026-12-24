@@ -10,12 +10,13 @@ Phase 5 (Security Hardening) implementation.
 """
 
 import os
+import argparse
 import re
 import json
 import logging
 import jsonschema
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, NoReturn, Optional, Set, Tuple
 
 
 # ===========================================================================
@@ -40,7 +41,22 @@ SENSITIVE_FIELD_PATTERNS: List[re.Pattern] = [
     re.compile(r'sas[_-]?token', re.IGNORECASE),
     re.compile(r'shared[_-]?key', re.IGNORECASE),
     re.compile(r'client[_-]?secret', re.IGNORECASE),
+    re.compile(r'(?:account|access)[_-]?key', re.IGNORECASE),
+    re.compile(r'token$', re.IGNORECASE),
+    re.compile(r'passwd|pwd', re.IGNORECASE),
+    re.compile(r'^sig$', re.IGNORECASE),
 ]
+
+# A label that names a secret, then = or :, then a quoted value or the text up to
+# the next separator. Covers password=x, 'AccountKey': 'x' and sig=x in a URL
+LABELLED_SECRET_PATTERN: re.Pattern = re.compile(
+    r'(?:password|passwd|pwd|secret|token|credentials?|api[_-]?key'
+    r'|(?:account|access|shared|private|workspace|subscription)[_-]?key|(?<![A-Za-z0-9])sig)'
+    r'[\\\'"]{0,2}\s{0,4}[=:]\s{0,4}'
+    r'(?:\\+"[^"]*|\\+\'[^\']*|b?"(?:\\[\s\S]|[^"\\])*|b?\'(?:\\[\s\S]|[^\'\\])*'
+    r'|(?:\*\*\* REDACTED \*\*\*|[^\s\'",;&}\])])+)',
+    re.IGNORECASE
+)
 
 # Patterns that indicate sensitive values (content patterns)
 SENSITIVE_VALUE_PATTERNS: List[re.Pattern] = [
@@ -49,8 +65,12 @@ SENSITIVE_VALUE_PATTERNS: List[re.Pattern] = [
         r'(AccountKey|SharedAccessSignature|AccessKey)=[^;]+',
         re.IGNORECASE
     ),
-    # Bearer tokens
-    re.compile(r'Bearer\s+[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+'),
+    # Bearer tokens, all parts. Other spellings of Bearer count only at the start
+    # of a word, and the group repeats when a token runs into the next Bearer
+    re.compile(
+        r'(?:Bearer|(?<![A-Za-z0-9\-_~+/.])(?i:bearer))'
+        r'(?:(?<=(?i:bearer))\s+[A-Za-z0-9\-_]+\.[A-Za-z0-9\-._~+/]+=*)+'
+    ),
     # Microsoft Entra client secrets, with the unbroken run around them, so that
     # no part of a neighbouring key is left too short for the two patterns below.
     # The lookbehind keeps the search linear
@@ -62,6 +82,9 @@ SENSITIVE_VALUE_PATTERNS: List[re.Pattern] = [
     re.compile(r'[A-Za-z0-9+/]{40,}={0,2}'),
     # API keys (common patterns: alphanumeric 32+ chars)
     re.compile(r'[A-Za-z0-9]{32,}'),
+    # A value after a label that names a secret. Last, because it stops at a space:
+    # before the bearer pattern it would hide 'Bearer' and leave the token
+    LABELLED_SECRET_PATTERN,
 ]
 
 # Patterns for error text, where paths and hashes stay readable: a base64 run
@@ -70,6 +93,7 @@ SENSITIVE_VALUE_PATTERNS: List[re.Pattern] = [
 ERROR_TEXT_PATTERNS: List[re.Pattern] = [
     *SENSITIVE_VALUE_PATTERNS[:3],
     re.compile(r'(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={1,2}'),
+    LABELLED_SECRET_PATTERN,
 ]
 
 # Redaction placeholder
@@ -775,3 +799,10 @@ def safe_truncate(
         return str_value
     except Exception:
         return f"<{type(value).__name__}>"
+
+
+class RedactingArgumentParser(argparse.ArgumentParser):
+    """An argument parser whose error text goes through the error redaction."""
+
+    def error(self, message: str) -> NoReturn:
+        super().error(redact_sensitive_data(message, match_only=True))

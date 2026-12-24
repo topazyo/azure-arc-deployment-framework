@@ -1,6 +1,5 @@
 # src/Python/run_predictor.py
 import json
-import argparse
 import os
 import sys  # Ensure sys is imported for sys.path
 from datetime import datetime, timezone
@@ -24,6 +23,7 @@ from Python.common.resilience import (  # noqa: E402
     retry_with_backoff
 )
 from Python.common.security import (  # noqa: E402
+    RedactingArgumentParser,
     validate_server_name,
     validate_analysis_type,
     parse_json_safely,
@@ -43,7 +43,7 @@ DEFAULT_MODEL_DIR = os.path.join(
 
 def build_parser():
     """Build the CLI parser for direct predictor execution."""
-    parser = argparse.ArgumentParser(
+    parser = RedactingArgumentParser(
         description="ArcPredictor AI Engine Interface"
     )
     parser.add_argument(

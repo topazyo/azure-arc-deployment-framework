@@ -1,5 +1,4 @@
 import json
-import argparse
 import sys
 import os
 import math
@@ -27,6 +26,7 @@ from Python.common.resilience import (  # noqa: E402
     retry_with_backoff
 )
 from Python.common.security import (  # noqa: E402
+    RedactingArgumentParser,
     validate_server_name,
     validate_analysis_type,
     parse_json_safely,
@@ -39,7 +39,7 @@ from Python.common.security import (  # noqa: E402
 
 def build_parser():
     """Build the CLI argument parser for the AI engine entrypoint."""
-    parser = argparse.ArgumentParser(
+    parser = RedactingArgumentParser(
         description="Azure Arc AI Engine Interface"
     )
     parser.add_argument(
