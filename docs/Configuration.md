@@ -33,7 +33,7 @@ This section configures the `TelemetryProcessor` class (`src/Python/analysis/tel
     *   Example: `["cpu_usage_avg", "memory_usage_avg", "error_count_sum"]`
 *   **`correlation_threshold`**: (Float, e.g., 0.8) Absolute correlation coefficient value above which feature pairs are considered significantly correlated.
 *   **`trend_p_value_threshold`**: (Float, e.g., 0.05) The p-value threshold below which a calculated trend is considered statistically significant.
-*   **`trend_slope_threshold`**: (Float, e.g., 0.01) The minimum absolute slope magnitude for a trend to be considered 'increasing' or 'decreasing' (otherwise 'stable').
+*   **`trend_slope_threshold`**: (Float, e.g., 0.01) The minimum absolute slope magnitude for a trend to be considered 'increasing' or 'decreasing' (otherwise 'stable'). The slope is the change per hour for the short-term and long-term trends, and the change per row for the trends inside `features`.
 *   **`fft_num_top_frequencies`**: (Integer, e.g., 3) Number of dominant frequencies to report from FFT analysis.
 *   **`fft_min_amplitude_threshold`**: (Float, e.g., 0.1) Minimum amplitude for a detected frequency to be considered significant.
 *   **`multi_metric_anomaly_rules`**: (List of rule objects) Defines rules for detecting anomalous patterns based on multiple metrics breaching thresholds simultaneously.

@@ -2,7 +2,6 @@ import pandas as pd
 import numpy as np
 from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime, timedelta
-import logging
 from sklearn.preprocessing import StandardScaler
 from sklearn.decomposition import PCA
 from scipy.fft import rfft, rfftfreq
@@ -21,10 +20,7 @@ class TelemetryProcessor:
         self.setup_logging()
 
     def setup_logging(self):
-        logging.basicConfig(
-            level=logging.INFO,
-            format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-            filename=f'telemetry_processor_{datetime.now().strftime("%Y%m%d")}.log')
+        """Get the class logger from the shared logging configuration."""
         self.logger = get_logger('TelemetryProcessor')
 
     def process_telemetry(
@@ -102,7 +98,8 @@ class TelemetryProcessor:
 
             # Convert timestamps
             if 'timestamp' in df.columns:
-                df['timestamp'] = pd.to_datetime(df['timestamp'])
+                df['timestamp'] = pd.to_datetime(
+                    df['timestamp'], utc=True)
 
             # Remove duplicates
             df = df.drop_duplicates()
@@ -352,6 +349,12 @@ class TelemetryProcessor:
                     {"error": "Feature matrix could not be prepared."})
                 return anomalies
 
+            if feature_matrix.shape[0] < 2:
+                self.logger.warning(
+                    "Skipping anomaly detection: it compares samples with each other and there is only one.")
+                anomalies['status'] = 'insufficient_samples'
+                return anomalies
+
             # Fit the scaler and PCA only if they haven't been fitted, or if fitting per batch is intended.
             # For now, let's assume fit_transform for simplicity, implying they are refitted each call.
             # In production, scalers/PCA should be fitted on a representative
@@ -441,9 +444,11 @@ class TelemetryProcessor:
             else:
                 df_period = df_period.sort_values(
                     by='timestamp')  # Ensure data is sorted
+                # In hours, so that slopes and trend_slope_threshold are per
+                # hour
                 time_numeric = (
                     df_period['timestamp'] -
-                    df_period['timestamp'].min()).dt.total_seconds()
+                    df_period['timestamp'].min()).dt.total_seconds() / 3600
 
             # Determine which features to calculate trends for
             trend_feature_list = self.config.get('trend_features', [])
@@ -548,11 +553,12 @@ class TelemetryProcessor:
                 trends['patterns'] = self._identify_patterns(df)
                 return trends
 
-            now = datetime.now()  # Use a consistent 'now' for period calculations
+            # Both windows run back from the newest row, not from the clock
+            latest = df['timestamp'].max()
             short_term_hours = self.config.get('trend_short_term_hours', 1)
             long_term_days = self.config.get('trend_long_term_days', 1)
 
-            short_term_df = df[df['timestamp'] > now -
+            short_term_df = df[df['timestamp'] > latest -
                                timedelta(hours=short_term_hours)]
             if not short_term_df.empty:
                 trends['short_term'] = self._calculate_period_trends(
@@ -561,7 +567,7 @@ class TelemetryProcessor:
                 self.logger.info("No data for short-term trend analysis.")
 
             long_term_df = df[df['timestamp'] >
-                              now - timedelta(days=long_term_days)]
+                              latest - timedelta(days=long_term_days)]
             if not long_term_df.empty:
                 trends['long_term'] = self._calculate_period_trends(
                     long_term_df)
@@ -1252,7 +1258,7 @@ class TelemetryProcessor:
             self,
             df: pd.DataFrame,
             mem_col: Optional[str]) -> float:
-        """Calculate the memory-usage slope over time."""
+        """Calculate the memory-usage slope per second, or 0.0 when the rows with a memory value span no time."""
         if not mem_col or 'timestamp' not in df.columns or len(df) <= 1:
             return 0.0
 
@@ -1261,7 +1267,7 @@ class TelemetryProcessor:
             df_sorted['timestamp'] - df_sorted['timestamp'].min()
         ).dt.total_seconds()
         valid_indices = time_numeric.notna() & df_sorted[mem_col].notna()
-        if valid_indices.sum() <= 1:
+        if time_numeric[valid_indices].nunique() < 2:
             return 0.0
 
         slope = np.polyfit(
@@ -1272,13 +1278,10 @@ class TelemetryProcessor:
         self.logger.debug(f"Calculated memory_usage_trend_slope: {slope}")
         return float(slope)
 
-    def _calculate_requests_per_minute(self, df: pd.DataFrame) -> float:
-        """Calculate throughput in requests per minute with explicit zero-duration handling."""
+    def _calculate_requests_per_minute(
+            self, df: pd.DataFrame) -> Optional[float]:
+        """Calculate throughput in requests per minute; None when rows with a request_count span no time."""
         if 'request_count' not in df.columns or 'timestamp' not in df.columns or len(df) == 0:
-            return 0.0
-        if len(df) == 1:
-            self.logger.debug(
-                "Calculated requests_per_minute as 0 for single data point.")
             return 0.0
 
         df_sorted = df.sort_values(by='timestamp')
@@ -1291,11 +1294,9 @@ class TelemetryProcessor:
             self.logger.debug(
                 f"Calculated requests_per_minute: {requests_per_minute}")
             return requests_per_minute
-        if total_requests > 0:
-            self.logger.debug(
-                "Calculated requests_per_minute as Inf due to zero duration with requests.")
-            return np.inf
-        return 0.0
+        self.logger.debug(
+            "requests_per_minute is None: the rows span no time.")
+        return None
 
     def _generate_performance_insights(
             self, features: Dict[str, Any]) -> List[Dict[str, Any]]:

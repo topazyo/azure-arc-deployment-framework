@@ -14,7 +14,7 @@ def _sample_telemetry_frame(now):
     """100 telemetry rows, one a minute back from `now`, drawn from a generator seeded with 42 (AR-142).
 
     The generator is local, so building the frame leaves numpy's global random state unchanged. The timestamps
-    follow `now`: TelemetryProcessor._analyze_trends keeps rows newer than datetime.now() minus its windows.
+    follow `now`.
     """
     rng = np.random.default_rng(42)
     data = []
