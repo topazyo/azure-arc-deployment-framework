@@ -1,11 +1,11 @@
 import numpy as np
 import pandas as pd
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Iterable, Optional, Tuple
 from sklearn.preprocessing import StandardScaler, OneHotEncoder
 # Added f_regression
 from sklearn.feature_selection import SelectKBest, f_classif, f_regression
 # Added for type checks
-from pandas.api.types import is_numeric_dtype
+from pandas.api.types import is_list_like, is_numeric_dtype
 from ..common.logging_config import get_logger
 
 
@@ -42,9 +42,15 @@ class FeatureEngineer:
     def engineer_features(
         self,
         data: pd.DataFrame,
-        target: str = None
+        target: Optional[str] = None,
+        exclude_columns: Optional[Iterable[str]] = None
     ) -> Tuple[pd.DataFrame, Dict[str, Any]]:
-        """Engineer features for model training or prediction following a refined flow."""
+        """Engineer features for model training or prediction following a refined flow.
+
+        The target and the columns named in exclude_columns are label columns: no feature is
+        built from them, even when the configuration lists them. Name in exclude_columns each
+        other outcome the data holds, for example the target of another model.
+        """
         if data is None:
             raise ValueError("Input data is None")
         if not isinstance(data, pd.DataFrame):
@@ -59,6 +65,9 @@ class FeatureEngineer:
             self.logger.info(
                 f"Starting feature engineering. Initial data shape: {data.shape}")
 
+            # The feature steps read source; only feature selection reads the target
+            source = self._drop_label_columns(data, target, exclude_columns)
+
             # 1. Identify original features to keep based on config
             original_numerical_features = self.config.get(
                 'original_numerical_features', [])
@@ -68,10 +77,10 @@ class FeatureEngineer:
             # Ensure configured original features exist in data
             original_numerical_to_keep = [
                 f for f in original_numerical_features
-                if f in data.columns and is_numeric_dtype(data[f])]
+                if f in source.columns and is_numeric_dtype(source[f])]
             original_categorical_to_keep = [f
                                             for f in original_categorical_features
-                                            if f in data.columns]  # Type check later
+                                            if f in source.columns]  # Type check later
 
             original_selected_cols = list(
                 set(original_numerical_to_keep + original_categorical_to_keep))
@@ -83,16 +92,16 @@ class FeatureEngineer:
                 )
                 original_selected_df = pd.DataFrame(index=data.index)
             else:
-                original_selected_df = data[original_selected_cols].copy()
+                original_selected_df = source[original_selected_cols].copy()
             self.logger.debug(
                 f"Selected original features: {original_selected_cols}")
 
             # 2. Create new features from original data (or a relevant subset)
-            # These methods should use data directly to avoid processing
+            # These methods should use source directly to avoid processing
             # already processed features.
-            temporal_features_df = self._create_temporal_features(data)
-            statistical_features_df = self._create_statistical_features(data)
-            interaction_features_df = self._create_interaction_features(data)
+            temporal_features_df = self._create_temporal_features(source)
+            statistical_features_df = self._create_statistical_features(source)
+            interaction_features_df = self._create_interaction_features(source)
             self.logger.debug(
                 f"Created temporal features: {temporal_features_df.shape[1]}, "
                 f"statistical: {statistical_features_df.shape[1]}, "
@@ -172,6 +181,33 @@ class FeatureEngineer:
                 f"Feature engineering failed: {str(e)}", exc_info=True)
             raise
 
+    def _drop_label_columns(
+        self,
+        data: pd.DataFrame,
+        target: Optional[str],
+        exclude_columns: Optional[Iterable[str]]
+    ) -> pd.DataFrame:
+        """Return data without its label columns: the target and the columns named in exclude_columns."""
+        if isinstance(exclude_columns, str):
+            exclude_columns = [exclude_columns]
+        labels = [] if exclude_columns is None else list(exclude_columns)
+
+        missing = [label for label in labels if label not in data.columns]
+        if missing:
+            self.logger.warning(
+                f"Label columns in exclude_columns not found in input data: {missing}")
+
+        if target is not None:
+            labels.append(target)
+        for key in ('original_numerical_features', 'original_categorical_features',
+                    'statistical_feature_columns', 'interaction_feature_columns'):
+            names = self.config.get(key)
+            configured = [name for name in names if name in labels] if is_list_like(names) else []
+            if configured:
+                self.logger.warning(f"Ignoring label columns listed in {key}: {configured}")
+
+        return data.drop(columns=labels, errors='ignore')
+
     def _create_temporal_features(self, data: pd.DataFrame) -> pd.DataFrame:
         """Create temporal features from timestamp data."""
         temporal_features = pd.DataFrame(index=data.index)  # Preserve index
@@ -235,7 +271,7 @@ class FeatureEngineer:
                 if col_name not in data.columns or not is_numeric_dtype(
                         data[col_name]):
                     self.logger.warning(
-                        f"Column '{col_name}' for statistical features not found or not numeric. Skipping.")
+                        f"Column '{col_name}' for statistical features is missing, a label or not numeric. Skipping.")
                     continue
 
                 series = data[col_name]
