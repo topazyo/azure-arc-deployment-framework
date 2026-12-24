@@ -25,16 +25,16 @@ The Python AI engine, primarily located under `src/Python/`, performs the heavy 
 ### 1. Entrypoint: `invoke_ai_engine.py`
     *   **Role**: Acts as the command-line interface (CLI) for the Python AI engine, primarily called by the `Get-PredictiveInsights.ps1` PowerShell cmdlet.
     *   **Inputs**: Accepts arguments like `--servername` and `--analysistype`.
-    *   **Current State**: This script loads the `PredictiveAnalyticsEngine` from `aiComponents` config and orchestrates telemetry processing, pattern analysis, and predictive modeling.
+    *   **Current State**: This script builds the `PredictiveAnalyticsEngine` from the `aiComponents` section of the configuration file, runs the predictors that `--analysistype` selects, and then runs pattern analysis on a single telemetry record. When `--remediationoutcomejson` is given, it also records that outcome with `ArcRemediationLearner` (section 8), and `--exportretrainpath` then writes the pending retrain requests to a JSON file. `TelemetryProcessor`, `RootCauseAnalyzer` and `FeatureEngineer` (sections 2, 4 and 5) are library classes: the engine does not call them.
 
 ### 2. Telemetry Processing: `TelemetryProcessor`
     *   **Class**: `src/Python/analysis/telemetry_processor.py::TelemetryProcessor`
-    *   **Purpose**: Cleans raw telemetry data, extracts fundamental features, detects anomalies and trends, and generates initial insights.
+    *   **Purpose**: Cleans raw telemetry data, extracts fundamental features, detects trends and rule-based anomaly patterns, and generates initial insights.
     *   **Key Functionalities**:
-        *   `_handle_missing_values`: Fills missing data using configurable strategies (e.g., mean for numerical, 'unknown' for categorical, `False` for boolean).
-        *   `_extract_features` & `_prepare_feature_matrix`: Prepares data for anomaly detection. Feature selection for the matrix is driven by `config['anomaly_detection_features']`. The `_extract_features` method now aims to produce a flat dictionary of features.
-        *   `_calculate_derived_features`: Computes new features like `cpu_to_memory_ratio`, `cpu_usage_volatility`, `memory_usage_trend_slope`, and `requests_per_minute`. Calculations are designed to be robust (e.g., handling division by zero) and their execution can be toggled via configuration.
-        *   `_detect_anomalies`: Uses Mahalanobis distance on PCA-transformed features. The percentile for thresholding is configurable.
+        *   `_handle_missing_values`: Fills missing data using configurable strategies (e.g., mean for numerical, 'unknown' for categorical, `False` for the nullable `boolean` dtype). A boolean column with a gap that pandas holds as `object` gets 'unknown'.
+        *   `_extract_features` & `_prepare_feature_matrix`: Prepares data for anomaly detection. `_extract_features` returns nested dictionaries (for example `cpu` and `derived`), and `_flatten_features_for_detection` builds a flat dictionary from the column means, the `derived` values and the CPU and memory averages. Feature selection for the matrix is driven by `config['anomaly_detection_features']`.
+        *   `_calculate_derived_features`: Computes new features like `cpu_to_memory_ratio`, `cpu_usage_volatility`, `memory_usage_trend_slope`, and `requests_per_minute`. `cpu_to_memory_ratio` is 0.0 when mean memory usage is zero.
+        *   `_detect_anomalies`: Compares the Mahalanobis distance of PCA-transformed features with a configurable percentile of the distances. `process_telemetry` gives it one sample per call, however many rows it processes, so it never reports an anomaly: the distance is 0, or none is computed when `anomaly_detection_features` is not set. The anomaly result of `Get-PredictiveInsights` comes from `ArcPredictor`'s `anomaly_detection` model, an `IsolationForest` (sections 6 and 7).
         *   `_get_anomalous_features`: Identifies the actual feature values that were part of an anomalous observation.
         *   `_calculate_period_trends`: Uses `scipy.stats.linregress` for trend detection (slope, p-value, etc.) on features specified in `config['trend_features']`.
         *   `_detect_periodic_patterns`: Employs FFT (Fast Fourier Transform) for seasonality detection in columns specified in `config['fft_features']`.
@@ -79,7 +79,8 @@ The Python AI engine, primarily located under `src/Python/`, performs the heavy 
         *   **Scaling**: Applies `StandardScaler` to numerical features. Manages fit/transform state.
         *   **Encoding**: Applies `OneHotEncoder` to categorical features. Manages fit/transform state per column.
         *   **Feature Selection**: Uses `SelectKBest` with a configurable number of features (`k_best_features`) and scoring function (`f_classif` or `f_regression` based on config) if a target variable is provided. Includes alignment of features and target to handle NaNs.
-    *   **Output**: Returns the engineered DataFrame and metadata about the features.
+        *   **Reuse on Other Data**: `transform` builds the features of the last successful `engineer_features` call from other data, fitting nothing: the NaN fill values, the scaler and the encoders are the ones of the first successful call. It raises `NotFittedError` when no `engineer_features` call has succeeded. After one has, both methods raise `ValueError` when the feature columns differ from the fitted ones, which includes data with fewer rows than a rolling window or lag. Use a new `FeatureEngineer` for other columns.
+    *   **Output**: `engineer_features` returns the engineered DataFrame and metadata about the features. `transform` returns the DataFrame.
 
 ### 6. Model Training: `ArcModelTrainer`
     *   **Class**: `src/Python/predictive/model_trainer.py::ArcModelTrainer`
@@ -102,7 +103,7 @@ The Python AI engine, primarily located under `src/Python/`, performs the heavy 
 
 ### 8. Remediation Learning: `ArcRemediationLearner`
     *   **Class**: `src/Python/predictive/ArcRemediationLearner.py::ArcRemediationLearner`
-    *   **Purpose**: Learns from the outcomes of remediation actions and provides data-driven remediation recommendations.
+    *   **Purpose**: Records the outcomes of remediation actions and recommends actions based on them. The success counts are kept in memory for one engine run and are not saved, so nothing is learned across runs.
     *   **Key Functionalities**:
         *   `learn_from_remediation`: Updates `success_patterns` based on `remediation_data`. `success_patterns` track the success rate, attempt counts, and context summaries for `(error_type, action_taken)` pairs. It no longer trains a local model incrementally.
         *   `get_recommendation`: Generates recommendations by:
@@ -152,16 +153,6 @@ The framework integrates AI capabilities and core deployment functionalities thr
     *   **Behavior**: Resolves `IssueId` → `RemediationActionId`, merges derived validation with rule-defined steps, executes actions in `Automatic` or `ManualApproval` mode, and returns a summary containing `PatternsDetected`, `ActionsResolved`, and `ActionsExecuted` alongside per-action results.
     *   **Extensibility**: Pattern operators support equals/contains as well as `StartsWith`, `EndsWith`, and numeric thresholds; remediation rules can be supplied via JSON to avoid code changes and align with CI fixtures.
 
-### 2. Automation Integration
-
-```powershell
-# AI-driven remediation
-Start-AIRemediationWorkflow -ServerName $ServerName -Insights $insights
-
-# Automated decision making
-Invoke-AIDecision -Context $context -Options $options
-```
-
 ## Model Training Process (Conceptual)
 
 The model training process, primarily managed by `ArcModelTrainer` and orchestrated potentially by higher-level scripts, involves:
@@ -171,9 +162,6 @@ The model training process, primarily managed by `ArcModelTrainer` and orchestra
 4.  **Model Training**: For each model type (health, failure, anomaly), `ArcModelTrainer` initializes the scikit-learn model with hyperparameters from `ai_config.json` and fits it to the prepared data.
 5.  **Evaluation**: Basic evaluation metrics are logged (e.g., classification reports).
 6.  **Model Saving**: Trained models, scalers, and feature information (ordered names and importances) are saved to disk using `joblib` by `ArcModelTrainer.save_models`. These artifacts are then used by `ArcPredictor` at inference time.
-
-# This section was replaced by the detailed Python AI Engine Details above.
-# The old content is removed by the diff.
 
 ## Configuration (`src/config/ai_config.json`)
 
@@ -187,12 +175,7 @@ The behavior of the Python AI engine components is heavily driven by `src/config
     *   `models`: Specifies scikit-learn model types and their hyperparameters (e.g., `n_estimators`, `max_depth`, `contamination`, `class_weight`) for health prediction, anomaly detection, and failure prediction.
 -   **Remediation Learning**: Features for context logging, success rate thresholds for recommending from patterns.
 
-This centralized configuration allows for fine-tuning the AI engine's behavior without code changes. (The generic JSON examples previously in this document have been removed in favor of this description of the actual configuration file).
-
-## Best Practices & Troubleshooting
-(Sections on Best Practices, Troubleshooting, Performance Optimization, Security, Monitoring, and Future Enhancements can be reviewed and updated in subsequent iterations as the framework matures beyond the current focus on core component implementation.)
-# The old "Feature Configuration" and its JSON example are removed by this replacement.
-# The generic "AI Configuration" JSON example is also removed.
+This centralized configuration allows for fine-tuning the AI engine's behavior without code changes.
 
 ## Best Practices
 
@@ -216,38 +199,6 @@ This centralized configuration allows for fine-tuning the AI engine's behavior w
 - Performance optimization
 - Resource management
 - Security considerations
-
-## Troubleshooting
-
-### 1. Common Issues
-
-#### Model Performance
-```powershell
-# Check model performance
-Test-AIModelPerformance -ModelType "HealthPrediction"
-
-# Validate predictions
-Test-PredictionAccuracy -Predictions $predictions
-```
-
-#### Feature Engineering
-```powershell
-# Validate features
-Test-FeatureQuality -Features $features
-
-# Check data quality
-Test-DataQuality -TelemetryData $telemetryData
-```
-
-### 2. Diagnostics
-
-```powershell
-# Get AI component status
-Get-AIComponentStatus
-
-# Export diagnostic data
-Export-AITelemetry -Path ".\Diagnostics"
-```
 
 ## Performance Optimization
 
@@ -281,27 +232,9 @@ Export-AITelemetry -Path ".\Diagnostics"
 - Access controls
 - Audit trails
 
-## Monitoring and Metrics
-
-### 1. Performance Metrics
-```powershell
-# Get AI performance metrics
-Get-AIMetrics -TimeRange "24h"
-
-# Monitor prediction accuracy
-Get-PredictionMetrics -ModelType "HealthPrediction"
-```
-
-### 2. Health Monitoring
-```powershell
-# Monitor AI component health
-Get-AIComponentHealth
-
-# Check model health
-Test-ModelHealth -ModelType "FailurePrediction"
-```
-
 ## Future Enhancements
+
+This section lists planned work. It does not describe the current release.
 
 ### 1. Planned Features
 - Enhanced pattern recognition
