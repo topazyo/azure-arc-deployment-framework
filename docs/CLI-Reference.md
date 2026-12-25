@@ -40,7 +40,7 @@ python invoke_ai_engine.py --servername <name> [options]
 | `--remediationoutcomejson` | JSON string | None | Feedback from remediation actions for learning |
 | `--configpath` | path | `src/config/ai_config.json` | Path to AI configuration file |
 | `--modeldir` | path | `src/Python/models_placeholder` | Directory containing model artifacts |
-| `--exportretrainpath` | path | None | Path to write pending retrain requests as JSON; consumed when `--consumeexportqueue` is set |
+| `--exportretrainpath` | path | None | Path to write pending retrain requests as JSON; consumed when `--consumeexportqueue` is set. One run records one outcome, so with the default `remediation_update_batch_size` of 10 it adds no retrain request and the exported list is empty |
 | `--consumeexportqueue` | flag | false | Clear/consume the retrain request queue after exporting instead of peeking |
 | `--correlation-id` | string | None | Opaque trace ID injected by the PowerShell caller (`$CorrelationId`); when non-empty, echoed in the JSON result on stdout and as the top-level `correlation_id` of each JSON error on stderr, for cross-process tracing |
 
