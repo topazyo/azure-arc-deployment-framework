@@ -12,7 +12,7 @@ graph TD
     A -->|Controls| C[Monitoring Engine]
     A -->|Orchestrates| D[AI Engine]
     
-    B -->|Deploys| E[Arc Agent]
+    B -->|Builds onboarding command for| E[Arc Agent]
     B -->|Configures| F[AMA Agent]
     
     C -->|Monitors| E
@@ -33,9 +33,10 @@ graph TD
 
 #### Deployment Engine
 - Prerequisites validation
-- Agent deployment orchestration
+- Onboarding command generation: `New-ArcDeployment` returns the `azcmagent connect` command and never runs it
+- Agent installation and rollback are not implemented: the backup, install and restore helpers that `Deploy-ArcAgent` calls throw 'not implemented'
 - Configuration management
-- Error handling and rollback
+- Error handling
 - Validation and verification
 
 #### Monitoring Engine
