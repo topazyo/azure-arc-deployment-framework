@@ -6,6 +6,7 @@ from scipy.stats import linregress
 from pandas.api.types import is_numeric_dtype
 from typing import Dict, List, Any, Tuple
 from ..common.logging_config import get_logger
+from ..common.security import redact_sensitive_data
 
 
 class PatternAnalyzer:
@@ -356,7 +357,7 @@ class PatternAnalyzer:
                 self.logger.info("No failure events found in data.")
                 return results
 
-            precursor_window_str = self.config.get('precursor_window', '1H')  # e.g., 1H, 30T
+            precursor_window_str = self.config.get('precursor_window', '1h')  # e.g., 1h, 30min
             precursor_window = pd.to_timedelta(precursor_window_str)
 
             numerical_cols = df.select_dtypes(include=np.number).columns.tolist()
@@ -456,7 +457,11 @@ class PatternAnalyzer:
                 'max_affected_services': 0, 'recommendations': []}
 
     def analyze_failure_patterns(self, data: pd.DataFrame) -> Dict[str, Any]:
-        """Analyze failure patterns in the data."""
+        """Analyze failure patterns in the data.
+
+        When the precursor analysis fails, 'precursors' is empty and 'precursors_error' holds the reason,
+        with known secret patterns masked; otherwise the result has no 'precursors_error' key.
+        """
         try:
             common_causes_res = self.identify_common_failure_causes(data.copy())
             precursors_res = self.identify_failure_precursors(data.copy())
@@ -467,12 +472,16 @@ class PatternAnalyzer:
             all_recommendations.extend(precursors_res.get("recommendations", []))
             all_recommendations.extend(impact_res.get("recommendations", []))
 
-            return {
+            results = {
                 'common_causes': common_causes_res.get('common_causes', []),
                 'precursors': precursors_res.get('precursors', []),
                 'impact_analysis': impact_res,  # impact_res is a dict itself
                 'recommendations': all_recommendations
             }
+            if 'error' in precursors_res:
+                # The text can quote the caller's data, and this result is an output path (docs/SECURITY.md).
+                results['precursors_error'] = redact_sensitive_data(precursors_res['error'], match_only=True)
+            return results
         except Exception as e:
             self.logger.error(f"Failure pattern analysis failed: {str(e)}", exc_info=True)
             return {"common_causes": [], "precursors": [], "impact_analysis": {}, "recommendations": []}
@@ -634,9 +643,7 @@ class PatternAnalyzer:
             self.logger.warning("DataFrame is empty for performance trend analysis.")
             return results
         try:
-            df = data.copy()
-            df['timestamp'] = pd.to_datetime(df['timestamp'], errors='coerce')
-            df = df.dropna(subset=['timestamp']).sort_values(by='timestamp')
+            df = self._coerce_timestamps(data, drop_invalid=True).sort_values(by='timestamp')
 
             if len(df) < 3:
                 self.logger.warning(

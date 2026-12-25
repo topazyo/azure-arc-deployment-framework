@@ -1,4 +1,5 @@
 import logging
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -36,6 +37,8 @@ def test_prepare_behavioral_features_returns_empty_when_missing_config():
 CPU_HOT = {"bottleneck_rules": [{"name": "cpu_hot", "conditions": [
     {"metric": "cpu_usage", "operator": ">", "threshold": 0.9}]}]}
 T0 = pd.Timestamp("2024-01-01T00:00:00")
+FAILURE_TEXT_ERROR = "invalid literal for int() with base 10: 'yes'"
+TEXT_AGAINST_NUMBER_ERROR = "'>' not supported between instances of 'str' and 'float'"
 
 
 def _bottlenecks(rows):
@@ -149,7 +152,7 @@ def test_failure_precursors_report_error_on_failure():
 
     assert result["precursors"] == []
     assert result["recommendations"] == []
-    assert isinstance(result["error"], str) and result["error"]
+    assert result["error"] == FAILURE_TEXT_ERROR
 
 
 @pytest.mark.parametrize("second_rule", [False, True], ids=["single-rule", "second-rule-fails"])
@@ -167,7 +170,7 @@ def test_identify_bottlenecks_reports_error_on_failure(second_rule):
 
     assert result["detected_bottlenecks"] == []
     assert result["recommendations"] == []
-    assert isinstance(result["error"], str) and result["error"]
+    assert result["error"] == TEXT_AGAINST_NUMBER_ERROR
 
 
 def test_performance_patterns_carry_bottleneck_error():
@@ -175,7 +178,7 @@ def test_performance_patterns_carry_bottleneck_error():
 
     result = PatternAnalyzer(config=CPU_HOT).analyze_performance_patterns(df)
 
-    assert isinstance(result["bottlenecks"]["error"], str) and result["bottlenecks"]["error"]
+    assert result["bottlenecks"]["error"] == TEXT_AGAINST_NUMBER_ERROR
 
 
 def test_failure_precursors_all_timestamps_invalid(caplog):
@@ -242,3 +245,118 @@ def test_bottlenecks_count_rows_without_valid_timestamp(timestamps, cpu, occurre
     assert "error" not in result
     hit = result["detected_bottlenecks"][0]
     assert (hit["occurrences"], hit["example_timestamp"]) == (occurrences, example)
+
+
+# PR-119: precursor failures reach analyze_failure_patterns' result, and trend timestamps are ISO 8601 in UTC.
+
+
+def test_failure_patterns_carry_the_precursor_error():
+    rows = _precursor_rows()
+    rows["failure_occurred"] = ["yes", "no", "yes"]
+
+    result = PatternAnalyzer(config={"precursor_window": "1h"}).analyze_failure_patterns(pd.DataFrame(rows))
+
+    assert result["precursors"] == []
+    assert result["precursors_error"] == FAILURE_TEXT_ERROR
+
+
+def test_failure_patterns_mask_the_precursor_error():
+    rows = _precursor_rows()
+    rows["failure_occurred"] = ["password=sample-value", "no", "yes"]
+
+    result = PatternAnalyzer(config={"precursor_window": "1h"}).analyze_failure_patterns(pd.DataFrame(rows))
+
+    assert result["precursors_error"].startswith("invalid literal for int() with base 10: ")
+    assert "sample-value" not in result["precursors_error"]
+
+
+def test_failure_patterns_carry_a_precursor_error_without_a_message(monkeypatch):
+    pa = PatternAnalyzer(config={"precursor_window": "1h"})
+
+    def fail(data, drop_invalid):
+        raise ValueError
+
+    monkeypatch.setattr(pa, "_coerce_timestamps", fail)
+
+    result = pa.analyze_failure_patterns(pd.DataFrame(_precursor_rows()))
+
+    assert result["precursors_error"] == ""
+
+
+@pytest.mark.parametrize("columns,metrics", [
+    (["timestamp", "cpu_usage", "failure_occurred"], ["cpu_usage"]), (["cpu_usage"], [])],
+    ids=["precursor-found", "no-failure-columns"])
+def test_failure_patterns_have_no_precursor_error_without_a_failure(columns, metrics):
+    df = pd.DataFrame(_precursor_rows())[columns]
+
+    result = PatternAnalyzer(config={"precursor_window": "1h"}).analyze_failure_patterns(df)
+
+    assert [p["metric"] for p in result["precursors"]] == metrics
+    assert "precursors_error" not in result
+
+
+def test_default_precursor_window_is_one_hour_without_a_pandas_warning():
+    times = [T0 - pd.Timedelta(minutes=90), T0 - pd.Timedelta(minutes=50), T0]
+    df = pd.DataFrame({"timestamp": times, "cpu_usage": [0.9, 0.1, 0.5], "failure_occurred": [0, 0, 1]})
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = PatternAnalyzer(config={}).identify_failure_precursors(df)
+
+    assert [(p["metric"], p["average_before_failure"]) for p in result["precursors"]] == [("cpu_usage", 0.1)]
+
+
+# One row per hour. Over the five rows the slope is 1800 per hour; r squared tells a missing middle row apart.
+TREND_HOURS = [f"2024-01-01T0{hour}:00:00" for hour in range(5)]
+TREND_VALUES = [0.0, 0.0, 0.0, 3600.0, 7200.0]
+
+
+def _trends(timestamps, values=TREND_VALUES, dtype=object):
+    pa = PatternAnalyzer(config={"performance_metrics": ["cpu_usage"], "trend_p_value_threshold": 1.0})
+    df = pd.DataFrame({"timestamp": pd.Series(timestamps, dtype=dtype), "cpu_usage": values})
+    return [(t["metric"], t["slope"], t["r_squared"]) for t in pa.analyze_performance_trends(df)["trends"]]
+
+
+def _warnings(caplog):
+    return [r.getMessage() for r in caplog.records if r.name == "PatternAnalyzer" and r.levelno == logging.WARNING]
+
+
+@pytest.mark.parametrize("timestamps", [
+    TREND_HOURS[:3] + [t.replace("T", " ") for t in TREND_HOURS[3:]],
+    [TREND_HOURS[0] + ".000000"] + TREND_HOURS[1:],
+    [TREND_HOURS[0] + "Z"] + TREND_HOURS[1:],
+    [TREND_HOURS[0] + "Z", "2024-01-01T03:00:00+02:00"] + [t + "Z" for t in TREND_HOURS[2:]],
+    ["2024-01-01"] + TREND_HOURS[1:],
+    [pd.Timestamp(TREND_HOURS[0], tz="UTC")] + [pd.Timestamp(t) for t in TREND_HOURS[1:]],
+], ids=["t-and-space", "fraction", "z-and-naive", "offsets", "date-only", "aware-and-naive-datetimes"])
+def test_performance_trends_keep_each_iso_8601_shape(timestamps, caplog):
+    with caplog.at_level(logging.WARNING, logger="PatternAnalyzer"):
+        trends = _trends(timestamps)
+
+    assert trends == [("cpu_usage", 0.5, 0.781)]
+    assert _warnings(caplog) == []
+
+
+@pytest.mark.parametrize("bad", ["not-a-time", None, pd.NaT], ids=["junk-string", "none", "nat"])
+def test_performance_trends_leave_out_a_row_without_a_valid_timestamp(bad, caplog):
+    timestamps = [TREND_HOURS[0], bad] + TREND_HOURS[2:]
+
+    with caplog.at_level(logging.WARNING, logger="PatternAnalyzer"):
+        trends = _trends(timestamps, [0.0, 1e6, 0.0, 3600.0, 7200.0])
+
+    assert trends == [("cpu_usage", 0.4857, 0.751)]  # 15300 / 8.75 per hour: the 1e6 row is not in it
+    assert _warnings(caplog) == ["Dropped 1 row(s) whose timestamp is missing or not ISO 8601."]
+
+
+@pytest.mark.parametrize("timestamps,dtype", [
+    ([1704067200 + 3600 * hour for hour in range(5)], object),
+    ([1704067200 + 3600 * hour for hour in range(5)], "int64"),
+    ([f"01/01/2024 0{hour}:00" for hour in range(5)], object),
+    ([f"Mon, 01 Jan 2024 0{hour}:00:00 GMT" for hour in range(5)], object),
+], ids=["epoch-seconds", "epoch-seconds-int64", "us-format", "rfc-2822"])
+def test_performance_trends_need_iso_8601_timestamps(timestamps, dtype, caplog):
+    with caplog.at_level(logging.WARNING, logger="PatternAnalyzer"):
+        trends = _trends(timestamps, dtype=dtype)
+
+    assert trends == []
+    assert "Dropped 5 row(s) whose timestamp is missing or not ISO 8601." in _warnings(caplog)
