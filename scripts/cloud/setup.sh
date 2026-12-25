@@ -30,8 +30,8 @@ readonly STATE=/opt/arc-cloud
 readonly VENV=/opt/arc-venv
 readonly PS_MODULES=/usr/local/share/powershell/Modules
 
-# Keep these pins equal to requirements.txt. If they drift, verify.sh installs the
-# repository's versions, which only costs time.
+# Keep these pins equal to requirements.txt. If they drift, verify.sh has to install the
+# repository's versions in every session.
 readonly PY_PINS="numpy==2.4.6 pandas==3.1.2 scikit-learn==1.9.1 scipy==1.17.1 joblib==1.6.0 jsonschema==4.23.0"
 # The dev extras in setup.py, with the same ranges.
 readonly PY_DEV="pytest>=6.0.0 pytest-cov>=2.12.0 black>=21.5b2 flake8>=3.9.0 mypy>=0.910"
@@ -77,8 +77,13 @@ download() {
 apt_install() {
   (
     flock 9
+    dpkg --configure -a >/dev/null 2>&1 # finish an install that a time limit interrupted
     apt-get install -y -qq --no-install-recommends "$@" >/dev/null 2>&1 ||
-      { apt-get update -qq && apt-get install -y -qq --no-install-recommends "$@" >/dev/null; }
+      {
+        # One unreachable third-party source must not stop the install.
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends "$@" >/dev/null
+      }
   ) 9>"$WORK/apt.lock"
 }
 
@@ -117,6 +122,7 @@ setup_pssa() {
   local target="$PS_MODULES/PSScriptAnalyzer/$PSSA_VERSION"
   [ -f "$target/PSScriptAnalyzer.psd1" ] && return 0
   download "$PSSA_URL" "$PSSA_SHA256" "$WORK/pssa.zip" || return 1
+  rm -rf "$target" # an incomplete copy; a complete one returned above
   mkdir -p "$WORK/pssa" "$(dirname "$target")" || return 1
   python3 -m zipfile -e "$WORK/pssa.zip" "$WORK/pssa" && mv "$WORK/pssa" "$target" &&
     chmod -R a+rX "$PS_MODULES"

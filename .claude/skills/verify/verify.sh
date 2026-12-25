@@ -1,5 +1,6 @@
 #!/bin/bash
 # Runs the checks that work on Linux and prints one line per check: PASS, FAIL or NOT RUN.
+# NO INPUT means there was nothing to scan. REVIEW lists changed check or setup files.
 # Exit code: 0 all passed, 1 a check failed, 3 nothing failed but a check could not run.
 #
 # Pester and the installer smoke test need Windows. CI runs them; this script never does.
@@ -41,15 +42,44 @@ skip() {
 
 wants() { [ "$want" = all ] || [ "$want" = "$1" ]; }
 
-# On a fresh cloud VM without the cached environment, install the tools first. This never
+# If the cloud VM lacks a tool this run needs, run the setup once per session. This never
 # runs on a workstation: CLAUDE_CODE_REMOTE is true only in cloud sessions.
 VENV=/opt/arc-venv
-if [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && [ "$(id -u)" -eq 0 ]; then
-  if [ ! -x "$VENV/bin/flake8" ] || ! command -v pwsh >/dev/null || ! command -v gitleaks >/dev/null; then
-    echo "== tools are missing: running scripts/cloud/setup.sh"
-    bash scripts/cloud/setup.sh
-  fi
+REPAIRED=/opt/arc-cloud/repair-attempted
+missing_tools() {
+  { wants python && [ ! -x "$VENV/bin/flake8" ]; } ||
+    { wants powershell && ! command -v pwsh >/dev/null; } ||
+    { wants secrets && ! command -v gitleaks >/dev/null; }
+}
+if [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] && [ "$(id -u)" -eq 0 ] &&
+  [ ! -e "$REPAIRED" ] && missing_tools; then
+  echo "== a tool is missing: running scripts/cloud/setup.sh"
+  bash scripts/cloud/setup.sh
+  mkdir -p "$(dirname "$REPAIRED")" && touch "$REPAIRED"
 fi
+
+# pip ships its own CA list. The system list also holds any CA the VM's proxy needs.
+if [ -z "${PIP_CERT:-}" ] && [ -r /etc/ssl/certs/ca-certificates.crt ]; then
+  export PIP_CERT=/etc/ssl/certs/ca-certificates.crt
+fi
+
+# Succeeds when every "name==version" line in requirements.txt is what is installed.
+pins_match() {
+  "$PY" - <<'EOF'
+import re, sys
+from importlib.metadata import PackageNotFoundError, version
+
+for line in open("requirements.txt", encoding="utf-8"):
+    pin = re.match(r"([A-Za-z0-9._-]+)==([^\s;#]+)", line)
+    if pin:
+        try:
+            found = version(pin[1])
+        except PackageNotFoundError:
+            found = "not installed"
+        if found != pin[2]:
+            sys.exit(f"{pin[1]}: requirements.txt has {pin[2]}, installed: {found}")
+EOF
+}
 
 PY=''
 for candidate in "$VENV/bin/python" .venv/bin/python .venv/Scripts/python.exe; do
@@ -57,25 +87,21 @@ for candidate in "$VENV/bin/python" .venv/bin/python .venv/Scripts/python.exe; d
 done
 
 if wants python; then
+  reason=''
   if [ -z "$PY" ]; then
-    skip "flake8" "no virtual environment found"
-    skip "pytest" "no virtual environment found"
+    reason="no virtual environment found"
+  elif [ "$PY" = "$VENV/bin/python" ] && ! pins_match; then
+    echo "== installing the versions in requirements.txt"
+    "$PY" -m pip install -q --disable-pip-version-check --root-user-action=ignore \
+      --only-binary=:all: -r requirements.txt && pins_match ||
+      reason="the packages in requirements.txt could not be installed"
+  fi
+  if [ -n "$reason" ]; then
+    skip "flake8" "$reason"
+    skip "pytest" "$reason"
   else
-    # Match the checkout's pins when this branch changed them (cloud VM only).
-    if [ "$PY" = "$VENV/bin/python" ]; then
-      stamp="$VENV/.requirements.sha256"
-      if ! sha256sum --check --status "$stamp" 2>/dev/null; then
-        rm -f "$stamp"
-        if "$PY" -m pip install -q --disable-pip-version-check --root-user-action=ignore -r requirements.txt; then
-          sha256sum "$ROOT/requirements.txt" "$ROOT/setup.py" >"$stamp"
-        else
-          summary+=("FAIL     install requirements.txt")
-          failed=1
-        fi
-      fi
-    fi
     check "flake8" "$PY" -m flake8 src/Python
-    check "pytest" "$PY" -m pytest tests/Python -q
+    check "pytest ($("$PY" --version))" "$PY" -m pytest tests/Python -q
   fi
 fi
 
@@ -105,17 +131,30 @@ if wants secrets; then
   elif ! git rev-parse --verify --quiet origin/main >/dev/null; then
     skip "gitleaks" "origin/main is not in this clone; run: git fetch origin main"
   else
-    check "gitleaks (commits since origin/main)" \
-      gitleaks git . --redact --no-banner --log-opts="origin/main..HEAD"
+    commits="$(git rev-list --count origin/main..HEAD)"
+    if [ "$commits" -eq 0 ]; then
+      summary+=("NO INPUT gitleaks (commits since origin/main): the branch has no commits of its own")
+    else
+      check "gitleaks (commits since origin/main: $commits)" \
+        gitleaks git . --redact --no-banner --log-opts="origin/main..HEAD"
+    fi
     check "gitleaks (uncommitted changes)" gitleaks git . --redact --no-banner --pre-commit
     check "gitleaks (staged changes)" gitleaks git . --redact --no-banner --staged
   fi
 fi
 
+# A branch can change the rules it is checked against, so name those files for the reviewer.
+if base="$(git merge-base origin/main HEAD 2>/dev/null)"; then
+  rules="$(git diff --name-only "$base" -- .github .gitleaks.toml \
+    .gitleaksignore .flake8 setup.cfg setup.py tox.ini pytest.ini pyproject.toml requirements.txt \
+    scripts/cloud .claude ':(glob)**/conftest.py' | tr '\n' ' ')"
+  [ -z "$rules" ] || summary+=("REVIEW   this branch changes check or setup files: $rules")
+fi
+
 echo
 echo "Summary for $(git rev-parse --short HEAD):"
 printf '  %s\n' "${summary[@]}"
-echo "  CI ONLY  Pester, Installer Smoke Test, Python 3.11 and 3.13"
+echo "  CI ONLY  Pester, Installer Smoke Test, the other supported Python versions"
 [ "$failed" -eq 0 ] || exit 1
 [ "$not_run" -eq 0 ] || exit 3
 exit 0

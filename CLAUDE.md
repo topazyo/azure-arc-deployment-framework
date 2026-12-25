@@ -11,20 +11,20 @@ bash .claude/skills/verify/verify.sh            # everything that works on Linux
 bash .claude/skills/verify/verify.sh python     # or: powershell, secrets
 ```
 
-It prints PASS, FAIL or NOT RUN for each check. NOT RUN is not a pass: report it. The full run takes a few minutes, so give the command a 10-minute timeout.
+It prints PASS, FAIL or NOT RUN for each check. NOT RUN is not a pass: report it. A REVIEW line means the branch changes the checks themselves: explain why. The full run takes a few minutes, so give the command a 10-minute timeout.
 
 | Check | Cloud VM | CI |
 | --- | --- | --- |
 | `flake8 src/Python` | yes | yes |
 | `pytest tests/Python` | yes, on one Python version | 3.11, 3.12 and 3.13 |
 | PSScriptAnalyzer on `src/Powershell`, Error severity | yes | yes |
-| gitleaks | this branch's commits | the pull request's commits |
+| gitleaks | this branch's commits | every push and pull request |
 | Pester, `tests/Powershell` | **no** | Windows |
 | Installer smoke test, `tests/Install` | **no** | Windows |
 
 **Do not run Pester yourself**, in a cloud session or on a workstation. Most of the suite needs Windows, and its tests load commands that change the host (see the caution in `README.md`). A PowerShell change is verified only when CI's `PowerShell Lint & Test` and `Installer Smoke Test` pass on the pushed commit.
 
-CI runs on pull requests to `main` and `develop`, not on a pushed branch alone. For a PowerShell change, push the branch, open a draft pull request and read the check runs for its last commit. A missing or skipped check is not a pass.
+The test workflow runs on pull requests to `main` and `develop`. Pushing a normal work branch does not start it. For a PowerShell change, push the branch, open a draft pull request and read the check runs for its last commit. A missing or skipped check is not a pass.
 
 ## Cloud sessions
 
@@ -36,7 +36,7 @@ CI runs on pull requests to `main` and `develop`, not on a pushed branch alone. 
 
 ## Rules for code
 
-- **CLI contract.** `src/Python/invoke_ai_engine.py` and `run_predictor.py` are called from PowerShell. Standard output is one JSON document, errors go to standard error as JSON, and the exit codes are 0, 1 and 2 only. `docs/CLI-Reference.md` is the reference.
+- **CLI contract.** `src/Python/invoke_ai_engine.py` and `run_predictor.py` are called from PowerShell. Standard output is one JSON document, errors go to standard error as JSON (except argument usage text and import tracebacks), and the exit codes are 0, 1 and 2 only. `docs/CLI-Reference.md` is the reference.
 - **Fixtures.** Do not change identifiers (`Id`, `IssueId`, `RemediationActionId`, `AppliesTo...`) or the security values in `tests/Powershell/fixtures/`. Other rules refer to them by exact string.
 - **Dependencies.** `requirements.txt` holds exact pins. A new package or a changed pin needs the owner's approval. When a pin changes, change it in `scripts/cloud/setup.sh` too.
 - **PowerShell.** Functions with side effects declare `SupportsShouldProcess` and call `$PSCmdlet.ShouldProcess()`. Secrets are `[SecureString]`, never `[string]`. `New-ArcDeployment` returns the onboarding command and never runs it.

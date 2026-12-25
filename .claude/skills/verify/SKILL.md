@@ -17,9 +17,9 @@ description: Run this repository's lint, test, analyzer and secret checks and re
 3. Act on the exit code:
    - `0`: every check that runs on Linux passed.
    - `1`: a check failed. Fix the cause and run that group again. Do not skip a test, loosen a rule or add an ignore entry.
-   - `3`: a check could not run. Read `/opt/arc-cloud/status` and the matching `/opt/arc-cloud/*.log`, run `bash scripts/cloud/setup.sh` once (cloud VM only), then try again. If it still cannot run, report it as not run.
+   - `3`: a check could not run. Read `/opt/arc-cloud/status` and the matching `/opt/arc-cloud/*.log`, run `bash scripts/cloud/setup.sh` once (cloud VM only), then try again. Do not change code to fix this. If it still cannot run, report it as not run.
 
-4. If you changed anything in `src/Powershell`, `tests/Powershell`, `install.ps1` or `uninstall.ps1`, the local result is not enough. Pester and the installer smoke test run only in CI on Windows, and only for a pull request. Once a draft pull request is open, read the results for its last commit:
+4. If you changed anything in `src/Powershell`, `tests/Powershell`, `install.ps1` or `uninstall.ps1`, the local result is not enough. Pester and the installer smoke test run only in CI on Windows, and a normal work branch needs a pull request to start them. Once a draft pull request is open, read the results for its last commit:
 
    ```bash
    gh api "repos/topazyo/azure-arc-deployment-framework/commits/$(git rev-parse HEAD)/check-runs" \
@@ -28,4 +28,4 @@ description: Run this repository's lint, test, analyzer and secret checks and re
 
    Do not run `Invoke-Pester` yourself.
 
-5. In your report, copy the summary lines from the script and list the CI checks that are still pending. Never describe NOT RUN or pending as passed.
+5. In your report, copy the summary lines from the script and list the CI checks that are still pending. Never describe NOT RUN, NO INPUT or pending as passed. If there is a REVIEW line, say why the branch changes those files.
