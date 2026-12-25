@@ -26,7 +26,7 @@ Changing one of these needs the owner's approval and a test that fails without i
 
 | Control | Where |
 | --- | --- |
-| The model directory is checked before the engine starts. On Windows: owner, write access, reparse points and network paths, for the directory, its parent and each `*.pkl` file. On Linux and macOS: owner and group or world write access, and a model file must not be a symbolic link. A refusal or a missing helper stops the run. | Windows: `src/Powershell/utils/Test-ModelDirectoryTrust.ps1`, called by the scripts in `src/Powershell/AI`. Linux and macOS: `src/Python/predictive/predictor.py` |
+| The model directory is checked before a model file is loaded. On Windows: owner, write access, reparse points and network paths, for the directory, its parent and each `*.pkl` file. On Linux and macOS: owner and group or world write access, and a model file must not be a symbolic link. A refusal or a missing helper stops the run. | Windows: `src/Powershell/utils/Test-ModelDirectoryTrust.ps1`, called by the scripts in `src/Powershell/AI`. Linux and macOS: `src/Python/predictive/predictor.py` |
 | Arguments for the Python process are quoted by one helper. | `ConvertTo-NativeArgumentString`, used by both scripts in `src/Powershell/AI` that start the engine |
 | The onboarding command is returned, never run. The secret stays a `SecureString`, and the command holds a placeholder. | `src/Powershell/core/New-ArcDeployment.ps1` |
 | A remediation action runs only if the allowlist names it, with the listed arguments. `Script` and `Function` actions are refused. | `src/Powershell/remediation/Start-RemediationAction.ps1` |
