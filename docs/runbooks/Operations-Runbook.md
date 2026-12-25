@@ -208,7 +208,7 @@ Recommended validation order:
 
 ### CI gate expectations
 
-CI defines its gates in `.github/workflows/ci.yml` (flake8 and pytest in the Python job, PSScriptAnalyzer and Pester in the PowerShell job, and the installer smoke test) and in `.github/workflows/security.yml` (the gitleaks secret scan). Local hooks are advisory until the remaining pre-commit debt items are fixed.
+CI defines its gates in `.github/workflows/ci.yml` (flake8 and pytest in the Python job, PSScriptAnalyzer and Pester in the PowerShell job, and the installer smoke test) and in `.github/workflows/security.yml` (the gitleaks secret scan). Local hooks are advisory: `git commit --no-verify` skips them, and they do not run the Pester suite.
 
 ### Fresh-shell local verification recipe
 

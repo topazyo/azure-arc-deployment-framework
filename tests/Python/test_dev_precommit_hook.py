@@ -14,11 +14,12 @@ def _setup_script() -> str:
     return (REPO_ROOT / "scripts" / "Initialize-DevEnvironment.ps1").read_text(encoding="utf-8")
 
 
-def _hook_text() -> str:
-    """Return the body of the here-string written to .git/hooks/pre-commit.ps1."""
-    bodies = re.findall(r"@'\n(.*?)\n'@ \| Set-Content \$preCommitPowerShellPath\b", _setup_script(), re.DOTALL)
-    assert len(bodies) == 1
-    return bodies[0]
+def _hook_text(variable: str = "preCommitPowerShellPath") -> str:
+    """Return the body of the here-string written to $variable, by default the pre-commit.ps1 file."""
+    bodies = re.findall(r"@'\n((?:(?!'@).*\n)*)'@ \| Set-Content \$(\w+)", _setup_script())
+    found = [body for body, name in bodies if name == variable]
+    assert len(found) == 1
+    return found[0]
 
 
 def _analyzer_arguments(text: str) -> list[str]:
@@ -41,4 +42,15 @@ def test_hook_throws_when_the_analyzer_returns_findings() -> None:
 
 
 def test_setup_script_does_not_run_the_pester_suite() -> None:
-    assert "Invoke-Pester" not in _setup_script()
+    assert "invoke-pester" not in _setup_script().lower()
+
+
+def test_shell_hook_starts_the_script_next_to_it() -> None:
+    hook = _hook_text("preCommitPath")
+    assert ".git/hooks" not in hook
+    assert hook.splitlines()[-1] == 'pwsh -NoProfile -File "$(dirname "$0")/pre-commit.ps1" -RepositoryRoot "$repo_root"'
+
+
+def test_hook_runs_both_python_tools_with_the_python_it_selected() -> None:
+    calls = re.findall(r"^(.+) -m (\w+)", _hook_text(), re.MULTILINE)
+    assert calls == [("& $python", "pytest"), ("& $python", "flake8")]

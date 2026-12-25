@@ -218,9 +218,34 @@ function Initialize-GitHooks {
     try {
         Write-Information "Initializing Git hooks..."
         
-        $hooksDir = Join-Path $WorkingDirectory ".git\hooks"
+        if ($env:GIT_DIR -or $env:GIT_COMMON_DIR) {
+            throw "GIT_DIR or GIT_COMMON_DIR is set, so Git may answer for another repository than '$WorkingDirectory'. No hook was written."
+        }
+        $customHooksPath = git -C $WorkingDirectory config --get core.hooksPath
+        if ($LASTEXITCODE -eq 0) {
+            throw "Git's core.hooksPath setting ('$customHooksPath') replaces this repository's hooks folder. No hook was written."
+        }
+
+        # In a linked worktree .git is a file, and the hooks folder is the main checkout's. Git prints paths in UTF-8.
+        $consoleEncoding = [Console]::OutputEncoding
+        try {
+            [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
+            $prefix, $hooksDir = git -C $WorkingDirectory rev-parse --show-prefix --git-path hooks
+        }
+        finally {
+            [Console]::OutputEncoding = $consoleEncoding
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw "git rev-parse failed with exit code $LASTEXITCODE. No hook was written."
+        }
+        if ($prefix) {
+            throw "'$WorkingDirectory' is not the root of its Git repository. No hook was written."
+        }
+        if (-not [System.IO.Path]::IsPathRooted($hooksDir)) {
+            $hooksDir = Join-Path $WorkingDirectory $hooksDir
+        }
         if (-not (Test-Path $hooksDir)) {
-            New-Item -Path $hooksDir -ItemType Directory -Force | Out-Null
+            New-Item -Path $hooksDir -ItemType Directory -Force -ErrorAction Stop | Out-Null
         }
 
         # Create pre-commit hook
@@ -237,9 +262,20 @@ $ErrorActionPreference = 'Stop'
 $resolvedRoot = (Resolve-Path -Path $RepositoryRoot).Path
 Set-Location $resolvedRoot
 
+# README.md, Quickstart step 2 creates venv and does not activate it. $PSScriptRoot is the main checkout's .git/hooks.
+$venvPython = if (-not $env:VIRTUAL_ENV) {
+    foreach ($root in $resolvedRoot, "$PSScriptRoot/../..") {
+        foreach ($name in 'Scripts/python.exe', 'bin/python') {
+            Resolve-Path -LiteralPath "$root/venv/$name" -ErrorAction Ignore
+        }
+    }
+}
+$python = if ($venvPython) { @($venvPython)[0].Path } else { (Get-Command python).Source }
+Write-Host "Using Python: $python"
+
 # The Pester suite is left to CI: it can change the host it runs on (README.md, Quickstart step 3).
 Write-Host 'Running Python tests...'
-python -m pytest tests/Python
+& $python -m pytest tests/Python
 if ($LASTEXITCODE -ne 0) {
     throw "Python tests failed with exit code $LASTEXITCODE"
 }
@@ -252,11 +288,11 @@ if ($findings) {
 }
 
 Write-Host 'Running Python linting...'
-python -m flake8 src/Python
+& $python -m flake8 src/Python
 if ($LASTEXITCODE -ne 0) {
     throw "Python linting failed with exit code $LASTEXITCODE"
 }
-'@ | Set-Content $preCommitPowerShellPath -Encoding UTF8
+'@ | Set-Content $preCommitPowerShellPath -Encoding UTF8 -ErrorAction Stop
 
         @'
 #!/bin/sh
@@ -267,8 +303,8 @@ if [ -z "${repo_root:-}" ]; then
     repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 fi
 
-pwsh -NoProfile -File "$repo_root/.git/hooks/pre-commit.ps1" -RepositoryRoot "$repo_root"
-'@ | Set-Content $preCommitPath -Encoding UTF8
+pwsh -NoProfile -File "$(dirname "$0")/pre-commit.ps1" -RepositoryRoot "$repo_root"
+'@ | Set-Content $preCommitPath -Encoding UTF8 -ErrorAction Stop
 
         # Make hook executable
         if ($IsLinux -or $IsMacOS) {
