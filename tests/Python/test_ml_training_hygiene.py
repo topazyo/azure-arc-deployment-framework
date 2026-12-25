@@ -1,8 +1,10 @@
-"""Training hygiene (PR-83: AR-97, AR-101, AR-103).
+"""Training hygiene (PR-83: AR-97, AR-101, AR-103; PR-136).
 
 ArcModelTrainer reports the configured models it did not train and keeps each target with its row. FeatureEngineer.transform
-applies a finished fit to other data, and nothing fits a scaler or an encoder again without an error.
+applies a finished fit to other data, and nothing fits a scaler or an encoder again without an error. A failed
+retrain keeps the earlier model together with its scaler.
 """
+import contextlib
 import copy
 import json
 import logging
@@ -10,12 +12,14 @@ import os
 import subprocess
 import sys
 
+import joblib
 import numpy as np
 import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 from sklearn.exceptions import NotFittedError
 
+from Python.predictive import model_trainer
 from Python.predictive.feature_engineering import FeatureEngineer
 from Python.predictive.model_trainer import ArcModelTrainer
 
@@ -364,3 +368,255 @@ def test_original_columns_keep_configured_order(seed):
     assert run.returncode == 0, run.stderr
     columns = json.loads(run.stdout.splitlines()[-1])
     assert columns[:3] == ['disk', 'mem', 'cpu']
+
+
+# State after a failed or repeated call (PR-136).
+
+TRAINED_FEATURES = {'required_features': ['cpu', 'mem'], 'missing_strategy': 'mean', 'target_column': 'bad'}
+
+
+def _trainer():
+    return ArcModelTrainer({
+        'features': {kind: dict(TRAINED_FEATURES) for kind in MODEL_TYPES},
+        'models': {'health_prediction': {'random_forest_params': {'n_estimators': 3}},
+                   'failure_prediction': {'n_estimators': 3}, 'anomaly_detection': {'n_estimators': 3}}})
+
+
+def _training_rows(seed=3):
+    rng = np.random.default_rng(seed)
+    return pd.DataFrame({'cpu': rng.uniform(0, 100, 40), 'mem': rng.uniform(0, 100, 40), 'bad': [0, 1] * 20})
+
+
+def _train(trainer, kind, data):
+    getattr(trainer, f'train_{kind}_model')(data)
+
+
+def _stored(trainer, kind):
+    return [store.get(kind) for store in (trainer.models, trainer.scalers, trainer.feature_importance)]
+
+
+def _fail(*args, **kwargs):
+    raise RuntimeError('planted')
+
+
+def _spoil_parameter(trainer, kind, monkeypatch):
+    section = trainer.config['models'][kind]
+    section.get('random_forest_params', section)['n_estimators'] = -1
+
+
+def _spoil_report(trainer, kind, monkeypatch):
+    monkeypatch.setattr(model_trainer, 'classification_report', _fail)
+    monkeypatch.setattr(model_trainer.IsolationForest, 'score_samples', _fail)
+
+
+# What goes wrong: the data, a change to the trainer, the error (None: the call returns)
+FAILURES = {
+    'one-class': (lambda data: data.assign(bad=0), None, None),
+    'no-target-column': (lambda data: data.drop(columns='bad'), None, ValueError),
+    'split-raises': (lambda data: data.assign(bad=[1] + [0] * 39), None, ValueError),
+    'fit-raises': (None, _spoil_parameter, ValueError),
+    'report-raises': (None, _spoil_report, RuntimeError),
+}
+FAILED_TRAININGS = [(kind, name) for kind in MODEL_TYPES for name in FAILURES
+                    if kind != 'anomaly_detection' or name in ('fit-raises', 'report-raises')]
+
+
+@pytest.mark.parametrize('retrain', [True, False], ids=['retrain', 'first-call'])
+@pytest.mark.parametrize('kind, failure', FAILED_TRAININGS)
+def test_training_that_stores_no_new_model_changes_nothing(kind, failure, retrain, monkeypatch):
+    trainer = _trainer()
+    if retrain:
+        _train(trainer, kind, _training_rows())
+    before = _stored(trainer, kind)
+    assert [value is not None for value in before] == [retrain] * 3
+
+    change_data, change_trainer, error = FAILURES[failure]
+    data = _training_rows(seed=4)
+    if change_data:
+        data = change_data(data)
+    if change_trainer:
+        change_trainer(trainer, kind, monkeypatch)
+    with pytest.raises(error) if error else contextlib.nullcontext():
+        _train(trainer, kind, data)
+
+    assert all(after is value for after, value in zip(_stored(trainer, kind), before))
+    if not retrain:
+        assert not (trainer.models or trainer.scalers or trainer.feature_importance)
+
+
+def test_save_models_after_a_failed_retrain_saves_the_scaler_of_the_model(tmp_path):
+    trainer, first = _trainer(), _training_rows()
+    _train(trainer, 'health_prediction', first)
+    _train(trainer, 'health_prediction', first.assign(cpu=first['cpu'] * 100 + 500, bad=0))
+    trainer.save_models(str(tmp_path))
+    scaler = joblib.load(tmp_path / 'health_prediction_scaler.pkl')
+    np.testing.assert_allclose(scaler.mean_, first[['cpu', 'mem']].mean())
+
+
+@pytest.mark.parametrize('kind', MODEL_TYPES)
+def test_a_successful_retrain_replaces_model_scaler_and_importance(kind):
+    trainer = _trainer()
+    _train(trainer, kind, _training_rows())
+    before, other = _stored(trainer, kind), _training_rows(seed=4)
+    _train(trainer, kind, other)
+    after = _stored(trainer, kind)
+    assert all(new is not None and new is not old for new, old in zip(after, before))
+    np.testing.assert_allclose(after[1].mean_, other[['cpu', 'mem']].mean())
+
+
+def test_prepare_data_alone_stores_its_scaler():
+    trainer, data = _trainer(), _training_rows()
+    trainer.prepare_data(data, 'health_prediction')
+    np.testing.assert_allclose(trainer.scalers['health_prediction'].mean_, data[['cpu', 'mem']].mean())
+
+
+def test_prepare_data_that_raises_stores_no_scaler():
+    trainer = _trainer()
+    with pytest.raises(ValueError, match='Target column'):
+        trainer.prepare_data(_training_rows().drop(columns='bad'), 'health_prediction')
+    assert not trainer.scalers
+
+
+def test_dropna_logs_the_number_of_rows(caplog):
+    data = _training_rows()
+    data.loc[[1, 2], 'cpu'] = np.nan
+    data.loc[1, 'mem'] = np.nan
+    trainer = _trainer()
+    trainer.config['features']['health_prediction']['missing_strategy'] = 'dropna'
+    with caplog.at_level(logging.INFO, logger='ArcModelTrainer'):
+        trainer.prepare_data(data, 'health_prediction')
+    (line,) = [r.getMessage() for r in caplog.records if 'Dropped rows' in r.getMessage()]
+    assert line.endswith('Original rows: 40, After drop: 38')
+
+
+SELECT_CONFIG = {'original_numerical_features': [f'f{i}' for i in range(6)], 'statistical_feature_columns': ['f0'],
+                 'interaction_feature_columns': ['f0'], 'rolling_window_sizes': [3], 'lags': [1], 'k_best_features': 1}
+
+
+def _two_targets(first='t1', second='t2', source=0):
+    """The first target follows column f<source>, the second one f5."""
+    rng = np.random.default_rng(8)
+    data = pd.DataFrame(rng.uniform(0, 1, (60, 6)), columns=[f'f{i}' for i in range(6)])
+    data[first] = (data[f'f{source}'] > 0.5).astype(int)
+    data[second] = (data['f5'] > 0.5).astype(int)
+    return data
+
+
+def _select(engineer, data, target, labels=('t1', 't2')):
+    return list(engineer.engineer_features(data, target=target, exclude_columns=labels)[0].columns)
+
+
+@pytest.mark.parametrize('labels', [('t1', 't2'), (1, '1')], ids=['text-names', 'same-text-form'])
+def test_each_target_gets_its_own_selection(labels):
+    data, engineer = _two_targets(*labels), FeatureEngineer(SELECT_CONFIG)
+    assert _select(engineer, data, labels[0], labels) == ['f0']
+    assert _select(engineer, data, labels[1], labels) == ['f5']
+    assert _select(engineer, data, labels[0], labels) == ['f0']
+
+
+def test_the_selection_of_a_target_is_reused():
+    engineer = FeatureEngineer(SELECT_CONFIG)
+    assert _select(engineer, _two_targets(), 't1') == ['f0']
+    assert _select(FeatureEngineer(SELECT_CONFIG), _two_targets(source=3), 't1') == ['f3']
+    assert _select(engineer, _two_targets(source=3), 't1') == ['f0']
+
+
+def test_a_numpy_column_label_is_the_same_target():
+    """A frame gives the column 1 the name np.int64(1) when all its labels are integers, else 1."""
+    data, engineer = _two_targets(), FeatureEngineer(SELECT_CONFIG)
+    features = data.drop(columns=['t1', 't2'])
+    first = engineer._select_features(features, data['t1'].rename(np.int64(1)))
+    again = engineer._select_features(features, data['t2'].rename(1))
+    assert list(first.columns) == list(again.columns) == ['f0']
+
+
+def test_a_failed_first_call_leaves_no_selection(monkeypatch):
+    engineer = FeatureEngineer(SELECT_CONFIG)
+    with monkeypatch.context() as patch:
+        patch.setattr(engineer, '_create_feature_metadata', _fail)
+        with pytest.raises(RuntimeError):
+            _select(engineer, _two_targets(), 't1')
+    assert _select(engineer, _two_targets(source=3), 't1') == ['f3']
+
+
+@pytest.mark.parametrize('gaps', [[], [0, 7]], ids=['every-target', 'target-gaps'])
+def test_repeated_index_labels_with_a_target(gaps):
+    config = {**CONFIG, 'k_best_features': 4}
+    data = _frame().astype({'label': float})
+    data.loc[gaps, 'label'] = np.nan
+    expected, _ = FeatureEngineer(config).engineer_features(data, target='label')
+    assert expected.index.tolist() == [i for i in range(60) if i not in gaps]
+    labels = [i // 2 for i in range(60)]
+    features, _ = FeatureEngineer(config).engineer_features(data.set_index(pd.Index(labels)), target='label')
+    assert features.shape[1] == 4
+    assert features.index.tolist() == [labels[i] for i in range(60) if i not in gaps]
+    assert_frame_equal(features.reset_index(drop=True), expected.reset_index(drop=True))
+
+
+def _category(values, categories=None, ordered=False):
+    return pd.Series(pd.Categorical(values, categories=categories, ordered=ordered))
+
+
+def _region_run(strategy, region, fit=None, method='engineer_features'):
+    """The features of _frame() with region, after a fit on another region when one is given."""
+    engineer = FeatureEngineer({**CONFIG, 'categorical_nan_fill_strategy': strategy})
+    if fit is not None:
+        engineer.engineer_features(_frame().assign(region=fit))
+    data = _frame().assign(region=region)
+    before = data.copy(deep=True)
+    result = getattr(engineer, method)(data)
+    assert_frame_equal(data, before)
+    return result[0] if method == 'engineer_features' else result
+
+
+@pytest.mark.parametrize('strategy, region', [
+    ('unknown', _category(['x', None] * 30)), ('other', _category(['x', None] * 30)),
+    ('unknown', _category(['x', None] * 30, ordered=True)),
+    ('mode', _category([None] * 60, ['x', 'y'])), ('mode', _category([None] * 60)),
+    ('mode', _category(['x', None, 'x'] * 20)), ('x', _category(['x', None] * 30))],
+    ids=['unknown', 'constant', 'ordered', 'mode-no-value', 'mode-no-category', 'mode', 'constant-is-a-category'])
+def test_category_column_is_filled_like_a_text_column(strategy, region):
+    assert_frame_equal(_region_run(strategy, region), _region_run(strategy, region.astype(object)))
+
+
+@pytest.mark.parametrize('method', ['engineer_features', 'transform'])
+@pytest.mark.parametrize('strategy', ['mode', 'unknown'])
+def test_category_column_without_the_fitted_fill_value(strategy, method):
+    fit, region = pd.Series(['x', 'x', 'y'] * 20), _category(['y', None] * 30)
+    features = _region_run(strategy, region, fit, method)
+    assert_frame_equal(features, _region_run(strategy, region.astype(object), fit, method))
+
+
+@pytest.mark.parametrize('method', ['engineer_features', 'transform'])
+@pytest.mark.parametrize('values', [[1, None], [True, None]], ids=['numbers', 'booleans'])
+def test_category_column_of_numbers_is_not_filled_with_text(values, method):
+    """An encoder fitted on text would encode it as zeros, without an error."""
+    with pytest.raises(TypeError):
+        _region_run('unknown', _category(values * 30), pd.Series(['x', 'y'] * 30), method)
+
+
+def test_text_category_column_is_not_filled_with_a_number():
+    with pytest.raises(TypeError):
+        _region_run('mode', _category(['x', None] * 30), _category([1, None, 1] * 20), 'transform')
+
+
+def test_category_column_without_a_nan_keeps_its_categories():
+    region = _category(['x', 'y'] * 30)
+    filled = FeatureEngineer(CONFIG)._handle_missing_values(pd.DataFrame({'region': region}))
+    pd.testing.assert_series_equal(filled['region'], region, check_names=False)
+
+
+def test_unfilled_nans_survive_a_failed_selection():
+    """An unsupported strategy fills nothing, and a column of NaNs makes the selection fail."""
+    data = _frame().assign(disk=np.nan)
+    engineer = FeatureEngineer({**CONFIG, 'numerical_nan_fill_strategy': 'unsupported'})
+    features, _ = engineer.engineer_features(data, target='label')
+    assert features['mem_lag_1'].isna().tolist() == [True] + [False] * 59
+    assert_frame_equal(engineer.transform(data), features)
+
+
+def test_selection_works_with_a_nan_that_was_not_filled():
+    """The selection fills its own copy with means; mem_lag_1 has no value in the first row."""
+    engineer = FeatureEngineer({**CONFIG, 'numerical_nan_fill_strategy': 'unsupported', 'k_best_features': 4})
+    features, _ = engineer.engineer_features(_frame(), target='label')
+    assert features.shape[1] == 4
