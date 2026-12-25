@@ -18,7 +18,7 @@ class FeatureEngineer:
         self.config = config
         self.scalers: Dict[str, StandardScaler] = {}
         self.encoders: Dict[str, OneHotEncoder] = {}
-        self.feature_selectors: Dict[str, SelectKBest] = {}
+        self.feature_selectors: Dict[Tuple[Any, ...], SelectKBest] = {}
         # What transform repeats; None until an engineer_features call has succeeded
         self._fitted: Optional[Dict[str, Any]] = None
         self._fill_values: Dict[str, Any] = {}
@@ -55,9 +55,9 @@ class FeatureEngineer:
         built from them, even when the configuration lists them. Name in exclude_columns each
         other outcome the data holds, for example the target of another model.
 
-        The first call that succeeds fits the scaler and the encoders, and later calls reuse them. A
-        later call whose columns differ from the fitted ones raises ValueError: use a new
-        FeatureEngineer for other columns.
+        The first call that succeeds fits the scaler and the encoders, and later calls reuse them. The
+        feature selection is fitted once per target. A later call whose columns differ from the
+        fitted ones raises ValueError: use a new FeatureEngineer for other columns.
         """
         self._check_input(data)
         if target is not None and target not in data.columns:
@@ -71,6 +71,7 @@ class FeatureEngineer:
                 # An earlier call that failed part way must not count as a fit
                 self.scalers.clear()
                 self.encoders.clear()
+                self.feature_selectors.clear()
 
             # The feature steps read source; only feature selection reads the target
             source = self._drop_label_columns(data, target, exclude_columns)
@@ -152,7 +153,9 @@ class FeatureEngineer:
         self._check_input(data)
 
         source = data.drop(columns=self._fitted['labels'], errors='ignore')
-        features = self._build_features(source).fillna(self._fitted['fill_values'])
+        features = self._build_features(source)
+        self._add_fill_categories(features, self._fitted['fill_values'])
+        features = features.fillna(self._fitted['fill_values'])
         self._check_fitted_columns(self._columns_by_kind(features))
         encoded_df = self._encode_categorical_features(self._scale_features(features))
         return encoded_df[self._fitted['output']]
@@ -166,6 +169,22 @@ class FeatureEngineer:
             raise TypeError("Input data must be a pandas DataFrame")
         if data.empty:
             raise ValueError("Input data is empty")
+
+    @staticmethod
+    def _add_fill_categories(features: pd.DataFrame, fill_values: Dict[str, Any]) -> None:
+        """Add each fill value to the categories of its column in features, where filling needs it.
+
+        pandas refuses to fill a NaN of a category column with a value outside its categories. The
+        value is added only when it and every category are text. Otherwise the fill still raises: an
+        encoder fitted on text would encode a column of numbers as zeros, without an error.
+        """
+        for name, value in fill_values.items():
+            if name not in features or not isinstance(features[name].dtype, pd.CategoricalDtype):
+                continue
+            categories = features[name].cat.categories
+            if (features[name].isna().any() and value not in categories
+                    and all(isinstance(item, str) for item in [value, *categories])):
+                features[name] = features[name].cat.add_categories([value])
 
     @staticmethod
     def _columns_by_kind(features: pd.DataFrame) -> Dict[str, List[str]]:
@@ -511,6 +530,7 @@ class FeatureEngineer:
                         self.logger.debug(
                             f"Filled NaNs in categorical column '{col}' with mode: {mode_val[0]}.")
                     else:  # Series might be all NaN
+                        self._add_fill_categories(df_processed, {col: 'unknown'})
                         df_processed[col] = df_processed[col].fillna(
                             'unknown')  # Fallback for all-NaN series
                         self.logger.debug(
@@ -522,6 +542,7 @@ class FeatureEngineer:
                     else self.categorical_nan_fill_strategy
                 )
                 fill_values.update(dict.fromkeys(cat_cols, fill_val_cat))
+                self._add_fill_categories(df_processed, dict.fromkeys(cat_cols, fill_val_cat))
                 df_processed[cat_cols] = df_processed[cat_cols].fillna(
                     fill_val_cat)
                 self.logger.debug(
@@ -649,7 +670,7 @@ class FeatureEngineer:
                                    features_df: pd.DataFrame,
                                    target_series: pd.Series) -> Tuple[pd.DataFrame,
                                                                       pd.Series]:
-        """Aligns features and target by dropping rows where target is NaN, and ensures indices match."""
+        """Drop the rows without a target from both, by position: an index label can repeat."""
         self.logger.debug(
             f"Aligning target and features. Initial shapes: Features {features_df.shape}, "
             f"Target {target_series.shape}"
@@ -662,24 +683,12 @@ class FeatureEngineer:
                 target_series, name=getattr(
                     target_series, 'name', 'target'))
 
-        # Drop rows where target is NaN
-        valid_target_indices = target_series.notna()
-        target_clean = target_series[valid_target_indices]
-
-        # Align features_df to the cleaned target's index
-        # This ensures that if target had NaNs, corresponding rows in
-        # features_df are also dropped.
-        features_aligned = features_df.loc[target_clean.index]
+        has_target = target_series.notna().to_numpy()
+        target_clean = target_series[has_target]
+        features_aligned = features_df[has_target]
 
         self.logger.debug(
             f"Aligned shapes: Features {features_aligned.shape}, Target {target_clean.shape}")
-        if len(features_aligned) != len(target_clean):
-            # This should not happen if reindex/loc works correctly
-            self.logger.error(
-                "Mismatch in length after aligning target and features. This indicates an issue.")
-            # Fallback or raise error
-            raise ValueError(
-                "Alignment of features and target resulted in mismatched lengths.")
 
         return features_aligned, target_clean
 
@@ -734,13 +743,14 @@ class FeatureEngineer:
             # Replace inf/-inf with NaN, then fill NaNs. This should ideally be done before scaling/encoding.
             # However, SelectKBest is sensitive. Assuming _handle_missing_values took care of NaNs.
             # Checking for Infs which might arise from ratios.
-            numeric_features = numeric_features.replace(
+            # selector_input is only for the fit: the fallbacks below return numeric_features as it came in.
+            selector_input = numeric_features.replace(
                 [np.inf, -np.inf], np.nan)
-            if numeric_features.isnull().sum().sum() > 0:
+            if selector_input.isnull().sum().sum() > 0:
                 self.logger.warning(
                     "NaNs found in numeric features before SelectKBest. Filling with mean for selection.")
-                numeric_features = numeric_features.fillna(
-                    numeric_features.mean())
+                selector_input = selector_input.fillna(
+                    selector_input.mean())
 
             if numeric_features.empty:
                 self.logger.warning(
@@ -765,7 +775,7 @@ class FeatureEngineer:
                     "k_actual_for_selector is 0. SelectKBest might fail. Returning original numeric features.")
                 return numeric_features  # Or features, depending on desired fallback
 
-            selector_key = f"selector_k{k_actual_for_selector}_{self.feature_selection_score_func_name}"
+            selector_key = (k_actual_for_selector, self.feature_selection_score_func_name, target.name)
 
             current_selector: SelectKBest
             if selector_key not in self.feature_selectors:
@@ -776,7 +786,7 @@ class FeatureEngineer:
                 current_selector = SelectKBest(
                     score_func=score_func, k=k_actual_for_selector)
                 try:
-                    current_selector.fit(numeric_features, target)
+                    current_selector.fit(selector_input, target)
                     self.feature_selectors[selector_key] = current_selector
                 except Exception as e_fit:
                     self.logger.error(

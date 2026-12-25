@@ -40,6 +40,17 @@ class ArcModelTrainer:
         Raises:
             ValueError for invalid inputs or missing required config/data.
         """
+        scaled_features, target, feature_names, scaler = self._fit_data(data, model_type)
+        self.scalers[model_type] = scaler
+        return scaled_features, target, feature_names
+
+    def _fit_data(self,
+                  data: pd.DataFrame,
+                  model_type: str) -> Tuple[np.ndarray,
+                                            Optional[pd.Series],
+                                            List[str],
+                                            StandardScaler]:
+        """Return what prepare_data returns, plus the fitted scaler, which is not stored here."""
         if data is None:
             raise ValueError("data must not be None")
         if not isinstance(data, pd.DataFrame):
@@ -81,7 +92,6 @@ class ArcModelTrainer:
             # Create scaler for this model type
             scaler = StandardScaler()
             scaled_features = scaler.fit_transform(features_df)
-            self.scalers[model_type] = scaler
 
             # Prepare target variable if not anomaly detection
             if model_type != 'anomaly_detection':
@@ -89,9 +99,9 @@ class ArcModelTrainer:
                     raise ValueError(
                         f"Target column '{feature_config['target_column']}' for {model_type} not found in data")
                 target = data[feature_config['target_column']].iloc[features_df.index]
-                return scaled_features, target, actual_features_to_use
+                return scaled_features, target, actual_features_to_use, scaler
 
-            return scaled_features, None, actual_features_to_use
+            return scaled_features, None, actual_features_to_use, scaler
 
         except Exception as e:
             self.logger.error(
@@ -107,6 +117,7 @@ class ArcModelTrainer:
         self.logger.info(
             f"Handling missing values for {model_type} using strategy: {strategy}")
         original_nan_counts = df.isnull().sum().sum()
+        original_rows = len(df)
 
         if df.empty:
             self.logger.warning(
@@ -137,7 +148,7 @@ class ArcModelTrainer:
         elif strategy == 'dropna':  # Not generally recommended for feature sets unless handled carefully
             df = df.dropna()
             self.logger.info(
-                f"Dropped rows with NaNs for {model_type}. Original rows: {original_nan_counts}, After drop: {len(df)}")
+                f"Dropped rows with NaNs for {model_type}. Original rows: {original_rows}, After drop: {len(df)}")
         else:
             self.logger.warning(
                 f"Unknown missing value strategy '{strategy}' for {model_type}. Not handling NaNs.")
@@ -150,6 +161,21 @@ class ArcModelTrainer:
             f"Remaining NaNs: {nan_counts_after}"
         )
         return df
+
+    def _store_model(
+            self,
+            model_type: str,
+            model: Any,
+            scaler: StandardScaler,
+            feature_importance: Dict[str, Any]) -> None:
+        """Store the three results of one training call together.
+
+        This is the last step that changes the trainer, so a call that raises or stops early leaves
+        the earlier model with its own scaler.
+        """
+        self.models[model_type] = model
+        self.scalers[model_type] = scaler
+        self.feature_importance[model_type] = feature_importance
 
     def train_health_prediction_model(self, data: pd.DataFrame) -> None:
         """Trains the health prediction model using configured algorithm."""
@@ -173,7 +199,7 @@ class ArcModelTrainer:
             model_algorithm = model_type_config.get(
                 'algorithm', 'RandomForestClassifier')  # Default to RF
 
-            X_scaled, y, feature_names = self.prepare_data(data, model_type)
+            X_scaled, y, feature_names, scaler = self._fit_data(data, model_type)
             if len(np.unique(y)) < 2:
                 self.logger.error(
                     (
@@ -231,9 +257,8 @@ class ArcModelTrainer:
                 model_algorithm = 'RandomForestClassifier'  # Update to actual used algorithm
 
             model.fit(X_train, y_train)
-            self.models[model_type] = model
 
-            self.feature_importance[model_type] = {
+            feature_importance = {
                 'names': feature_names,
                 'importances': model.feature_importances_.tolist() if hasattr(model, 'feature_importances_') else None,
                 'algorithm': model_algorithm  # Store the algorithm used
@@ -244,6 +269,7 @@ class ArcModelTrainer:
                 f"{model_type} Model Performance:\n{classification_report(y_test, y_pred)}")
             self.logger.info(
                 f"{model_type} Confusion Matrix:\n{confusion_matrix(y_test, y_pred)}")
+            self._store_model(model_type, model, scaler, feature_importance)
             self.logger.info(
                 f"{model_type} model training completed successfully.")
 
@@ -264,7 +290,7 @@ class ArcModelTrainer:
             model_params = self.config.get('models', {}).get(model_type, {})
             random_state = self.config.get('random_state', 42)
 
-            X_scaled, _, feature_names = self.prepare_data(data, model_type)
+            X_scaled, _, feature_names, scaler = self._fit_data(data, model_type)
             if X_scaled.shape[0] == 0:
                 self.logger.error(
                     f"No data available for training {model_type} after preparation. Skipping.")
@@ -278,9 +304,8 @@ class ArcModelTrainer:
             )
 
             model.fit(X_scaled)
-            self.models[model_type] = model
 
-            self.feature_importance[model_type] = {
+            feature_importance = {
                 'names': feature_names,
                 'importances': None}  # IF doesn't have direct feature_importances_
 
@@ -289,6 +314,7 @@ class ArcModelTrainer:
                 f"{model_type} Model trained. Anomaly scores range: {scores.min():.2f} to {scores.max():.2f} "
                 f"(lower is more anomalous)."
             )
+            self._store_model(model_type, model, scaler, feature_importance)
             self.logger.info(
                 f"{model_type} model training completed successfully.")
 
@@ -311,7 +337,7 @@ class ArcModelTrainer:
             test_split_ratio = self.config.get('test_split_ratio', 0.2)
             random_state = self.config.get('random_state', 42)
 
-            X_scaled, y, feature_names = self.prepare_data(data, model_type)
+            X_scaled, y, feature_names, scaler = self._fit_data(data, model_type)
             if len(np.unique(y)) < 2:
                 self.logger.error(
                     (
@@ -336,9 +362,8 @@ class ArcModelTrainer:
             )
 
             model.fit(X_train, y_train)
-            self.models[model_type] = model
 
-            self.feature_importance[model_type] = {
+            feature_importance = {
                 'names': feature_names,
                 'importances': model.feature_importances_.tolist() if hasattr(
                     model,
@@ -349,6 +374,7 @@ class ArcModelTrainer:
                 f"{model_type} Model Performance:\n{classification_report(y_test, y_pred)}")
             self.logger.info(
                 f"{model_type} Confusion Matrix:\n{confusion_matrix(y_test, y_pred)}")
+            self._store_model(model_type, model, scaler, feature_importance)
             self.logger.info(
                 f"{model_type} model training completed successfully.")
 
