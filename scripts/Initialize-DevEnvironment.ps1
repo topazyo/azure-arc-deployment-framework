@@ -7,6 +7,8 @@ param (
     [Parameter()]
     [switch]$InstallDependencies,
     [Parameter()]
+    [switch]$ConfigureProfile,
+    [Parameter()]
     [switch]$Force
 )
 
@@ -79,29 +81,37 @@ function Set-ManagedProfileBlock {
 
     $profileDirectory = Split-Path -Path $ProfilePath -Parent
     if (-not (Test-Path $profileDirectory -PathType Container)) {
-        New-Item -Path $profileDirectory -ItemType Directory -Force | Out-Null
+        New-Item -Path $profileDirectory -ItemType Directory -Force -ErrorAction Stop | Out-Null
     }
 
     if (-not (Test-Path $ProfilePath -PathType Leaf)) {
-        New-Item -Path $ProfilePath -ItemType File -Force | Out-Null
+        New-Item -Path $ProfilePath -ItemType File -Force -ErrorAction Stop | Out-Null
     }
 
     $startMarker = '# >>> Azure Arc Framework Development Profile >>>'
     $endMarker = '# <<< Azure Arc Framework Development Profile <<<'
-    $moduleManifestPath = Join-Path $WorkingDirectory 'src\PowerShell\AzureArcFramework.psd1'
-    $moduleRootPath = Join-Path $WorkingDirectory 'src\PowerShell'
+    # The paths go into single-quoted strings, where a quote is written twice.
+    $quotedRoot = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($WorkingDirectory)
+    $moduleManifestPath = Join-Path $quotedRoot 'src\PowerShell\AzureArcFramework.psd1'
+    $moduleRootPath = Join-Path $quotedRoot 'src\PowerShell'
 
     $managedBlock = @"
 $startMarker
-`$env:ArcDevRoot = '$WorkingDirectory'
-if (`$env:PSModulePath -notlike '$moduleRootPath*') {
-    `$env:PSModulePath = '$moduleRootPath$([System.IO.Path]::PathSeparator)' + `$env:PSModulePath
+`$env:ArcDevRoot = '$quotedRoot'
+# On Windows, an administrator session does not load code from the checkout, which can be on any branch.
+if (`$env:OS -eq 'Windows_NT' -and ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Host ('Azure Arc Framework: the development module is not loaded in an administrator session. To load it, run: Import-Module "{0}"' -f '$moduleManifestPath')
 }
-Import-Module '$moduleManifestPath' -Force
+else {
+    if (`$env:PSModulePath -notlike '$moduleRootPath*') {
+        `$env:PSModulePath = '$moduleRootPath$([System.IO.Path]::PathSeparator)' + `$env:PSModulePath
+    }
+    Import-Module '$moduleManifestPath' -Force
+}
 $endMarker
 "@
 
-    $existingContent = Get-Content -Path $ProfilePath -Raw -ErrorAction SilentlyContinue
+    $existingContent = Get-Content -Path $ProfilePath -Raw -ErrorAction Stop
     if ($null -eq $existingContent) {
         $existingContent = ''
     }
@@ -117,7 +127,7 @@ $endMarker
         $updatedContent = $existingContent.TrimEnd("`r", "`n") + "`r`n`r`n" + $managedBlock
     }
 
-    Set-Content -Path $ProfilePath -Value $updatedContent -Encoding UTF8
+    Set-Content -Path $ProfilePath -Value $updatedContent -Encoding UTF8 -ErrorAction Stop
 }
 
 function Initialize-PythonEnvironment {
@@ -172,9 +182,7 @@ function Initialize-PythonEnvironment {
 
 function Initialize-PowerShellEnvironment {
     [CmdletBinding()]
-    param (
-        [string]$WorkingDirectory
-    )
+    param ()
 
     try {
         Write-Information "Initializing PowerShell environment..."
@@ -190,18 +198,16 @@ function Initialize-PowerShellEnvironment {
         )
 
         foreach ($module in $modules) {
-            if (-not (Get-Module -ListAvailable -Name $module.Name -MinimumVersion $module.MinimumVersion)) {
+            # Get-Module has no -MinimumVersion parameter. In this table, ModuleVersion is the lowest version that is accepted.
+            $required = @{ ModuleName = $module.Name; ModuleVersion = $module.MinimumVersion }
+            if (-not (Get-Module -ListAvailable -FullyQualifiedName $required)) {
                 Write-Information "Installing module: $($module.Name)"
-                Install-Module -Name $module.Name -MinimumVersion $module.MinimumVersion -Force -AllowClobber
+                Install-Module -Name $module.Name -MinimumVersion $module.MinimumVersion -Force -AllowClobber -ErrorAction Stop
             }
             else {
                 Write-Verbose "Module already installed: $($module.Name)"
             }
         }
-
-        $profilePath = $PROFILE.CurrentUserAllHosts
-        Set-ManagedProfileBlock -ProfilePath $profilePath -WorkingDirectory $WorkingDirectory
-        Write-Information "Updated PowerShell profile"
     }
     catch {
         Write-Error "Failed to initialize PowerShell environment: $_"
@@ -334,7 +340,13 @@ try {
 
     # Initialize PowerShell environment
     if ($InstallDependencies) {
-        Initialize-PowerShellEnvironment -WorkingDirectory $WorkingDirectory
+        Initialize-PowerShellEnvironment
+    }
+
+    # New PowerShell sessions of this user run the profile, so it changes only on request
+    if ($ConfigureProfile) {
+        Set-ManagedProfileBlock -ProfilePath $PROFILE.CurrentUserAllHosts -WorkingDirectory $WorkingDirectory
+        Write-Information "Updated PowerShell profile"
     }
 
     # Initialize Git hooks

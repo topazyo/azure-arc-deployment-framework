@@ -52,7 +52,9 @@ cd azure-arc-deployment-framework
 pwsh -File scripts/Initialize-DevEnvironment.ps1 -CreateVirtualEnv -InstallDependencies
 ```
 
-This creates a Python virtual environment, installs dependencies, and sets up PowerShell profile entries.
+This creates a Python virtual environment and installs dependencies. It does not change your PowerShell profile.
+
+To load the development module in each new session, run the script with `-ConfigureProfile`. It adds a block to your profile for the PowerShell edition that runs the script. In an administrator session on Windows, the block prints a hint and does not load the module. To stop loading the module, delete the block from your profile.
 
 ### Manual Setup
 If you prefer manual setup:
@@ -78,7 +80,7 @@ Import-Module .\src\PowerShell\AzureArcFramework.psd1 -Force
 ```
 
 ### Python Environment
-1. Run the dev environment setup script (creates venv, installs dependencies, adds PS profile entries):
+1. Run the dev environment setup script (creates venv, installs dependencies):
 ```powershell
 pwsh -File scripts/Initialize-DevEnvironment.ps1 -CreateVirtualEnv -InstallDependencies
 ```
