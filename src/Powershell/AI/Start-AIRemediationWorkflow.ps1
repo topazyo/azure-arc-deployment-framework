@@ -17,6 +17,13 @@ any script. Any other file is not loaded, and the stage is treated as missing. T
 shape, not its trust: the stage's function runs whatever it holds, so pass only -...Path and -ScriptRootOverride
 values you trust. An alias with the stage's name still takes precedence over the loaded function.
 
+Each rule file named with -IssuePatternDefinitionsPath, -RecommendationRulesPath, -RemediationRulesPath or
+-ValidationRulesPath is checked before any stage runs. The path must match one readable file, its text must start with
+{ (blanks may come first, a comment may not), and it must hold one valid JSON object with a list that has entries under
+its root name: issuePatterns, rules, remediationRules or validationRules. When a file fails, the workflow writes a warning, logs an
+error (not under -WhatIf), runs no action and returns the OverallStatus FailedWithError. The check also applies when a stage comes from a
+-...Path override, so an override has to use the same root names. An omitted or blank path skips the check.
+
 An action runs only when its validation stages (Get-ValidationStep and Test-RemediationResult) are loaded;
 otherwise it is recorded as FailedDependencyMissing and not run.
 
@@ -34,13 +41,20 @@ without predictions.
 Workflow mode. Assisted avoids unapproved automatic execution for new rule packs.
 
 .PARAMETER ValidationRulesPath
-Path to validation rules used to verify remediation outcomes.
+Path to validation rules used to verify remediation outcomes. If omitted, the steps are derived from each action. A
+file that cannot be used stops the run (see the description).
 
 .PARAMETER IssuePatternDefinitionsPath
-Path to issue pattern definitions used for pattern detection.
+Path to issue pattern definitions used for pattern detection. If omitted, the built-in patterns are used. A file that
+cannot be used stops the run (see the description).
+
+.PARAMETER RecommendationRulesPath
+Path to recommendation rules matched against the features of the input. If omitted, the built-in rules are used. A file
+that cannot be used stops the run (see the description).
 
 .PARAMETER RemediationRulesPath
-Path to remediation rules used to resolve actions.
+Path to remediation rules used to resolve actions. If omitted, the built-in rules are used. A file that cannot be used
+stops the run (see the description).
 
 .PARAMETER EnableRemediationTelemetry
 Enables export of workflow telemetry for learning and audit scenarios.
@@ -486,6 +500,47 @@ Function Start-AIRemediationWorkflow {
                     throw "Dependency script missing."
                 }
                 . $telemetryHelper
+            }
+        }
+
+        # A rule file the caller names decides which actions run and how they are checked. A stage that cannot load one
+        # logs it and goes on without it, so each named file is checked here, before any stage runs, and a file that
+        # fails stops the run (PR-141). The parser's message is left out: on Windows PowerShell 5.1 it holds file text.
+        foreach ($ruleFile in @(
+                @{ Parameter = 'IssuePatternDefinitionsPath'; Path = $IssuePatternDefinitionsPath; Root = 'issuePatterns' }
+                @{ Parameter = 'RecommendationRulesPath'; Path = $RecommendationRulesPath; Root = 'rules' }
+                @{ Parameter = 'RemediationRulesPath'; Path = $RemediationRulesPath; Root = 'remediationRules' }
+                @{ Parameter = 'ValidationRulesPath'; Path = $ValidationRulesPath; Root = 'validationRules' }
+            )) {
+            if ([string]::IsNullOrWhiteSpace($ruleFile.Path)) { continue }
+            $ruleFileProblem = 'it could not be read'
+            try {
+                # -Path, not -LiteralPath, because the stages read the file that way.
+                if (-not (Test-Path -Path $ruleFile.Path -PathType Leaf)) {
+                    $ruleFileProblem = 'it was not found'
+                } elseif (@(Resolve-Path -Path $ruleFile.Path).Count -gt 1) {
+                    $ruleFileProblem = 'it matches more than one file or folder'
+                } else {
+                    $ruleFileText = -join (Get-Content -Path $ruleFile.Path -Raw -ErrorAction Stop) # '' for an empty file
+                    if (-not $ruleFileText.TrimStart().StartsWith('{', [System.StringComparison]::Ordinal)) {
+                        # Read from the text: PowerShell 7 unwraps a one-element array while parsing.
+                        $ruleFileProblem = 'its text does not start with {, and it must hold one JSON object'
+                    } else {
+                        $ruleFileProblem = 'it is not valid JSON'
+                        $ruleFileRoot = (ConvertFrom-Json -InputObject $ruleFileText -ErrorAction Stop).PSObject.Properties[$ruleFile.Root]
+                        $ruleFileProblem = "it has no list with entries under '$($ruleFile.Root)'"
+                        # A stage fails on a root value such as a string, or matches nothing with it, and the run goes on.
+                        if ($ruleFileRoot -and $ruleFileRoot.Value -is [array] -and $ruleFileRoot.Value) { $ruleFileProblem = $null }
+                    }
+                }
+            } catch {
+                Write-Verbose "The check of -$($ruleFile.Parameter) ended with $($_.Exception.GetType().Name)."
+            }
+            if ($ruleFileProblem) {
+                $ruleFileMessage = "-$($ruleFile.Parameter) '$($ruleFile.Path)' cannot be used: $ruleFileProblem. The workflow stops before any stage runs."
+                Write-Warning $ruleFileMessage # -WhatIf suppresses the log line
+                Write-ActivityLog $ruleFileMessage -Level "ERROR"
+                throw 'A named rule file cannot be used.'
             }
         }
 
