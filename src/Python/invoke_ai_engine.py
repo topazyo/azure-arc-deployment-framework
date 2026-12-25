@@ -58,8 +58,9 @@ def build_parser():
             os.path.dirname(__file__), 'models_placeholder'
         ),
         help=(
-            "Directory containing trained models. Defaults to a "
-            "'models_placeholder' folder relative to this script."
+            "Directory that holds the trained model files. Needed in "
+            "practice: the default, a 'models_placeholder' folder beside "
+            "this script, is not in the repository."
         )
     )
     parser.add_argument(
