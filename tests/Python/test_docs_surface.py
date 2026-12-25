@@ -39,7 +39,7 @@ CHECKED_DOCS: dict[str, tuple[str, ...]] = {
     "src/Python/README.md": ("C1", "C2", "C3", "C4", "C5", "C6"),
     "docs/Configuration.md": ("C7",),
     "docs/Model-Training.md": ("C7",),
-    "docs/AI-Components.md": ("C1", "C6"),
+    "docs/AI-Components.md": ("C1", "C5", "C6"),
 }
 RUNBOOK = "docs/runbooks/Operations-Runbook.md"
 
@@ -676,8 +676,8 @@ def test_ai_config_docs_are_enrolled_with_c7(path: str) -> None:
     assert "C7" in CHECKED_DOCS[path]
 
 
-def test_ai_components_is_enrolled_with_c1_and_c6() -> None:
-    assert {"C1", "C6"} <= set(CHECKED_DOCS["docs/AI-Components.md"])
+def test_ai_components_is_enrolled_with_c1_c5_and_c6() -> None:
+    assert {"C1", "C5", "C6"} <= set(CHECKED_DOCS["docs/AI-Components.md"])
 
 
 def test_runbook_dry_run_passes_whatif() -> None:

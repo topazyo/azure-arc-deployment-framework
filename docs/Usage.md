@@ -131,26 +131,26 @@ Predictive models are trained using Python scripts (e.g., `ArcModelTrainer` deta
     *   The `invoke_ai_engine.py` script must be present at its default relative location (`../../src/Python/`) or the path specified via `-ScriptPath`.
 
 ### 2. AI Remediation Workflow: `Start-AIRemediationWorkflow`
-*   **Purpose**: Runs the pattern-to-remediation pipeline: detect issues in diagnostics, map them to remediation rules, execute validated actions, and emit a telemetry summary (including pattern/action counts) for downstream AI.
+*   **Purpose**: Runs the pattern-to-remediation pipeline on the local computer: finds issues in the input, looks up remediation actions for them, runs the actions, checks their results, and returns a summary object.
 *   **Common syntax**:
     ```powershell
-    Start-AIRemediationWorkflow -InputData $telemetry -RemediationMode Automatic `
+    $diagnostics = Get-Content 'tests/Powershell/fixtures/diagnostics_pattern_sample.json' -Raw | ConvertFrom-Json
+    Start-AIRemediationWorkflow -InputData $diagnostics -RemediationMode Assisted `
       -IssuePatternDefinitionsPath 'tests/Powershell/fixtures/issue_patterns_sample.json' `
       -RemediationRulesPath 'tests/Powershell/fixtures/remediation_rules_sample.json' `
-      -FindIssuePatternsPath 'src/Powershell/remediation/Find-IssuePatterns.ps1' `
-      -GetRemediationActionPath 'src/Powershell/remediation/Get-RemediationAction.ps1' `
       -ValidationRulesPath 'tests/Powershell/fixtures/validation_rules_sample.json' `
       -LogPath '.\Logs\remediation.log'
     ```
 *   **Key parameters**:
-    *   `-IssuePatternDefinitionsPath`: JSON rule pack for pattern detection. Defaults to the built-in patterns if omitted; accept StartsWith/EndsWith/threshold operators.
-    *   `-RemediationRulesPath`: JSON rule pack mapping `IssueId` to `RemediationActionId` and parameters.
-    *   `-FindIssuePatternsPath` / `-GetRemediationActionPath`: Override script paths when running outside the module root.
-    *   `-ValidationRulesPath`: Optional validation rules merged with derived checks (`Replace` or `AppendDerived`).
-    *   `-RemediationMode`: `Automatic` or `Assisted`; actions run through `Start-RemediationAction` with validation and optional backups.
-*   **Inputs**: Provide either parsed diagnostics/telemetry (hashtable or object) or a path to a diagnostics JSON file; sample fixture: tests/Powershell/fixtures/diagnostics_pattern_sample.json.
-*   **Outputs**: Structured object with detected patterns, selected remediation actions, validation results, execution summaries, and telemetry counts (`PatternsDetected`, `ActionsResolved`, `ActionsExecuted`).
-*   **Error handling**: Missing rule packs or malformed JSON surface as terminating errors; execution failures bubble the underlying action/validation errors so they can be audited in logs.
+    *   `-InputData`: (Required) One or more objects, such as the output of `ConvertFrom-Json`. Convert a hashtable with `[pscustomobject]` first, because patterns do not match hashtable keys. A file path is not read: the run ends with `OverallStatus` `FailedWithError`.
+    *   `-IssuePatternDefinitionsPath`: JSON file with an `issuePatterns` list; the built-in patterns are used if omitted. Operators: `Equals`, `NotEquals`, `Contains`, `StartsWith`, `EndsWith`, `GreaterThan`, `GreaterThanOrEqual`, `LessThan`, `LessThanOrEqual` and `MatchesRegex`.
+    *   `-RemediationRulesPath`: JSON file with a `remediationRules` list; the built-in rules are used if omitted. A rule applies when its `AppliesToId` or `RemediationActionId` equals the pattern's `SuggestedRemediationId`, or the pattern's `IssueId` when it has no suggested ID. Only the first rule that applies is used.
+    *   `-ValidationRulesPath`: JSON file with a `validationRules` list, matched to actions by `AppliesToRemediationActionId`. With `MergeBehavior` `Replace` (the default) only the rule's steps are used; `AppendDerived` adds the steps derived from the action. An action without a matching rule gets the derived steps.
+    *   `-RemediationMode`: `Assisted` or `Automatic`. `Assisted` (the default) asks before each action and runs it only if you answer `y`; `Automatic` does not ask. With `-WhatIf`, no action runs and no log file is written.
+    *   `-FindIssuePatternsPath` / `-GetRemediationActionPath`: Load that stage from another `.ps1` file, which must hold only the stage's function; any other file is not loaded. The defaults are the module's own scripts, whatever the current directory is. The workflow runs the file you name, so pass only one you trust. Without `Find-IssuePatterns` the run finds no patterns and does not stop. Without `Get-RemediationAction` the rule file is not read, and the pattern's `SuggestedRemediationId` is reported as a manual action.
+*   **Actions**: The workflow does not back anything up before it runs an action. `Manual` actions are not executed; they are reported as `ManualActionRequired`. `Script` and `Function` actions are refused, and so is an `Executable` action that is not listed in `src/Powershell/remediation/actions/allowlist.json`.
+*   **Outputs**: A summary object with `OverallStatus`, the counts `PatternsDetected`, `ActionsResolved` and `ActionsExecuted`, and the details in `RemediationsAttempted`, `RemediationResults` and `ValidationReports`. `ActionsExecuted` also counts manual and refused actions, so `Completed` can mean that only manual actions were reported.
+*   **Error handling**: A pattern or remediation rule file that is missing, is not valid JSON, or has no entries under `issuePatterns` or `remediationRules` is logged, and the built-in set is used instead, so check the log before you rely on a custom pack in `Automatic` mode. An error that stops the run is logged, not thrown, and sets `OverallStatus` to `FailedWithError`. A refused action sets it to `CompletedWithFailures`.
 
 ### 3. Validation rules and drift baselines (samples)
 - Sample validation rules JSON: tests/Powershell/fixtures/validation_rules_sample.json (per-action steps, merge behaviors Replace/AppendDerived).
@@ -169,7 +169,7 @@ Start-ArcTroubleshooter -ServerName 'ArcSrv01' -DriftBaselinePath 'C:\baselines\
 #### Supplying validation rules to AI remediation
 ```powershell
 # Run AI remediation workflow with validation rules
-Start-AIRemediationWorkflow -InputData $telemetry -RemediationMode 'Automatic' `
+Start-AIRemediationWorkflow -InputData $diagnostics -RemediationMode 'Assisted' `
     -ValidationRulesPath 'C:\baselines\validation_rules.json' `
     -LogPath 'C:\Logs\remediation.log'
 ```
