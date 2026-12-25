@@ -374,7 +374,7 @@ Use the following table to choose the first diagnostic move instead of jumping s
 | AMA or workspace-specific failures appear only when `-WorkspaceId` is supplied | Workspace binding, AMA health, or ingestion path | Re-run `Start-ArcTroubleshooter` with the same workspace ID and inspect the AMA diagnostics phase separately from Arc agent health | Troubleshooter report, workspace ID used, AMA-specific logs |
 | `Get-PredictiveInsights` throws before returning data | Python runtime, script path, config path, or model path | Validate Python availability, confirm the resolved `invoke_ai_engine.py` path, and confirm `AIConfigPath` and `AIModelDirectory` exist and match the environment | PowerShell stderr, Python stderr JSON, correlation ID |
 | Predictive analysis returns output but looks inconsistent with system state | Config drift or placeholder model usage | Compare `ai_config.json`, model directory contents, and recent telemetry inputs before assuming model failure | Config file, model directory path, input payload used |
-| Assisted remediation resolves actions but no execution happens | Expected for approval-first flow | Review the summary object and validation rules, then rerun in `Automatic` mode only after confirming the rule pack is trusted | Action summary object, remediation log, validation rules |
+| Assisted remediation resolves actions but no execution happens | An action runs only when its prompt is answered `y`; `-WhatIf` skips it, and `Manual` actions are only reported | Check `RemediationsAttempted` for `SkippedByUser`, `SkippedWhatIf` or `ManualActionRequired`, then rerun in `Assisted` mode if needed; use `Automatic` mode only after confirming the rule pack is trusted | Action summary object, remediation log, validation rules |
 | Automatic remediation runs but validation still fails | Rule-pack mismatch or incomplete remediation action | Inspect validation reports, remediation logs, and the canonical fixture IDs before changing implementation code | Validation report, remediation log, exact fixture files |
 
 ### Escalation Paths And Ownership
@@ -475,7 +475,7 @@ $params = @{
 Start-AIRemediationWorkflow @params
 ```
 
-Consume-and-export example for queue-style handoff:
+Consume-and-export example for queue-style handoff. It runs the actions without asking, and uses the built-in patterns and rules (see the `Automatic` example above):
 
 ```powershell
 $params = @{
