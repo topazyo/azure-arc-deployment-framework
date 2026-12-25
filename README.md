@@ -25,7 +25,7 @@ Automation framework for Azure Arc agent deployment and troubleshooting: a Power
    cd azure-arc-deployment-framework
    ```
 
-2. Set up the dev environment (creates venv, installs dependencies, adds PS profile entries). It also installs a git pre-commit hook that runs pytest, PSScriptAnalyzer (Error severity, as CI does) and flake8 on every commit:
+2. Set up the dev environment (creates venv, installs dependencies). It also installs a git pre-commit hook that runs pytest, PSScriptAnalyzer (Error severity, as CI does) and flake8 on every commit:
    ```powershell
    pwsh -File scripts/Initialize-DevEnvironment.ps1 -CreateVirtualEnv -InstallDependencies
    ```

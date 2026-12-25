@@ -63,7 +63,7 @@ Use the automated bootstrap when you need the repository-local PowerShell, Pytho
 pwsh -File .\scripts\Initialize-DevEnvironment.ps1 -CreateVirtualEnv -InstallDependencies
 ```
 
-Use a manual bootstrap only when profile updates or automated hook changes are not allowed on the workstation.
+Use a manual bootstrap only when automated hook changes are not allowed on the workstation.
 
 ```powershell
 Install-Module -Name Pester -MinimumVersion 5.3.0 -Force -AllowClobber
