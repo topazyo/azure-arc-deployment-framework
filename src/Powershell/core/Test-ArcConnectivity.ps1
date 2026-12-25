@@ -177,7 +177,7 @@ function Test-ArcConnectivity {
                 Where-Object { -not $_.Value.TCP.Success }
 
             $connectivityResults.Success = $failedRequired.Count -eq 0
-            $connectivityResults.Status = $connectivityResults.Success ? "Success" : "Failed"
+            $connectivityResults.Status = if ($connectivityResults.Success) { "Success" } else { "Failed" }
 
             # Generate recommendations if there are failures
             if (-not $connectivityResults.Success) {
