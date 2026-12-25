@@ -945,3 +945,66 @@ class TestLearnerSuccessField:
     def test_learner_reads_outcome_when_success_is_not_boolean(self, success, outcome, expected):
         _, pattern = self._learn({"success": success, "outcome": outcome})
         assert (pattern["success_count"], pattern["total_attempts"]) == (expected, 1)
+
+
+# ---------------------------------------------------------------------------
+# invoke_ai_engine retrain export with a real engine (nothing mocked)
+# ---------------------------------------------------------------------------
+
+def _apply_with_real_engine(tmp_path, batch_size, export_path, consume):
+    """Parse the flags, record one outcome and apply the export; returns the results and the queue."""
+    with open(CONFIG_PATH, encoding="utf-8-sig") as handle:
+        config = json.load(handle)["aiComponents"]
+    if batch_size is not None:
+        config["model_config"]["remediation_update_batch_size"] = batch_size
+    names = config["model_config"]["features"]["failure_prediction"]["required_features"]
+    argv = ["--servername", "TEST-SERVER-01", "--remediationoutcomejson", json.dumps({
+        "error_type": "ServiceFailure", "action": "restart_service", "success": True,
+        "model_type": "failure_prediction", "features": dict.fromkeys(names, 1.0), "target": 1,
+    })]
+    if export_path is not None:
+        argv += ["--exportretrainpath", export_path]
+    if consume:
+        argv.append("--consumeexportqueue")
+    args = invoke_module.build_parser().parse_args(argv)
+    engine = invoke_module.PredictiveAnalyticsEngine(config=config, model_dir=str(tmp_path))
+    results = {}
+    invoke_module.apply_remediation_options(
+        engine, args, results, invoke_module.parse_remediation_payload(args))
+    return results, engine.remediation_learner.pending_retrain_requests
+
+
+@pytest.mark.parametrize("batch_size, export_name, consume, queued, left", [
+    pytest.param(1, "export.json", True, 1, 0, id="path-and-consume"),
+    pytest.param(1, "export.json", False, 1, 1, id="path-only"),
+    pytest.param(1, None, True, 1, 0, id="consume-only"),
+    pytest.param(1, None, False, 1, 1, id="neither"),
+    pytest.param(1, "", True, 1, 0, id="empty-path-and-consume"),
+    pytest.param(None, "export.json", True, 0, 0, id="default-batch-path-and-consume"),
+])
+def test_retrain_requests_by_flags(tmp_path, batch_size, export_name, consume, queued, left):
+    """The requests one outcome queues: on stdout, in the export file, and left in the queue."""
+    export_path = str(tmp_path / export_name) if export_name else export_name
+    results, queue = _apply_with_real_engine(tmp_path, batch_size, export_path, consume)
+
+    outcome = results["remediation_outcome"]
+    assert outcome["trainer_response"]["threshold"] == (batch_size or 10)
+    requests = outcome["pending_retrain_requests"]
+    assert [request["model_type"] for request in requests] == ["failure_prediction"] * queued
+    if export_path:
+        with open(export_path, encoding="utf-8") as handle:
+            assert json.load(handle)["pending_retrain_requests"] == requests
+        assert results["retrain_export"]["count"] == queued
+    else:
+        assert "retrain_export" not in results
+    assert queue == requests[:left]
+
+
+def test_failed_export_returns_the_consumed_requests(tmp_path):
+    """The export path is a directory, so the write fails; the error result holds the request."""
+    results, queue = _apply_with_real_engine(tmp_path, 1, str(tmp_path), True)
+    export = results["retrain_export"]
+    assert export["status"] == "error"
+    assert len(export["pending_retrain_requests"]) == 1
+    assert export["pending_retrain_requests"] == results["remediation_outcome"]["pending_retrain_requests"]
+    assert queue == []
