@@ -17,6 +17,7 @@ AGENTS.md
 *.tmp
 .vscode/
 .venv/
+venv/
 .pytest_cache/
 .idea/
 config/local-settings.json
