@@ -1,0 +1,142 @@
+# Initialize-GitHooks and the pre-commit.ps1 it writes (scripts/Initialize-DevEnvironment.ps1). The function is loaded
+# from the script's AST: running the script would write the hooks folder of this checkout and the PowerShell profile.
+
+Describe 'Initialize-GitHooks' {
+    BeforeAll {
+        $scriptPath = Join-Path $PSScriptRoot '../../../scripts/Initialize-DevEnvironment.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path -LiteralPath $scriptPath).ProviderPath, [ref]$null, [ref]$null)
+        $function = $ast.Find({
+                param($node)
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Initialize-GitHooks'
+            }, $false)
+        . ([scriptblock]::Create($function.Extent.Text))
+
+        # Git sets some of these for a hook. They are cleared, so that the calls below use the test repositories.
+        $savedEnvironment = @{}
+        foreach ($variable in 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_CONFIG_GLOBAL', 'GIT_CEILING_DIRECTORIES', 'VIRTUAL_ENV') {
+            $savedEnvironment[$variable] = [Environment]::GetEnvironmentVariable($variable)
+            [Environment]::SetEnvironmentVariable($variable, $null)
+        }
+        $env:GIT_CEILING_DIRECTORIES = $TestDrive
+        $env:GIT_CONFIG_GLOBAL = Join-Path $TestDrive 'gitconfig'
+        Set-Content -Path $env:GIT_CONFIG_GLOBAL -Value "[user]`nname = test`nemail = test@example.invalid"
+
+        # A main checkout without a hooks folder, and a linked worktree of it.
+        function New-TestRepository([string]$Name) {
+            $main = Join-Path $TestDrive "$Name/main"
+            $linked = Join-Path $TestDrive "$Name/linked"
+            git init -q --template= $main
+            git -C $main commit -q --allow-empty -m base
+            git -C $main worktree add -q $linked
+            if ($LASTEXITCODE -ne 0) { throw 'the test repository was not created' }
+            [pscustomobject]@{ Main = $main; Linked = $linked; Hooks = Join-Path $main '.git/hooks' }
+        }
+
+        # With the default preference, as when a developer runs the script.
+        function Install-Hook([string]$Path) {
+            $ErrorActionPreference = 'Continue'
+            Initialize-GitHooks -WorkingDirectory $Path 2>$null
+        }
+    }
+
+    AfterAll {
+        foreach ($variable in $savedEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($variable, $savedEnvironment[$variable])
+        }
+    }
+
+    It 'writes both hook files to the hooks folder of the main checkout when called from <Case>' -ForEach @(
+        @{ Case = 'the main checkout'; From = 'Main'; Repository = 'from-main' }
+        @{ Case = 'a linked worktree'; From = 'Linked'; Repository = 'from-linked' }
+        @{ Case = 'a linked worktree of a checkout whose path is not ASCII'; From = 'Linked'; Repository = "from-$([char]0xE9)" }
+    ) {
+        $repo = New-TestRepository $Repository
+        $encoding = [Console]::OutputEncoding
+        try {
+            [Console]::OutputEncoding = [System.Text.Encoding]::Latin1
+            Install-Hook $repo.$From
+            $encodingAfter = [Console]::OutputEncoding.WebName
+        }
+        finally {
+            [Console]::OutputEncoding = $encoding
+        }
+        (Get-ChildItem -LiteralPath $repo.Hooks -ErrorAction Ignore).Name | Sort-Object | Should -Be @('pre-commit', 'pre-commit.ps1')
+        $encodingAfter | Should -Be 'iso-8859-1'
+    }
+
+    It 'stops and writes no hook when core.hooksPath is <Case>' -ForEach @(
+        @{ Case = 'set'; Value = 'custom'; Repository = 'hookspath-set' }
+        @{ Case = 'empty'; Value = ''; Repository = 'hookspath-empty' }
+    ) {
+        $repo = New-TestRepository $Repository
+        Add-Content -Path (Join-Path $repo.Main '.git/config') -Value "[core]`nhooksPath = $Value"
+        { Install-Hook $repo.Main } | Should -Throw -ExpectedMessage '*core.hooksPath*'
+        Get-ChildItem -LiteralPath $repo.Main -Recurse -Force -Filter 'pre-commit*' | Should -BeNullOrEmpty
+    }
+
+    It 'stops and writes no hook when GIT_DIR names another repository' {
+        $repo = New-TestRepository 'git-dir'
+        $other = New-TestRepository 'git-dir-other'
+        $env:GIT_DIR = Join-Path $other.Main '.git'
+        try {
+            { Install-Hook $repo.Main } | Should -Throw -ExpectedMessage '*GIT_DIR is set*'
+        }
+        finally {
+            $env:GIT_DIR = $null
+        }
+        Get-ChildItem -LiteralPath $repo.Main, $other.Main -Recurse -Force -Filter 'pre-commit*' | Should -BeNullOrEmpty
+    }
+
+    It 'stops and writes no hook in a folder inside another repository' {
+        $repo = New-TestRepository 'inside'
+        $folder = New-Item -ItemType Directory -Path (Join-Path $repo.Main 'framework')
+        { Install-Hook $folder.FullName } | Should -Throw -ExpectedMessage '*not the root of its Git repository*'
+        Get-ChildItem -LiteralPath $repo.Main -Recurse -Force -Filter 'pre-commit*' | Should -BeNullOrEmpty
+    }
+
+    It 'stops and writes no hook outside a Git repository' {
+        $folder = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'no-repository')
+        { Install-Hook $folder.FullName } | Should -Throw -ExpectedMessage '*git rev-parse failed*'
+        Get-ChildItem -LiteralPath $folder.FullName -Force | Should -BeNullOrEmpty
+    }
+
+    It 'stops when the hooks folder is a file' {
+        $repo = New-TestRepository 'hooks-file'
+        New-Item -ItemType File -Path $repo.Hooks
+        { Install-Hook $repo.Main } | Should -Throw -ExpectedMessage '*\hooks\pre-commit.ps1*'
+    }
+
+    It 'stops when <File> cannot be written' -ForEach @(
+        @{ File = 'pre-commit.ps1' }
+        @{ File = 'pre-commit' }
+    ) {
+        $repo = New-TestRepository "blocked-$File"
+        New-Item -ItemType Directory -Path (Join-Path $repo.Hooks $File)
+        { Install-Hook $repo.Main } | Should -Throw -ExpectedMessage "*\hooks\$File'*"
+    }
+
+    # The venv python is a copy of where.exe, which rejects the hook's arguments, so each run ends at the first tool.
+    It 'the hook uses the python of <Case>' -ForEach @(
+        @{ Case = 'the venv of the worktree'; Venvs = 'Linked', 'Main'; Expected = 'Linked'; Active = $null; Repository = 'python-linked' }
+        @{ Case = 'the venv of the main checkout when the worktree has none'; Venvs = @('Main'); Expected = 'Main'; Active = $null; Repository = 'python-main' }
+        @{ Case = 'PATH when there is no venv'; Venvs = @(); Expected = 'PATH'; Active = $null; Repository = 'python-path' }
+        @{ Case = 'PATH when a virtual environment is active'; Venvs = 'Linked', 'Main'; Expected = 'PATH'; Active = 'active'; Repository = 'python-active' }
+    ) {
+        $repo = New-TestRepository $Repository
+        Install-Hook $repo.Linked
+        foreach ($tree in $Venvs) {
+            $scripts = New-Item -ItemType Directory -Path (Join-Path $repo.$tree 'venv/Scripts')
+            Copy-Item -Path "$env:SystemRoot/System32/where.exe" -Destination (Join-Path $scripts.FullName 'python.exe')
+        }
+        $want = if ($Expected -eq 'PATH') { (Get-Command python).Source } else { (Resolve-Path (Join-Path $repo.$Expected 'venv/Scripts/python.exe')).Path }
+        $env:VIRTUAL_ENV = $Active
+        try {
+            $output = pwsh -NoProfile -NonInteractive -File (Join-Path $repo.Hooks 'pre-commit.ps1') -RepositoryRoot $repo.Linked 2>&1
+        }
+        finally {
+            $env:VIRTUAL_ENV = $null
+        }
+        @($output | ForEach-Object { "$_" }) | Should -Contain "Using Python: $want"
+    }
+}
