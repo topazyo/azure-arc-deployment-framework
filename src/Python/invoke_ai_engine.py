@@ -354,9 +354,10 @@ def apply_remediation_options(engine, args, results, remediation_payload):
     if remediation_payload is None:
         return
 
+    # With an export path, leave the clearing to the export: cleared here, the file would be empty.
     outcome_response = engine.record_remediation_outcome(
         remediation_payload=remediation_payload,
-        consume_retrain_queue=args.consumeexportqueue,
+        consume_retrain_queue=args.consumeexportqueue and not args.exportretrainpath,
     )
     results["remediation_outcome"] = outcome_response
 
