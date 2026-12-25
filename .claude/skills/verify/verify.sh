@@ -86,11 +86,17 @@ for candidate in "$VENV/bin/python" .venv/bin/python .venv/Scripts/python.exe; d
   [ -x "$candidate" ] && PY="$candidate" && break
 done
 
+# Where this branch left main; empty when the clone does not have origin/main.
+base="$(git merge-base origin/main HEAD 2>/dev/null)"
+
+# setup.py also names packages, and pins_match does not read it.
+setup_py_changed() { [ -n "$base" ] && ! git diff --quiet "$base" -- setup.py; }
+
 if wants python; then
   reason=''
   if [ -z "$PY" ]; then
     reason="no virtual environment found"
-  elif [ "$PY" = "$VENV/bin/python" ] && ! pins_match; then
+  elif [ "$PY" = "$VENV/bin/python" ] && { ! pins_match || setup_py_changed; }; then
     echo "== installing the versions in requirements.txt"
     "$PY" -m pip install -q --disable-pip-version-check --root-user-action=ignore \
       --only-binary=:all: -r requirements.txt && pins_match ||
@@ -144,10 +150,13 @@ if wants secrets; then
 fi
 
 # A branch can change the rules it is checked against, so name those files for the reviewer.
-if base="$(git merge-base origin/main HEAD 2>/dev/null)"; then
+if [ -z "$base" ]; then
+  summary+=("NOT RUN  list of changed check files: no common commit with origin/main")
+  not_run=1
+else
   rules="$(git diff --name-only "$base" -- .github .gitleaks.toml \
     .gitleaksignore .flake8 setup.cfg setup.py tox.ini pytest.ini pyproject.toml requirements.txt \
-    scripts/cloud .claude ':(glob)**/conftest.py' | tr '\n' ' ')"
+    scripts/cloud .claude tests/Powershell/_support ':(glob)**/conftest.py' | tr '\n' ' ')"
   [ -z "$rules" ] || summary+=("REVIEW   this branch changes check or setup files: $rules")
 fi
 
