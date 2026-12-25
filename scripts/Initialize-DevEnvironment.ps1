@@ -80,11 +80,12 @@ function Set-ManagedProfileBlock {
     )
 
     $profileDirectory = Split-Path -Path $ProfilePath -Parent
-    if (-not (Test-Path $profileDirectory -PathType Container)) {
+    if (-not (Test-Path -LiteralPath $profileDirectory -PathType Container)) {
         New-Item -Path $profileDirectory -ItemType Directory -Force -ErrorAction Stop | Out-Null
     }
 
-    if (-not (Test-Path $ProfilePath -PathType Leaf)) {
+    # A path with [ or ] is not found as a wildcard, and New-Item -Force would then empty the profile
+    if (-not (Test-Path -LiteralPath $ProfilePath -PathType Leaf)) {
         New-Item -Path $ProfilePath -ItemType File -Force -ErrorAction Stop | Out-Null
     }
 
@@ -111,7 +112,7 @@ else {
 $endMarker
 "@
 
-    $existingContent = Get-Content -Path $ProfilePath -Raw -ErrorAction Stop
+    $existingContent = Get-Content -LiteralPath $ProfilePath -Raw -ErrorAction Stop
     if ($null -eq $existingContent) {
         $existingContent = ''
     }
@@ -128,7 +129,7 @@ $endMarker
         $updatedContent = $existingContent.TrimEnd("`r", "`n") + "`r`n`r`n" + $managedBlock
     }
 
-    Set-Content -Path $ProfilePath -Value $updatedContent -Encoding UTF8 -ErrorAction Stop
+    Set-Content -LiteralPath $ProfilePath -Value $updatedContent -Encoding UTF8 -ErrorAction Stop
 }
 
 function Initialize-PythonEnvironment {

@@ -145,10 +145,22 @@ Describe 'Initialize-DevEnvironment profile block' {
         }
 
         It 'works for a checkout whose path has an apostrophe' {
+            $script:elevated | Should -BeTrue -Because 'this row needs an elevated runner'
             $root = New-TestCheckout "o'brien"
             Invoke-ProfileBlock -Root $root -Shell 'pwsh' | Should -Be @((Get-Hint $root), 'checkout on PSModulePath: False')
             Invoke-ProfileBlock -Root $root -Shell 'pwsh' -Edit { $args[0].Replace('::Administrator)', '::Guest)') } |
                 Should -Be @('module imported', 'checkout on PSModulePath: True')
+        }
+
+        It 'keeps the profile when its path has square brackets' {
+            $folder = Join-Path $TestDrive 'Documents [EU]'
+            [void][System.IO.Directory]::CreateDirectory($folder)
+            $file = Join-Path $folder 'profile.ps1'
+            [System.IO.File]::WriteAllText($file, '# mine')
+            Set-ManagedProfileBlock -ProfilePath $file -WorkingDirectory $TestDrive
+            $lines = [System.IO.File]::ReadAllLines($file)
+            $lines | Should -Contain '# mine'
+            $lines | Should -Contain $script:startMarker
         }
 
         It 'replaces an older block and keeps the other lines' {
@@ -194,7 +206,7 @@ Describe 'Initialize-DevEnvironment profile block' {
         It 'stops when the profile <Step> fails' -ForEach @(
             @{ Step = 'folder creation'; Command = 'New-Item'; Filter = { $ItemType -eq 'Directory' }; Existing = 'nothing' }
             @{ Step = 'file creation'; Command = 'New-Item'; Filter = { $ItemType -eq 'File' }; Existing = 'folder' }
-            @{ Step = 'read'; Command = 'Get-Content'; Filter = { $Path -like '*profile.ps1' }; Existing = 'file' }
+            @{ Step = 'read'; Command = 'Get-Content'; Filter = { $LiteralPath -like '*profile.ps1' }; Existing = 'file' }
             @{ Step = 'write'; Command = 'Set-Content'; Filter = { $true }; Existing = 'file' }
         ) {
             $folder = Join-Path $TestDrive "failed-$Command-$Existing"
