@@ -26,12 +26,12 @@ Changing one of these needs the owner's approval and a test that fails without i
 
 | Control | Where |
 | --- | --- |
-| The model directory is checked for owner, write access, links and network paths before the engine starts. A refusal or a missing helper stops the run. | `src/Powershell/utils/Test-ModelDirectoryTrust.ps1`, called by the scripts in `src/Powershell/AI`; `src/Python/predictive/predictor.py` on Linux and macOS |
-| Arguments for the Python process are quoted by one helper. | `ConvertTo-NativeArgumentString`, used in `src/Powershell/AI/Get-PredictiveInsights.ps1` |
+| The model directory is checked before the engine starts. On Windows: owner, write access, reparse points and network paths, for the directory, its parent and each `*.pkl` file. On Linux and macOS: owner and group or world write access, and a model file must not be a symbolic link. A refusal or a missing helper stops the run. | Windows: `src/Powershell/utils/Test-ModelDirectoryTrust.ps1`, called by the scripts in `src/Powershell/AI`. Linux and macOS: `src/Python/predictive/predictor.py` |
+| Arguments for the Python process are quoted by one helper. | `ConvertTo-NativeArgumentString`, used by both scripts in `src/Powershell/AI` that start the engine |
 | The onboarding command is returned, never run. The secret stays a `SecureString`, and the command holds a placeholder. | `src/Powershell/core/New-ArcDeployment.ps1` |
 | A remediation action runs only if the allowlist names it, with the listed arguments. `Script` and `Function` actions are refused. | `src/Powershell/remediation/Start-RemediationAction.ps1` |
-| Sensitive keys and values are redacted in output. | `src/Python/common/security.py`, `Get-ArcAgentConfig` |
-| Functions with side effects support `-WhatIf` and `-Confirm`. | All of `src/Powershell` |
+| Known sensitive keys and values are redacted in logs, diagnostics and configuration output. A new output path needs the same step. | `src/Python/common/security.py`, `Get-ArcAgentConfig`, `Start-ArcDiagnostics`, `Get-AMAConfig` |
+| Functions with side effects support `-WhatIf` and `-Confirm`. The wrappers in `Invoke-NetFirewallRule.ps1` do not. Nothing calls them today, and a new caller must ask first. | `src/Powershell`, as `CLAUDE.md` requires |
 | Workflows have a read-only token and use actions pinned by commit. Secrets are scanned on every push. | `.github/workflows` |
 
 On Windows the model check is in the PowerShell wrappers. Start the engine through them, not directly.
