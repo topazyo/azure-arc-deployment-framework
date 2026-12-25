@@ -41,6 +41,7 @@ The test workflow runs on pull requests to `main` and `develop`. Pushing a norma
 - **Dependencies.** `requirements.txt` holds exact pins. A new package or a changed pin needs the owner's approval. When a pin changes, change it in `scripts/cloud/setup.sh` too.
 - **PowerShell.** Functions with side effects declare `SupportsShouldProcess` and call `$PSCmdlet.ShouldProcess()`. Secrets are `[SecureString]`, never `[string]`. `New-ArcDeployment` returns the onboarding command and never runs it.
 - **Paths are case-sensitive on Linux.** The folders are `src/Powershell` and `tests/Powershell`.
+- **Threat model.** Read `docs/SECURITY.md` before you change model loading, process arguments, remediation actions, credentials or workflows. It also lists what is not a threat here, so do not add guards for those.
 - Do not weaken a check to make it pass: no `continue-on-error`, no skipped tests, no new entries in `.gitleaksignore` or allowlists in `.gitleaks.toml`.
 
 ## Git
