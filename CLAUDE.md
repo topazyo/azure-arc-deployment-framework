@@ -28,8 +28,8 @@ The test workflow runs on pull requests to `main` and `develop`. Pushing a norma
 
 ## Cloud sessions
 
-- `scripts/cloud/setup.sh` is the environment's setup script. It installs Python packages in `/opt/arc-venv`, PowerShell, PSScriptAnalyzer and gitleaks, and records each result in `/opt/arc-cloud/status`. If a tool is missing, read that file first.
-- Use `/opt/arc-venv/bin/python`. The system Python does not have the pinned packages.
+- `scripts/cloud/setup.sh` installs what the checks need. An environment made for this repository runs it before the session starts. In any other environment, `verify.sh` runs it when a tool is missing. It installs Python packages in `/opt/arc-venv`, PowerShell, PSScriptAnalyzer and gitleaks, and records each result in `/opt/arc-cloud/status`. If a tool is missing, read that file first.
+- Use `/opt/arc-venv/bin/python`. The system Python does not have the pinned packages. If that path does not exist yet, run `verify.sh` first.
 - `gh pr` and `gh issue` do not work, because the GitHub proxy blocks GraphQL. Use the built-in GitHub tools or REST, for example `gh api repos/topazyo/azure-arc-deployment-framework/commits/<sha>/check-runs`.
 - The VM has no Azure credentials and does not need any. Never run `Connect-AzAccount`, `azcmagent` or a real deployment. If a task seems to need them, stop and say so.
 - Only a short list of hosts is reachable. If a request is blocked, report the host. Do not look for a way around it.
