@@ -326,7 +326,7 @@ python .\src\Python\invoke_ai_engine.py --servername SERVER01 --analysistype Ful
 ### Remediation pipeline
 
 - Use `Start-AIRemediationWorkflow` with validated issue-pattern, remediation-rule, and validation-rule packs
-- Preserve fixture IDs and remediation action IDs when validating custom rule packs
+- Keep the IDs that link custom rule packs consistent: a remediation rule's `AppliesToId` or `RemediationActionId` equals the pattern's `SuggestedRemediationId` (or its `IssueId` when it has no suggested ID), and a validation rule's `AppliesToRemediationActionId` equals the remediation rule's `RemediationActionId`
 
 Recommended workflow sequence:
 
@@ -350,7 +350,7 @@ $params = @{
 Start-AIRemediationWorkflow @params
 ```
 
-Use `Automatic` mode only when the rule pack is already trusted:
+Use `Automatic` mode only when the rule pack is already trusted. This example passes no pattern or remediation pack, so the built-in ones are used; for a low-disk event, their `REM_RunDiskCleanup` action starts `cleanmgr.exe`:
 
 ```powershell
 $params = @{
@@ -374,7 +374,7 @@ Use the following table to choose the first diagnostic move instead of jumping s
 | AMA or workspace-specific failures appear only when `-WorkspaceId` is supplied | Workspace binding, AMA health, or ingestion path | Re-run `Start-ArcTroubleshooter` with the same workspace ID and inspect the AMA diagnostics phase separately from Arc agent health | Troubleshooter report, workspace ID used, AMA-specific logs |
 | `Get-PredictiveInsights` throws before returning data | Python runtime, script path, config path, or model path | Validate Python availability, confirm the resolved `invoke_ai_engine.py` path, and confirm `AIConfigPath` and `AIModelDirectory` exist and match the environment | PowerShell stderr, Python stderr JSON, correlation ID |
 | Predictive analysis returns output but looks inconsistent with system state | Config drift or placeholder model usage | Compare `ai_config.json`, model directory contents, and recent telemetry inputs before assuming model failure | Config file, model directory path, input payload used |
-| Assisted remediation resolves actions but no execution happens | Expected for approval-first flow | Review the summary object and validation rules, then rerun in `Automatic` mode only after confirming the rule pack is trusted | Action summary object, remediation log, validation rules |
+| Assisted remediation resolves actions but no execution happens | An action runs only when its prompt is answered `y`; `-WhatIf` skips it, and `Manual` actions are only reported | Check `RemediationsAttempted` for `SkippedByUser`, `SkippedWhatIf` or `ManualActionRequired`, then rerun in `Assisted` mode if needed; use `Automatic` mode only after confirming the rule pack is trusted | Action summary object, remediation log, validation rules |
 | Automatic remediation runs but validation still fails | Rule-pack mismatch or incomplete remediation action | Inspect validation reports, remediation logs, and the canonical fixture IDs before changing implementation code | Validation report, remediation log, exact fixture files |
 
 ### Escalation Paths And Ownership
@@ -475,7 +475,7 @@ $params = @{
 Start-AIRemediationWorkflow @params
 ```
 
-Consume-and-export example for queue-style handoff:
+Consume-and-export example for queue-style handoff. It runs the actions without asking, and uses the built-in patterns and rules (see the `Automatic` example above):
 
 ```powershell
 $params = @{
@@ -537,7 +537,7 @@ When capturing evidence for a deployment or troubleshooting incident, preserve:
 
 1. The exact command line or cmdlet invocation; for onboarding, the generated command with its placeholder, never one with a secret filled in.
 2. The correlation ID when one exists.
-3. The relevant transcript log or stderr JSON.
+3. The relevant transcript log or stderr JSON, never one that captured a secret.
 4. The generated JSON report or diagnostics artifact.
 5. The baseline, fixture, or config files used during the run.
 
@@ -563,7 +563,7 @@ Use this checklist for a normal operating day when you need the shortest safe pa
 6. Use `Start-ArcTroubleshooter` first for broad server failures instead of jumping straight to remediation.
 7. Use `Get-PredictiveInsights` only after confirming Python, config, and model paths are correct for the environment.
 8. Start remediation in `Assisted` mode for new or changed rule packs and move to `Automatic` only when the pack is trusted.
-9. Preserve transcripts, JSON reports, stderr JSON, fixture files, and coverage artifacts as the evidence package.
+9. Preserve transcripts (never one that captured a secret), JSON reports, stderr JSON, fixture files, and coverage artifacts as the evidence package.
 10. Escalate by workflow area with the evidence package instead of summarizing the issue from memory.
 
 ## 8. Role-Oriented Operator Examples
@@ -593,7 +593,7 @@ Test-ConfigurationDrift -BaselinePath '.\tests\Powershell\fixtures\drift_baselin
 Operational emphasis:
 
 - Preserve the correlation ID, the generated onboarding command, the drift log, and any storage-pressure evidence together. Never store a copy of the command with a secret filled in.
-- If remediation is needed, confirm backup targets are reachable before allowing automatic actions that modify server state.
+- If remediation is needed, take your own backup before allowing automatic actions that modify server state: `Start-AIRemediationWorkflow` does not make one.
 - Escalate with the exact baseline path and validation output if the file server diverges from the expected hardening baseline.
 
 ### Application server example
