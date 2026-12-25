@@ -5,7 +5,7 @@ description: Run this repository's lint, test, analyzer and secret checks and re
 
 # Verify a change
 
-1. Commit your work or leave it in the working tree. Both are scanned.
+1. Run `git add` on new files. The secret scan covers commits, staged changes and edits to tracked files, but not untracked files.
 2. Run the checks from the repository root, with a 10-minute timeout:
 
    ```bash
