@@ -218,8 +218,8 @@ function Initialize-GitHooks {
     try {
         Write-Information "Initializing Git hooks..."
         
-        if ($env:GIT_DIR) {
-            throw "GIT_DIR is set, so Git answers for '$env:GIT_DIR' instead of '$WorkingDirectory'. No hook was written."
+        if ($env:GIT_DIR -or $env:GIT_COMMON_DIR) {
+            throw "GIT_DIR or GIT_COMMON_DIR is set, so Git may answer for another repository than '$WorkingDirectory'. No hook was written."
         }
         $customHooksPath = git -C $WorkingDirectory config --get core.hooksPath
         if ($LASTEXITCODE -eq 0) {

@@ -16,7 +16,7 @@ Describe 'Initialize-GitHooks' {
         $savedEnvironment = @{}
         foreach ($variable in 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_CONFIG_GLOBAL', 'GIT_CEILING_DIRECTORIES', 'VIRTUAL_ENV') {
             $savedEnvironment[$variable] = [Environment]::GetEnvironmentVariable($variable)
-            [Environment]::SetEnvironmentVariable($variable, $null)
+            Set-Item -Path "env:$variable" -Value $null
         }
         $env:GIT_CEILING_DIRECTORIES = $TestDrive
         $env:GIT_CONFIG_GLOBAL = Join-Path $TestDrive 'gitconfig'
@@ -42,7 +42,7 @@ Describe 'Initialize-GitHooks' {
 
     AfterAll {
         foreach ($variable in $savedEnvironment.Keys) {
-            [Environment]::SetEnvironmentVariable($variable, $savedEnvironment[$variable])
+            Set-Item -Path "env:$variable" -Value $savedEnvironment[$variable]
         }
     }
 
@@ -75,15 +75,18 @@ Describe 'Initialize-GitHooks' {
         Get-ChildItem -LiteralPath $repo.Main -Recurse -Force -Filter 'pre-commit*' | Should -BeNullOrEmpty
     }
 
-    It 'stops and writes no hook when GIT_DIR names another repository' {
-        $repo = New-TestRepository 'git-dir'
-        $other = New-TestRepository 'git-dir-other'
-        $env:GIT_DIR = Join-Path $other.Main '.git'
+    It 'stops and writes no hook when <Exported> names another repository' -ForEach @(
+        @{ Exported = 'GIT_DIR' }
+        @{ Exported = 'GIT_COMMON_DIR' }
+    ) {
+        $repo = New-TestRepository $Exported
+        $other = New-TestRepository "$Exported-other"
+        Set-Item -Path "env:$Exported" -Value (Join-Path $other.Main '.git')
         try {
-            { Install-Hook $repo.Main } | Should -Throw -ExpectedMessage '*GIT_DIR is set*'
+            { Install-Hook $repo.Main } | Should -Throw -ExpectedMessage '*GIT_COMMON_DIR is set*'
         }
         finally {
-            $env:GIT_DIR = $null
+            Set-Item -Path "env:$Exported" -Value $null
         }
         Get-ChildItem -LiteralPath $repo.Main, $other.Main -Recurse -Force -Filter 'pre-commit*' | Should -BeNullOrEmpty
     }
