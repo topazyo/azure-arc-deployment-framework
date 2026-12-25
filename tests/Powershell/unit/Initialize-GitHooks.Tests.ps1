@@ -110,13 +110,15 @@ Describe 'Initialize-GitHooks' {
         { Install-Hook $repo.Main } | Should -Throw -ExpectedMessage '*\hooks\pre-commit.ps1*'
     }
 
-    It 'stops when <File> cannot be written' -ForEach @(
+    # A mock, because Set-Content on a folder or a read-only file throws without -ErrorAction Stop.
+    It 'stops when the write of <File> fails' -ForEach @(
         @{ File = 'pre-commit.ps1' }
         @{ File = 'pre-commit' }
     ) {
-        $repo = New-TestRepository "blocked-$File"
-        New-Item -ItemType Directory -Path (Join-Path $repo.Hooks $File)
-        { Install-Hook $repo.Main } | Should -Throw -ExpectedMessage "*\hooks\$File'*"
+        $repo = New-TestRepository "failed-$File"
+        Mock Set-Content { Write-Error 'the write failed' -ErrorAction ($PesterBoundParameters['ErrorAction'] ?? 'Continue') } -ParameterFilter { $Path -like "*$File" }
+        { Install-Hook $repo.Main } | Should -Throw -ExpectedMessage 'the write failed'
+        Should -Invoke Set-Content -Times 1 -Exactly -ParameterFilter { $Path -like "*$File" }
     }
 
     # The venv python is a copy of where.exe, which rejects the hook's arguments, so each run ends at the first tool.
@@ -140,6 +142,7 @@ Describe 'Initialize-GitHooks' {
         finally {
             $env:VIRTUAL_ENV = $null
         }
-        @($output | ForEach-Object { "$_" }) | Should -Contain "Using Python: $want"
+        # Only this line: escape characters in the tools' output would break Pester's result file when the row fails.
+        @($output | ForEach-Object { "$_" }) -match '^Using Python: ' | Should -Be "Using Python: $want"
     }
 }
