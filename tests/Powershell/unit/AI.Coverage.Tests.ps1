@@ -685,8 +685,10 @@ function Get-ValidationStep {
                 -ValidationRulesPath        "$TestDrive\fake_rules.json" `
                 -LogPath                    "$TestDrive\wrap_valfallback.log"
 
-            # ValidationRulesPath was given but no steps → fallback fires → at least 1 validation report
-            $result.ValidationFailedCount | Should -BeGreaterOrEqual 0
+            $result.OverallStatus | Should -BeExactly 'CompletedWithValidationFailures'
+            $result.ValidationFailedCount | Should -Be 1
+            @($result.ValidationReports).Count | Should -Be 1
+            $result.ValidationReports[0].Notes | Should -BeExactly 'Validation requested but no validation reports were produced.'
         }
     }
 }

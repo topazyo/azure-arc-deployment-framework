@@ -520,7 +520,6 @@ Describe 'Start-AIRemediationWorkflow (module): a named rule file that cannot be
         # The whole warning is compared, so it cannot hold the parser's message or text from the file.
         function script:Assert-RuleFileStop {
             param($Run, [string]$Parameter, [string]$Path, [string]$Reason)
-            $Run.Summary.OverallStatus | Should -BeExactly 'FailedWithError'
             @($Run.Summary.RemediationsAttempted).Count | Should -Be 0
             $Run.Summary.FeaturesGeneratedCount | Should -Be 0 -Because 'the first stage must not run'
             $Run.Warnings.Count | Should -Be 1
@@ -558,28 +557,34 @@ Describe 'Start-AIRemediationWorkflow (module): a named rule file that cannot be
         }
         $files = $script:GoodRuleFile.Clone()
         $files[$ParameterName] = $path
-        Assert-RuleFileStop -Run (Invoke-RuleFileRun -Extra $files) -Parameter $ParameterName -Path $path -Reason $reason
+        $run = Invoke-RuleFileRun -Extra $files
+        $run.Summary.OverallStatus | Should -BeExactly 'FailedWithError'
+        Assert-RuleFileStop -Run $run -Parameter $ParameterName -Path $path -Reason $reason
     }
 
     It 'stops when the path names <Case>' -ForEach @(
         @{ Case = 'a folder'; Reason = 'it was not found' }
         @{ Case = 'an empty file'; Reason = 'its text does not start with {, and it must hold one JSON object' }
         @{ Case = 'a file with a comment before the object'; Reason = 'its text does not start with {, and it must hold one JSON object' }
+        @{ Case = 'a file with a NUL character before the object'; Reason = 'its text does not start with {, and it must hold one JSON object' }
         @{ Case = 'several files through a wildcard'; Reason = 'it matches more than one file or folder' }
         @{ Case = 'a good and an empty file through a wildcard'; Reason = 'it matches more than one file or folder' }
         @{ Case = 'a file and a folder through a wildcard'; Reason = 'it matches more than one file or folder' }
         @{ Case = 'a file with brackets in its name'; Reason = 'it was not found' }
         @{ Case = 'a file whose root is a string'; Reason = "it has no list with entries under 'remediationRules'" }
+        @{ Case = 'a file whose root is a number'; Reason = "it has no list with entries under 'remediationRules'" }
+        @{ Case = 'a file whose root is true'; Reason = "it has no list with entries under 'remediationRules'" }
         @{ Case = 'a file whose root is one rule, not a list'; Reason = "it has no list with entries under 'remediationRules'" }
         @{ Case = 'a file whose root list holds only null'; Reason = "it has no list with entries under 'remediationRules'" }
         @{ Case = 'a file without the root name'; Reason = "it has no list with entries under 'remediationRules'" }
-        @{ Case = 'a file another process has locked'; Reason = 'it could not be read' }
+        @{ Case = 'a file held open without sharing'; Reason = 'it could not be read' }
     ) {
         $lock = $null
         switch ($Case) {
             'a folder' { $path = $script:RuleFileDir }
             'an empty file' { $path = New-RuleFile 'empty.json' '' }
             'a file with a comment before the object' { $path = New-RuleFile 'comment.json' "// mine`r`n$($script:OwnRuleText)" }
+            'a file with a NUL character before the object' { $path = New-RuleFile 'nul-lead.json' ([string][char]0 + $script:OwnRuleText) }
             'several files through a wildcard' {
                 $null = New-RuleFile 'several-1.json' $script:OwnRuleText
                 $null = New-RuleFile 'several-2.json' $script:OwnRuleText
@@ -597,10 +602,12 @@ Describe 'Start-AIRemediationWorkflow (module): a named rule file that cannot be
             }
             'a file with brackets in its name' { $path = New-RuleFile 'bracket[1].json' $script:OwnRuleText }
             'a file whose root is a string' { $path = New-RuleFile 'root-string.json' '{ "remediationRules": "none" }' }
+            'a file whose root is a number' { $path = New-RuleFile 'root-number.json' '{ "remediationRules": 7 }' }
+            'a file whose root is true' { $path = New-RuleFile 'root-true.json' '{ "remediationRules": true }' }
             'a file whose root is one rule, not a list' { $path = New-RuleFile 'root-object.json' ($script:OwnRuleText -replace '\[ | \]', '') }
             'a file whose root list holds only null' { $path = New-RuleFile 'root-null.json' '{ "remediationRules": [ null ] }' }
             'a file without the root name' { $path = New-RuleFile 'root-other.json' '{ "rules": [ { "RuleName": "r" } ] }' }
-            'a file another process has locked' {
+            'a file held open without sharing' {
                 $path = New-RuleFile 'locked.json' $script:OwnRuleText
                 $lock = [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
             }
@@ -610,12 +617,14 @@ Describe 'Start-AIRemediationWorkflow (module): a named rule file that cannot be
         } finally {
             if ($lock) { $lock.Dispose() }
         }
+        $run.Summary.OverallStatus | Should -BeExactly 'FailedWithError'
         Assert-RuleFileStop -Run $run -Parameter 'RemediationRulesPath' -Path $path -Reason $Reason
     }
 
     It 'does not select the built-in rule with the operator''s action ID when the operator''s rule file is missing' {
         $path = Join-Path $script:RuleFileDir 'own-rules-missing.json'
         $run = Invoke-RuleFileRun -InputData $script:OwnInput -Extra @{ IssuePatternDefinitionsPath = $script:OwnPattern; RemediationRulesPath = $path }
+        $run.Summary.OverallStatus | Should -BeExactly 'FailedWithError'
         Assert-RuleFileStop -Run $run -Parameter 'RemediationRulesPath' -Path $path -Reason 'it was not found'
     }
 
@@ -662,6 +671,7 @@ Describe 'Start-AIRemediationWorkflow (module): a named rule file that cannot be
         Set-Content -LiteralPath $stage -Value 'function Find-IssuePatterns { param($InputData, [string]$LogPath, $IssuePatternDefinitionsPath) }'
         $path = Join-Path $script:RuleFileDir 'override-missing.json'
         $run = Invoke-RuleFileRun -Extra @{ FindIssuePatternsPath = $stage; IssuePatternDefinitionsPath = $path }
+        $run.Summary.OverallStatus | Should -BeExactly 'FailedWithError'
         Assert-RuleFileStop -Run $run -Parameter 'IssuePatternDefinitionsPath' -Path $path -Reason 'it was not found'
     }
 
@@ -672,6 +682,7 @@ Describe 'Start-AIRemediationWorkflow (module): a named rule file that cannot be
         { ConvertFrom-Json -InputObject (Get-Content -Raw -LiteralPath $path) -ErrorAction Stop } | Should -Throw '*Pr141Marker*'
         $log = Join-Path $TestDrive 'rule-file.log'
         $run = Invoke-RuleFileRun -NoWhatIf -Extra @{ RemediationRulesPath = $path; LogPath = $log }
+        $run.Summary.OverallStatus | Should -BeExactly 'FailedWithError'
         Assert-RuleFileStop -Run $run -Parameter 'RemediationRulesPath' -Path $path -Reason 'it is not valid JSON'
         $errorLines = @(Get-Content -LiteralPath $log | Where-Object { $_.Contains('[ERROR]') })
         $errorLines.Count | Should -Be 1
