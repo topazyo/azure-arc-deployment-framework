@@ -55,8 +55,7 @@
       "Start-AILearning.ps1 Coverage > runs with WhatIf support": 1,
       "Start-AIRemediationWorkflow.ps1 Coverage > completes with Assisted mode and returns summary object": 1,
       "Start-AIRemediationWorkflow.ps1 Coverage > does not execute actions in Assisted mode without confirmation": 1,
-      "Start-AIRemediationWorkflow.ps1 Coverage > runs Automatic mode and executes resolved actions": 1,
-      "Start-AIRemediationWorkflow.ps1 Coverage > With wrapper scripts for deep workflow coverage > triggers validation fallback when ValidationRulesPath is set but no reports generated": 1
+      "Start-AIRemediationWorkflow.ps1 Coverage > runs Automatic mode and executes resolved actions": 1
     },
     "unit/Core.Coverage.Tests.ps1": {
       "Get-AMAConfig.ps1 Coverage > Get-AMALogCollectionStatus returns status with Invoke-Command mocked": 1,

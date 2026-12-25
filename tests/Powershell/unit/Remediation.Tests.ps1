@@ -349,6 +349,8 @@ function Test-RemediationResult {
 
     It 'runs validation when rules are provided' {
         New-WorkflowRecommendations -Ids 'REC_VAL'
+        # The workflow stops when a rule file it is given cannot be used (PR-141).
+        Set-Content -LiteralPath (Join-Path $TestDrive 'rules.json') -Encoding ASCII -Value '{ "validationRules": [ { "AppliesToRemediationActionId": "REM_NONE" } ] }'
         $input = @([PSCustomObject]@{ Name = 'srv1'; Message = 'Service terminated unexpectedly' })
         $result = Start-AIRemediationWorkflow -InputData $input -RemediationMode 'Automatic' -LogPath (Join-Path $TestDrive 'workflow-validate.log') -ConvertToAIFeaturesPath $script:ConvertDouble -GetAIRecommendationsPath $script:RecoDouble -StartRemediationActionPath $script:StartDouble -GetValidationStepPath $script:GetValidationDouble -TestRemediationResultPath $script:TestValidationDouble -ValidationRulesPath (Join-Path $TestDrive 'rules.json')
 
