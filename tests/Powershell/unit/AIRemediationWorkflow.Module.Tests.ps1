@@ -485,6 +485,202 @@ Describe 'Start-AIRemediationWorkflow (module): a missing stage file' {
     }
 }
 
+# PR-141: a rule file the caller names is checked before any stage runs, and one that cannot be used stops the run.
+# Before, the stage went on without the file, so the run used rules the operator had not chosen.
+Describe 'Start-AIRemediationWorkflow (module): a named rule file that cannot be used' {
+    BeforeAll {
+        $script:NotOneObject = 'its text does not start with {, and it must hold one JSON object'
+        $script:GoodRuleFile = @{
+            IssuePatternDefinitionsPath = Join-Path $script:Fixtures 'issue_patterns_sample.json'
+            RecommendationRulesPath     = $script:RecoRules
+            RemediationRulesPath        = Join-Path $script:Fixtures 'remediation_rules_sample.json'
+            ValidationRulesPath         = Join-Path $script:Fixtures 'validation_rules_sample.json'
+        }
+        $script:RuleFileDir = Join-Path $TestDrive 'rule files'
+        New-Item -ItemType Directory -Path $script:RuleFileDir -Force | Out-Null
+
+        # Writes the text without a BOM and returns the path.
+        function script:New-RuleFile {
+            param([string]$Name, [string]$Text)
+            $file = Join-Path $script:RuleFileDir $Name
+            [System.IO.File]::WriteAllText($file, $Text)
+            $file
+        }
+
+        # The workflow's summary and the text of each warning it wrote.
+        function script:Invoke-RuleFileRun {
+            param([hashtable]$Extra, [switch]$NoWhatIf, [object[]]$InputData = $script:Diagnostics)
+            $output = @(Invoke-FixtureWorkflow -Extra $Extra -NoWhatIf:$NoWhatIf -InputData $InputData 3>&1)
+            [PSCustomObject]@{
+                Summary  = $output[-1]
+                Warnings = @($output | Where-Object { $_ -is [System.Management.Automation.WarningRecord] } | ForEach-Object { $_.Message })
+            }
+        }
+
+        # The whole warning is compared, so it cannot hold the parser's message or text from the file.
+        function script:Assert-RuleFileStop {
+            param($Run, [string]$Parameter, [string]$Path, [string]$Reason)
+            $Run.Summary.OverallStatus | Should -BeExactly 'FailedWithError'
+            @($Run.Summary.RemediationsAttempted).Count | Should -Be 0
+            $Run.Summary.FeaturesGeneratedCount | Should -Be 0 -Because 'the first stage must not run'
+            $Run.Warnings.Count | Should -Be 1
+            $Run.Warnings[0] | Should -BeExactly "-$Parameter '$Path' cannot be used: $Reason. The workflow stops before any stage runs."
+        }
+
+        # A pattern that suggests REM_RunDiskCleanup, which is also the ID of a built-in rule that runs cleanmgr.exe,
+        # and the operator's own rule for that ID, a Manual step.
+        $script:OwnPattern = New-RuleFile 'own-pattern.json' '{ "issuePatterns": [ { "IssueId": "Pr141Disk", "Description": "d", "Severity": "Low", "SuggestedRemediationId": "REM_RunDiskCleanup", "DataSignatures": [ { "Property": "Message", "Operator": "Contains", "Value": "pr141" } ] } ] }'
+        $script:OwnRuleText = '{ "remediationRules": [ { "RemediationActionId": "REM_RunDiskCleanup", "Title": "mine", "Description": "d", "ImplementationType": "Manual", "SuccessCriteria": "s" } ] }'
+        $script:OwnInput = @([PSCustomObject]@{ Source = 'row'; Message = 'pr141 seen' })
+    }
+
+    It 'stops before any stage when -<ParameterName> names a file that is <Kind>' -ForEach @(
+        foreach ($target in @(
+                @{ ParameterName = 'IssuePatternDefinitionsPath'; RootName = 'issuePatterns' }
+                @{ ParameterName = 'RecommendationRulesPath'; RootName = 'rules' }
+                @{ ParameterName = 'RemediationRulesPath'; RootName = 'remediationRules' }
+                @{ ParameterName = 'ValidationRulesPath'; RootName = 'validationRules' }
+            )) {
+            foreach ($kindName in 'missing', 'malformed', 'without entries', 'a one-element array') {
+                @{ ParameterName = $target.ParameterName; RootName = $target.RootName; Kind = $kindName }
+            }
+        }
+    ) {
+        $name = "$ParameterName-$($Kind -replace '\W', '-').json"
+        switch ($Kind) {
+            'missing' { $path = Join-Path $script:RuleFileDir $name; $reason = 'it was not found' }
+            'malformed' { $path = New-RuleFile $name '{ "Pr141Marker": [ '; $reason = 'it is not valid JSON' }
+            'without entries' { $path = New-RuleFile $name "{ `"$RootName`": [] }"; $reason = "it has no list with entries under '$RootName'" }
+            'a one-element array' {
+                $path = New-RuleFile $name ('[' + (Get-Content -Raw -LiteralPath $script:GoodRuleFile[$ParameterName]) + ']')
+                $reason = $script:NotOneObject
+            }
+        }
+        $files = $script:GoodRuleFile.Clone()
+        $files[$ParameterName] = $path
+        Assert-RuleFileStop -Run (Invoke-RuleFileRun -Extra $files) -Parameter $ParameterName -Path $path -Reason $reason
+    }
+
+    It 'stops when the path names <Case>' -ForEach @(
+        @{ Case = 'a folder'; Reason = 'it was not found' }
+        @{ Case = 'an empty file'; Reason = 'its text does not start with {, and it must hold one JSON object' }
+        @{ Case = 'a file with a comment before the object'; Reason = 'its text does not start with {, and it must hold one JSON object' }
+        @{ Case = 'several files through a wildcard'; Reason = 'it matches more than one file or folder' }
+        @{ Case = 'a good and an empty file through a wildcard'; Reason = 'it matches more than one file or folder' }
+        @{ Case = 'a file and a folder through a wildcard'; Reason = 'it matches more than one file or folder' }
+        @{ Case = 'a file with brackets in its name'; Reason = 'it was not found' }
+        @{ Case = 'a file whose root is a string'; Reason = "it has no list with entries under 'remediationRules'" }
+        @{ Case = 'a file whose root is one rule, not a list'; Reason = "it has no list with entries under 'remediationRules'" }
+        @{ Case = 'a file whose root list holds only null'; Reason = "it has no list with entries under 'remediationRules'" }
+        @{ Case = 'a file without the root name'; Reason = "it has no list with entries under 'remediationRules'" }
+        @{ Case = 'a file another process has locked'; Reason = 'it could not be read' }
+    ) {
+        $lock = $null
+        switch ($Case) {
+            'a folder' { $path = $script:RuleFileDir }
+            'an empty file' { $path = New-RuleFile 'empty.json' '' }
+            'a file with a comment before the object' { $path = New-RuleFile 'comment.json' "// mine`r`n$($script:OwnRuleText)" }
+            'several files through a wildcard' {
+                $null = New-RuleFile 'several-1.json' $script:OwnRuleText
+                $null = New-RuleFile 'several-2.json' $script:OwnRuleText
+                $path = Join-Path $script:RuleFileDir 'several-*.json'
+            }
+            'a good and an empty file through a wildcard' {
+                $null = New-RuleFile 'with-empty-1.json' $script:OwnRuleText
+                $null = New-RuleFile 'with-empty-2.json' ''
+                $path = Join-Path $script:RuleFileDir 'with-empty-*.json'
+            }
+            'a file and a folder through a wildcard' {
+                $null = New-RuleFile 'with-folder-1.json' $script:OwnRuleText
+                $null = New-Item -ItemType Directory -Path (Join-Path $script:RuleFileDir 'with-folder-2.json') -Force
+                $path = Join-Path $script:RuleFileDir 'with-folder-*.json'
+            }
+            'a file with brackets in its name' { $path = New-RuleFile 'bracket[1].json' $script:OwnRuleText }
+            'a file whose root is a string' { $path = New-RuleFile 'root-string.json' '{ "remediationRules": "none" }' }
+            'a file whose root is one rule, not a list' { $path = New-RuleFile 'root-object.json' ($script:OwnRuleText -replace '\[ | \]', '') }
+            'a file whose root list holds only null' { $path = New-RuleFile 'root-null.json' '{ "remediationRules": [ null ] }' }
+            'a file without the root name' { $path = New-RuleFile 'root-other.json' '{ "rules": [ { "RuleName": "r" } ] }' }
+            'a file another process has locked' {
+                $path = New-RuleFile 'locked.json' $script:OwnRuleText
+                $lock = [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+            }
+        }
+        try {
+            $run = Invoke-RuleFileRun -Extra @{ RemediationRulesPath = $path }
+        } finally {
+            if ($lock) { $lock.Dispose() }
+        }
+        Assert-RuleFileStop -Run $run -Parameter 'RemediationRulesPath' -Path $path -Reason $Reason
+    }
+
+    It 'does not select the built-in rule with the operator''s action ID when the operator''s rule file is missing' {
+        $path = Join-Path $script:RuleFileDir 'own-rules-missing.json'
+        $run = Invoke-RuleFileRun -InputData $script:OwnInput -Extra @{ IssuePatternDefinitionsPath = $script:OwnPattern; RemediationRulesPath = $path }
+        Assert-RuleFileStop -Run $run -Parameter 'RemediationRulesPath' -Path $path -Reason 'it was not found'
+    }
+
+    It 'uses the operator''s rule when the file is <Case>' -ForEach @(
+        @{ Case = 'named by its path'; FileName = 'own-plain.json'; Lead = ''; Named = 'own-plain.json' }
+        @{ Case = 'matched alone by a wildcard'; FileName = 'own-wild-1.json'; Lead = ''; Named = 'own-wild-*.json' }
+        @{ Case = 'named with its brackets escaped'; FileName = 'own-[1].json'; Lead = ''; Named = 'own-`[1`].json' }
+        @{ Case = 'led by blank lines'; FileName = 'own-blanks.json'; Lead = "`r`n`t  "; Named = 'own-blanks.json' }
+        @{ Case = 'led by a UTF-8 byte order mark'; FileName = 'own-bom.json'; Lead = [string][char]0xFEFF; Named = 'own-bom.json' }
+    ) {
+        $null = New-RuleFile $FileName ($Lead + $script:OwnRuleText)
+        $run = Invoke-RuleFileRun -InputData $script:OwnInput -Extra @{
+            IssuePatternDefinitionsPath = $script:OwnPattern
+            RemediationRulesPath        = Join-Path $script:RuleFileDir $Named
+        }
+        $run.Warnings.Count | Should -Be 0
+        $run.Summary.OverallStatus | Should -BeExactly 'Completed'
+        @($run.Summary.RemediationsAttempted).Count | Should -Be 1
+        $run.Summary.RemediationsAttempted[0].RecommendationTitle | Should -BeExactly 'mine'
+    }
+
+    It 'completes with all four rule files good' {
+        $run = Invoke-RuleFileRun -Extra $script:GoodRuleFile
+        $run.Warnings.Count | Should -Be 0
+        $run.Summary.OverallStatus | Should -BeExactly 'Completed'
+        $run.Summary.RemediationsAttempted[0].RemediationActionId | Should -BeExactly 'REM_JSON_CPUCapture'
+    }
+
+    It 'keeps the built-in rules when each rule path is <Case>' -ForEach @(
+        @{ Case = 'omitted'; Value = $null }
+        @{ Case = 'empty'; Value = '' }
+        @{ Case = 'blank'; Value = '  ' }
+    ) {
+        $paths = @{}
+        if ($null -ne $Value) { foreach ($key in $script:GoodRuleFile.Keys) { $paths[$key] = $Value } }
+        $output = @(Start-AIRemediationWorkflow -InputData $script:Diagnostics -RemediationMode Automatic -WhatIf -LogPath (Join-Path $TestDrive 'built-in.log') @paths 3>&1)
+        @($output | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }).Count | Should -Be 0
+        $output[-1].OverallStatus | Should -BeExactly 'Completed'
+        @($output[-1].RemediationsAttempted | ForEach-Object { $_.RemediationActionId }) | Should -Contain 'REM_CaptureTopProcesses'
+    }
+
+    It 'checks the file when the stage comes from an override' {
+        $stage = Join-Path $script:StageDir 'patterns-without-file.ps1'
+        Set-Content -LiteralPath $stage -Value 'function Find-IssuePatterns { param($InputData, [string]$LogPath, $IssuePatternDefinitionsPath) }'
+        $path = Join-Path $script:RuleFileDir 'override-missing.json'
+        $run = Invoke-RuleFileRun -Extra @{ FindIssuePatternsPath = $stage; IssuePatternDefinitionsPath = $path }
+        Assert-RuleFileStop -Run $run -Parameter 'IssuePatternDefinitionsPath' -Path $path -Reason 'it was not found'
+    }
+
+    It 'logs the reason once as an error, without text from the file' {
+        Mock Start-Process -ModuleName $script:ModuleName { throw 'Start-Process must not run after a rule file is refused' }
+        $path = New-RuleFile 'logged.json' '{ "Pr141Marker": [ '
+        # Premise: the parser's own message names the marker, so a log that held that message would too.
+        { ConvertFrom-Json -InputObject (Get-Content -Raw -LiteralPath $path) -ErrorAction Stop } | Should -Throw '*Pr141Marker*'
+        $log = Join-Path $TestDrive 'rule-file.log'
+        $run = Invoke-RuleFileRun -NoWhatIf -Extra @{ RemediationRulesPath = $path; LogPath = $log }
+        Assert-RuleFileStop -Run $run -Parameter 'RemediationRulesPath' -Path $path -Reason 'it is not valid JSON'
+        $errorLines = @(Get-Content -LiteralPath $log | Where-Object { $_.Contains('[ERROR]') })
+        $errorLines.Count | Should -Be 1
+        $errorLines[0].EndsWith("[ERROR] $($run.Warnings[0])", [System.StringComparison]::Ordinal) | Should -BeTrue
+        (Get-Content -Raw -LiteralPath $log).Contains('Pr141Marker') | Should -BeFalse
+        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+    }
+}
+
 Describe 'Start-AIRemediationWorkflow (module): optional definition fields' {
     It 'detects a pattern whose definition has no Description, Severity or SuggestedRemediationId' {
         $patterns = Get-Content -Raw -LiteralPath (Join-Path $script:Fixtures 'issue_patterns_sample.json') | ConvertFrom-Json
@@ -583,27 +779,28 @@ Describe 'Start-AIRemediationWorkflow on Windows PowerShell 5.1 (script mode)' {
         $script:PowerShell51 = Get-Command -Name powershell.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
         $script:Child = Join-Path $TestDrive 'ps51-child.ps1'
         Set-Content -LiteralPath $script:Child -Encoding ascii -Value @'
-param([string]$SrcRoot, [string]$Fixtures, [string]$Out, [string]$Log, [string]$StartPath)
+param([string]$SrcRoot, [string]$Fixtures, [string]$Out, [string]$Log, [string]$StartPath, [string]$RulesPath)
 . (Join-Path $SrcRoot 'AI\Start-AIRemediationWorkflow.ps1')
 # Windows PowerShell 5.1 writes a JSON array to the pipeline as one object, so assign it first, then @() it.
 $diag = Get-Content -Raw -LiteralPath (Join-Path $Fixtures 'diagnostics_pattern_sample.json') | ConvertFrom-Json
 $diag = @($diag)
 $extra = @{}
 if ($StartPath) { $extra.StartRemediationActionPath = $StartPath }
+if (-not $RulesPath) { $RulesPath = Join-Path $Fixtures 'remediation_rules_sample.json' }
 $r = Start-AIRemediationWorkflow -InputData $diag -RemediationMode Automatic -WhatIf -LogPath $Log @extra `
     -IssuePatternDefinitionsPath (Join-Path $Fixtures 'issue_patterns_sample.json') `
-    -RemediationRulesPath (Join-Path $Fixtures 'remediation_rules_sample.json') `
-    -ValidationRulesPath (Join-Path $Fixtures 'validation_rules_sample.json')
+    -RemediationRulesPath $RulesPath `
+    -ValidationRulesPath (Join-Path $Fixtures 'validation_rules_sample.json') -WarningVariable warned
 $first = @($r.RemediationsAttempted)[0]
-@{ Edition = $PSVersionTable.PSEdition; Attempted = @($r.RemediationsAttempted).Count; ActionsExecuted = $r.ActionsExecuted; Status = if ($first) { [string]$first.Status } else { '' } } |
+@{ Edition = $PSVersionTable.PSEdition; OverallStatus = $r.OverallStatus; Warnings = @($warned | ForEach-Object { [string]$_ }); Attempted = @($r.RemediationsAttempted).Count; ActionsExecuted = $r.ActionsExecuted; Status = if ($first) { [string]$first.Status } else { '' } } |
     ConvertTo-Json -Compress | Set-Content -LiteralPath $Out -Encoding ascii
 '@
         function script:Invoke-Ps51Child {
-            param([string]$StartPath = '')
+            param([string]$StartPath = '', [string]$RulesPath = '')
             $script:PowerShell51 | Should -Not -BeNullOrEmpty -Because 'these rows run the workflow in Windows PowerShell 5.1'
             $out = Join-Path $TestDrive ('ps51-{0}.json' -f [guid]::NewGuid().ToString('N'))
             & $script:PowerShell51 -NoProfile -NonInteractive -File $script:Child -SrcRoot $script:SrcRoot -Fixtures $script:Fixtures `
-                -Out $out -Log (Join-Path $TestDrive 'ps51.log') -StartPath $StartPath | Out-Null
+                -Out $out -Log (Join-Path $TestDrive 'ps51.log') -StartPath $StartPath -RulesPath $RulesPath | Out-Null
             $LASTEXITCODE | Should -Be 0
             $seen = Get-Content -Raw -LiteralPath $out | ConvertFrom-Json
             $seen.Edition | Should -BeExactly 'Desktop'
@@ -615,6 +812,20 @@ $first = @($r.RemediationsAttempted)[0]
         $seen = Invoke-Ps51Child
         $seen.Attempted | Should -Be 1
         $seen.ActionsExecuted | Should -Be 1
+    }
+
+    # On 5.1 the parser's message holds the whole text of a malformed file. The whole warning is compared.
+    It 'stops when the remediation rule file is <Kind>' -ForEach @(
+        @{ Kind = 'malformed'; Text = '{ "Pr141Marker": [ '; Reason = 'it is not valid JSON' }
+        @{ Kind = 'a one-element array'; Text = '[ { "remediationRules": [ { "RemediationActionId": "REM_JSON_CPUCapture", "Title": "t", "ImplementationType": "Manual" } ] } ]'; Reason = 'its text does not start with {, and it must hold one JSON object' }
+    ) {
+        $path = Join-Path $TestDrive "ps51-rules-$($Kind -replace '\W', '-').json"
+        Set-Content -LiteralPath $path -Encoding ascii -Value $Text
+        $seen = Invoke-Ps51Child -RulesPath $path
+        $seen.OverallStatus | Should -BeExactly 'FailedWithError'
+        $seen.Attempted | Should -Be 0
+        @($seen.Warnings).Count | Should -Be 1
+        $seen.Warnings[0] | Should -BeExactly "-RemediationRulesPath '$path' cannot be used: $Reason. The workflow stops before any stage runs."
     }
 
     # On 5.1 a dot-source of a '[x]' path runs the file in 'x' instead; the workflow refuses such a path.

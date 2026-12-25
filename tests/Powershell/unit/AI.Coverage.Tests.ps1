@@ -667,6 +667,9 @@ function Get-ValidationStep {
 }
 '@
 
+            # The workflow stops when a rule file it is given cannot be used (PR-141).
+            Set-Content -LiteralPath "$TestDrive\fake_rules.json" -Value '{ "validationRules": [ { "AppliesToRemediationActionId": "REM_NONE" } ] }'
+
             $inputData = @([PSCustomObject]@{ ServerName = 'WRAP-VAL'; cpu_usage = 0.6 })
 
             $result = Start-AIRemediationWorkflow `
@@ -968,6 +971,8 @@ function Start-RemediationAction {
     }
 
     It 'returns CompletedWithValidationFailures when validation reports fail' {
+        # The workflow stops when a rule file it is given cannot be used (PR-141).
+        Set-Content -LiteralPath "$TestDrive\rules.json" -Value '{ "validationRules": [ { "AppliesToRemediationActionId": "REM_NONE" } ] }'
         $inputData = @([PSCustomObject]@{ ServerName = 'VALFAIL-SRV'; cpu_usage = 0.9 })
 
         $result = Start-AIRemediationWorkflow `
