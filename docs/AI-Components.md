@@ -29,7 +29,7 @@ The Python AI engine, primarily located under `src/Python/`, performs the heavy 
 
 ### 2. Telemetry Processing: `TelemetryProcessor`
     *   **Class**: `src/Python/analysis/telemetry_processor.py::TelemetryProcessor`
-    *   **Purpose**: Cleans raw telemetry data, extracts fundamental features, detects trends and rule-based anomaly patterns, and generates initial insights.
+    *   **Purpose**: Cleans raw telemetry data, extracts fundamental features, detects trends and rule-based anomaly patterns, and generates initial insights. `timestamp` holds date strings or datetimes: a number, or `None` or NaN among date strings, raises `ValueError`.
     *   **Key Functionalities**:
         *   `_handle_missing_values`: Fills missing data using configurable strategies (e.g., mean for numerical, 'unknown' for categorical, `False` for the nullable `boolean` dtype). A boolean column with a gap that pandas holds as `object` gets the categorical fill.
         *   `_extract_features` & `_prepare_feature_matrix`: Prepares data for anomaly detection. `_extract_features` returns nested dictionaries (for example `cpu` and `derived`), and `_flatten_features_for_detection` builds a flat dictionary from the column means, the `derived` values and the CPU and memory averages. Feature selection for the matrix is driven by `config['anomaly_detection_features']`.
@@ -62,7 +62,7 @@ The Python AI engine, primarily located under `src/Python/`, performs the heavy 
     *   **Class**: `src/Python/analysis/RootCauseAnalyzer.py::RootCauseAnalyzer`
     *   **Purpose**: Provides a hypothesized root cause for incidents by integrating rule-based estimation, explainability, and pattern analysis.
     *   **Components**:
-        *   `SimpleRCAEstimator`: A rule-based component that matches keywords from incident descriptions and metric thresholds (defined in `config['rca_estimator_config']['rules']`) to predefined causes, recommendations, and impact scores.
+        *   `SimpleRCAEstimator`: A rule-based component that matches keywords from incident descriptions and metric thresholds (defined in `config['rca_estimator_config']['rules']`) to predefined causes, recommendations, and impact scores. The threshold of the default CPU and memory rules is 0.9, for metrics on a scale from 0 to 1, so a `cpu_usage` of 45 (percent) meets it.
         *   `SimpleRCAExplainer`: Generates template-based explanations for the identified causes, detailing trigger reasons and recommended actions.
     *   **Integration**: Utilizes `PatternAnalyzer` to include contextual patterns in its final report.
     *   **Output**: Produces a structured report including the incident description, predicted root causes (with confidence, impact, recommendation, and trigger reason), primary suspected cause, explanations, identified contextual patterns from `PatternAnalyzer`, and a consolidated list of actionable recommendations.

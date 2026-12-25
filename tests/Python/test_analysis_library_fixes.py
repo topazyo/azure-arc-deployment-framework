@@ -1,4 +1,4 @@
-"""TelemetryProcessor and RootCauseAnalyzer: timestamps, trend units, zero time spans, metric names and logging (PR-85).
+"""TelemetryProcessor and RootCauseAnalyzer: timestamps, trend units, zero time spans, metric names and logging (PR-85, PR-140).
 
 Every timestamp is fixed, so no expected value depends on the clock.
 """
@@ -194,3 +194,131 @@ def test_detect_anomalies_with_two_or_more_rows(matrix, monkeypatch):
 def test_detect_anomalies_without_a_matrix_has_no_status():
     assert TelemetryProcessor({})._detect_anomalies({}) == {
         'detected': False, 'details': [{'error': 'Feature matrix could not be prepared.'}]}
+
+
+# --- timestamps that are refused, and those that are kept (PR-140)
+
+TEXT = [f'2026-01-01T12:0{minute}:00Z' for minute in range(4)]
+DATES = [LATEST + pd.Timedelta(minutes=minute) for minute in range(4)]
+EPOCH = [int(date.timestamp()) for date in DATES]
+NUMBER = 'timestamp must be a date string or a datetime, not a number'
+
+
+def _cpu_ramp(stamps):
+    return TelemetryProcessor({})._prepare_data({'timestamp': stamps, 'cpu_usage': [10, 30, 50, 90]})
+
+
+@pytest.mark.parametrize('stamps, message', [
+    pytest.param(EPOCH, NUMBER, id='epoch-seconds'),
+    pytest.param([second * 10**3 for second in EPOCH], NUMBER, id='epoch-milliseconds'),
+    pytest.param([second * 10**9 for second in EPOCH], NUMBER, id='epoch-nanoseconds'),
+    pytest.param([float(second) for second in EPOCH], NUMBER, id='float-seconds'),
+    pytest.param([float(EPOCH[0]), np.nan, *EPOCH[2:]], NUMBER, id='float-seconds-one-missing'),
+    pytest.param([True, False, True, False], NUMBER, id='booleans'),
+    pytest.param(pd.array([True, False, True, False], dtype='boolean'), NUMBER, id='nullable-booleans'),
+    pytest.param([TEXT[0], np.int64(EPOCH[1]), *TEXT[2:]], NUMBER, id='number-among-text'),
+    pytest.param([TEXT[0], None, *TEXT[2:]], 'timestamp is missing in 1 row(s)', id='none-among-text'),
+    pytest.param([TEXT[0], np.nan, np.nan, TEXT[3]], 'timestamp is missing in 2 row(s)', id='nan-among-text'),
+    pytest.param([TEXT[0], None, *DATES[2:]], 'timestamp is missing in 1 row(s)', id='none-among-text-and-dates'),
+    pytest.param(pd.Categorical([TEXT[0], None, *TEXT[2:]]), 'timestamp is missing in 1 row(s)', id='none-in-a-category-column'),
+    pytest.param(pd.array([TEXT[0], None, *TEXT[2:]], dtype='string'), 'timestamp is missing in 1 row(s)', id='none-in-a-string-column'),
+])
+def test_prepare_data_refuses_numeric_and_missing_timestamps(stamps, message):
+    with pytest.raises(ValueError) as error:
+        _cpu_ramp(stamps)
+    assert str(error.value) == message
+
+
+@pytest.mark.parametrize('stamps, slope_per_hour', [
+    pytest.param(TEXT, 1560.0, id='text'),
+    pytest.param(DATES, 1560.0, id='datetimes'),
+    pytest.param(np.array([text[:-1] for text in TEXT], dtype='datetime64[ns]'), 1560.0, id='datetime64'),
+    pytest.param([DATES[0], None, *DATES[2:]], 10800 / 7, id='datetimes-one-missing'),
+    pytest.param([date and date.tz_localize(None) for date in (DATES[0], None, *DATES[2:])], 10800 / 7, id='naive-datetimes-one-missing'),
+    pytest.param([f'2026010{day}' for day in range(1, 5)], 26 / 24, id='eight-digit-text'),
+    pytest.param(pd.Categorical([TEXT[0]] * 4), 0.0, id='category-of-one-date'),
+])
+def test_prepare_data_keeps_dates(stamps, slope_per_hour):
+    trend = TelemetryProcessor({})._calculate_period_trends(_cpu_ramp(stamps))['cpu_usage']
+    assert trend['slope'] == pytest.approx(slope_per_hour)
+
+
+def test_prepare_data_without_a_timestamp_column():
+    assert TelemetryProcessor({})._prepare_data({'cpu_usage': [10, 30]}).to_dict('list') == {'cpu_usage': [10, 30]}
+
+
+def test_a_missing_datetime_is_sorted_last_and_both_windows_hold_the_trend():
+    stamps = [LATEST, None, LATEST + pd.Timedelta(minutes=20), LATEST + pd.Timedelta(minutes=40)]
+    processor = TelemetryProcessor({})
+    frame = processor._prepare_data({'timestamp': stamps, 'cpu_usage': [10, 90, 30, 50]})
+    assert frame['timestamp'].isna().tolist() == [False, False, False, True]
+    assert frame['cpu_usage'].tolist() == [10, 30, 50, 90]
+    trends = processor._analyze_trends(frame)
+    for period in ('short_term', 'long_term'):
+        assert trends[period]['cpu_usage']['slope'] == pytest.approx(60.0), period
+
+
+# --- rows with fewer than two distinct times (PR-140)
+
+@pytest.mark.parametrize('minutes, cpu, slope_per_hour, skipped', [
+    pytest.param([0, 0, 0, 0], [1.0, 2.0, 3.0, 4.0], 0.0, '(rows: 4, distinct times: 1)', id='one-time'),
+    pytest.param([0, 0, 0, 1], [1.0, 2.0, 3.0, np.nan], 0.0, '(rows: 3, distinct times: 1)', id='second-time-without-a-value'),
+    pytest.param([0, 1], [1.0, 2.0], 0.0, '(rows: 2, distinct times: 2)', id='two-rows'),
+    pytest.param([0, 0, 1], [1.0, 1.0, 2.0], 60.0, None, id='two-times'),
+])
+def test_period_trend_needs_two_distinct_times(minutes, cpu, slope_per_hour, skipped, caplog):
+    frame = pd.DataFrame({'timestamp': [LATEST + pd.Timedelta(minutes=m) for m in minutes], 'cpu_usage': cpu})
+    processor = TelemetryProcessor({})
+    with caplog.at_level(logging.DEBUG, logger=processor.logger.name):
+        trend = processor._calculate_period_trends(frame)['cpu_usage']
+    assert trend['slope'] == pytest.approx(slope_per_hour)
+    assert trend['direction'] == ('stable' if skipped else 'increasing')
+    assert [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR] == []
+    lines = [record.getMessage() for record in caplog.records if 'Skipping trend' in record.getMessage()]
+    assert len(lines) == bool(skipped)
+    assert not skipped or skipped in lines[0]
+
+
+# --- the anomalous row (PR-140)
+
+NOISE = np.random.default_rng(0).normal(size=(41, 2)) + [50.0, 40.0]
+
+
+@pytest.mark.parametrize('matrix, outliers, components', [
+    pytest.param(NOISE[:21, :1] * [1.0, 2.0], {20: [90.0, 180.0]}, 1, id='correlated-columns'),
+    pytest.param(NOISE[:21, :1], {20: [90.0]}, None, id='single-column'),
+    pytest.param(NOISE[:21], {20: [90.0, 41.0]}, 2, id='independent-columns'),
+    pytest.param(NOISE, {10: [80.0, 40.0], 30: [95.0, 40.0]}, 2, id='two-outliers-the-second-larger'),
+])
+def test_detect_anomalies_describes_the_first_anomalous_row(matrix, outliers, components, monkeypatch):
+    matrix = matrix.copy()
+    for row, values in outliers.items():
+        matrix[row] = values
+    names = ['a', 'b'][:matrix.shape[1]]
+    processor = TelemetryProcessor({})
+    monkeypatch.setattr(processor, '_prepare_feature_matrix', lambda features: (matrix, names))
+    measure, distances = processor._calculate_mahalanobis_distance, []
+    monkeypatch.setattr(processor, '_calculate_mahalanobis_distance', lambda rows: distances.append(measure(rows)) or distances[-1])
+    anomalies = processor._detect_anomalies({})
+    assert getattr(processor.pca, 'n_components_', None) == components
+    assert anomalies['detected'] is True
+    first = dict(zip(names, outliers[min(outliers)]))
+    assert [detail['anomalous_feature_values'] for detail in anomalies['details']] == [first]
+    assert len(distances) == 1
+    assert anomalies['details'][0]['distance_score'] == distances[0][min(outliers)]
+
+
+# --- the memory insight (PR-140)
+
+@pytest.mark.parametrize('memory, details', [
+    pytest.param(0.9, [], id='fraction-at-the-limit'),
+    pytest.param(0.95, ['Average memory usage: 95.00%'], id='fraction'),
+    pytest.param(1.0, ['Average memory usage: 100.00%'], id='one-is-a-fraction'),
+    pytest.param(1.01, [], id='small-percentage'),
+    pytest.param(90, [], id='percentage-at-the-limit'),
+    pytest.param(95, ['Average memory usage: 95.00%'], id='percentage'),
+])
+def test_memory_insight_reads_a_fraction_or_a_percentage(memory, details):
+    row = {'timestamp': TEXT[0], 'cpu_usage': 0.1, 'memory_usage': memory}
+    insights = TelemetryProcessor({}).process_telemetry([row])['insights']
+    assert [insight['details'] for insight in insights if insight.get('component') == 'Memory'] == details

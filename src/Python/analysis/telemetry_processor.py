@@ -1,3 +1,4 @@
+import numbers
 import pandas as pd
 import numpy as np
 from typing import Dict, List, Any, Optional, Tuple
@@ -92,6 +93,8 @@ class TelemetryProcessor:
         try:
             # Convert to DataFrame
             df = pd.DataFrame(telemetry_data)
+            if 'timestamp' in df.columns:
+                self._check_timestamps(df['timestamp'])
 
             # Handle missing values
             df = self._handle_missing_values(df)
@@ -113,6 +116,15 @@ class TelemetryProcessor:
         except Exception as e:
             self.logger.error(f"Data preparation failed: {str(e)}")
             raise
+
+    @staticmethod
+    def _check_timestamps(stamps: pd.Series) -> None:
+        """Refuse a number, which does not carry its unit, and a missing value outside a datetime column."""
+        missing = stamps.isna()
+        if any(isinstance(value, (numbers.Number, np.bool_)) for value in stamps[~missing]):
+            raise ValueError("timestamp must be a date string or a datetime, not a number")
+        if missing.any() and not pd.api.types.is_datetime64_any_dtype(stamps):
+            raise ValueError(f"timestamp is missing in {int(missing.sum())} row(s)")
 
     def _handle_missing_values(self, df: pd.DataFrame) -> pd.DataFrame:
         """Handle missing values in telemetry data."""
@@ -404,11 +416,9 @@ class TelemetryProcessor:
 
             if len(anomaly_indices) > 0:
                 anomalies['detected'] = True
-                # feature_matrix[0] contains the values of the features that were used for this one sample.
-                # feature_names_used is the corresponding list of names for
-                # these features.
+                # The detail describes the first anomalous row, the one whose score is reported.
                 anomalous_feature_values = self._get_anomalous_features(
-                    feature_matrix[0],
+                    feature_matrix[anomaly_indices[0]],
                     feature_names_used
                 )
                 anomalies['details'].append({
@@ -473,7 +483,9 @@ class TelemetryProcessor:
                 valid_indices = pd.Series(
                     time_numeric).notna() & series_data.notna()
 
-                if valid_indices.sum() < 3:  # linregress needs at least 3 points for meaningful p-value
+                distinct_times = pd.Series(time_numeric)[valid_indices].nunique()
+                # linregress needs 3 points for a meaningful p-value and 2 distinct times for a slope
+                if valid_indices.sum() < 3 or distinct_times < 2:
                     trends[col_name] = {
                         'slope': 0.0,
                         'intercept': 0.0,
@@ -484,7 +496,7 @@ class TelemetryProcessor:
                         'direction': 'stable'}
                     self.logger.debug(
                         f"Skipping trend for column '{col_name}' due to insufficient data points "
-                        f"({valid_indices.sum()})."
+                        f"(rows: {valid_indices.sum()}, distinct times: {distinct_times})."
                     )
                     continue
 
@@ -702,14 +714,6 @@ class TelemetryProcessor:
             # For now, assuming _identify_patterns's output might be directly
             # usable or processed elsewhere.
 
-            # Prioritize insights
-            insights = sorted(
-                insights,
-                key=lambda x: x.get(
-                    'priority_score',
-                    0.5),
-                reverse=True)  # Assuming priority_score
-
             return insights
 
         except Exception as e:
@@ -789,10 +793,8 @@ class TelemetryProcessor:
 
         try:
             # rowvar=False as features are column vectors
-            covariance = np.cov(features, rowvar=False)
-            if np.isscalar(
-                    covariance):  # Handle case where covariance is scalar (e.g. single feature)
-                covariance = np.array([[covariance]])
+            # np.cov returns a 0-d array for a single column
+            covariance = np.atleast_2d(np.cov(features, rowvar=False))
 
             # Check for singularity before inverting
             if np.linalg.matrix_rank(covariance) < covariance.shape[0]:
@@ -1280,7 +1282,7 @@ class TelemetryProcessor:
 
     def _calculate_requests_per_minute(
             self, df: pd.DataFrame) -> Optional[float]:
-        """Calculate throughput in requests per minute; None when rows with a request_count span no time."""
+        """Calculate throughput in requests per minute; None when the rows span no time."""
         if 'request_count' not in df.columns or 'timestamp' not in df.columns or len(df) == 0:
             return 0.0
 
@@ -1327,14 +1329,16 @@ class TelemetryProcessor:
             })
 
         # Memory insights
-        memory_features = features.get('memory', {})
-        if memory_features.get('average', 0) > 90:
+        # As for CPU, an average up to 1.0 is a fraction and a larger one a percentage
+        memory_avg = features.get('memory', {}).get('average', 0)
+        memory_pct = memory_avg * 100.0 if memory_avg <= 1.0 else memory_avg
+        if memory_pct > 90:
             insights.append({
                 'type': 'performance',
                 'component': 'Memory',
                 'priority': 'high',
                 'message': 'High memory utilization detected',
-                'details': f"Average memory usage: {memory_features.get('average', 0):.2f}%"
+                'details': f"Average memory usage: {memory_pct:.2f}%"
             })
 
         # Derived feature insights (example)
