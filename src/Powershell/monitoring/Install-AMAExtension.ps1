@@ -74,7 +74,7 @@ function Install-AMAExtension {
             }
             $installState.Steps += @{
                 Name = "Validation"
-                Status = $validation.Success ? "Success" : "Failed"
+                Status = $(if ($validation.Success) { "Success" } else { "Failed" })
                 Details = $validation.Details
             }
 
