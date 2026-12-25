@@ -123,7 +123,7 @@ Predictive models are trained using Python scripts (e.g., `ArcModelTrainer` deta
     *   `anomalies`: Information about detected anomalies and scores; null when the analysis type does not run the anomaly model.
     *   `patterns`: Identified operational patterns.
     *   `recommendations`: A list of actionable recommendations with priority and details.
-    *   `server_name`, `analysis_type_processed`, `timestamp`: Metadata about the analysis.
+    *   `input_servername`, `input_analysistype`: The server name and analysis type the engine received. There is no top-level `timestamp`.
     *   `PSServerName`, `PSAnalysisType`: Parameters passed from PowerShell, added for cross-reference.
 *   **Current AI Engine State**: **Important Note:** The underlying Python AI engine (`invoke_ai_engine.py`) currently uses a **placeholder engine**. This means the insights returned are for demonstration and testing the PowerShell-Python pipeline. They are generated based on simple logic (e.g., server name length) and are **not based on actual trained Machine Learning models or deep telemetry analysis yet.**
 *   **Prerequisites**:

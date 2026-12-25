@@ -22,7 +22,7 @@ The toolkit provides two primary Python CLI entry points:
 ### Synopsis
 
 ```bash
-python invoke_ai_engine.py --servername <name> [options]
+python invoke_ai_engine.py --servername <name> --modeldir <dir> [options]
 ```
 
 ### Required Parameters
@@ -39,7 +39,7 @@ python invoke_ai_engine.py --servername <name> [options]
 | `--serverdatajson` | JSON string | None | Server telemetry data as JSON string |
 | `--remediationoutcomejson` | JSON string | None | Feedback from remediation actions for learning |
 | `--configpath` | path | `src/config/ai_config.json` | Path to AI configuration file |
-| `--modeldir` | path | `src/Python/models_placeholder` | Directory containing model artifacts |
+| `--modeldir` | path | `src/Python/models_placeholder` | Directory that holds the trained model files. Needed in practice: the default folder is not in the repository, so without this option the engine exits with code 2 unless you created and filled that folder |
 | `--exportretrainpath` | path | None | Path to write pending retrain requests as JSON; consumed when `--consumeexportqueue` is set. No file is written without `--remediationoutcomejson`. One run records at most one outcome, so with the default `remediation_update_batch_size` of 10 it adds no retrain request and the exported list is empty |
 | `--consumeexportqueue` | flag | false | Clear/consume the retrain request queue after exporting instead of peeking |
 | `--correlation-id` | string | None | Opaque trace ID injected by the PowerShell caller (`$CorrelationId`); when non-empty, echoed in the JSON result on stdout and as the top-level `correlation_id` of each JSON error on stderr, for cross-process tracing |
@@ -185,12 +185,13 @@ In `message`, `details`, `input_servername` and `input_analysistype`, text that 
 ### Examples
 
 ```bash
-# Basic usage with server name only
-python invoke_ai_engine.py --servername "prod-server-01"
+# Basic usage: server name and trained models
+python invoke_ai_engine.py --servername "prod-server-01" --modeldir "/var/lib/arc/models"
 
 # Full analysis with telemetry data
 python invoke_ai_engine.py \
   --servername "prod-server-01" \
+  --modeldir "/var/lib/arc/models" \
   --analysistype Full \
   --serverdatajson '{"server_name_id": "prod-server-01", "cpu_usage": 0.75, "memory_usage": 0.60}'
 
@@ -212,7 +213,7 @@ python invoke_ai_engine.py \
 ### Synopsis
 
 ```bash
-python run_predictor.py --server-name <name> --telemetrydatajson <json> [options]
+python run_predictor.py --server-name <name> --telemetrydatajson <json> --model-dir <dir> [options]
 ```
 
 ### Required Parameters
@@ -227,8 +228,14 @@ python run_predictor.py --server-name <name> --telemetrydatajson <json> [options
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `--analysis-type` | choice | `Full` | Type: `Full`, `Health`, `Failure`, `Anomaly` |
-| `--model-dir` | path | `data/models/latest` | Directory with model artifacts |
-| `--config-path` | path | `src/config/ai_config.json` | Path to AI configuration |
+| `--model-dir` | path | `data/models/latest` | Directory that holds the trained model files. Needed in practice: the default folder is not in the repository |
+| `--config-path` | path | None | Not used. The option is kept so that existing commands still run |
+
+When `--config-path` is given and the arguments parse, `run_predictor.py` writes this one line to stderr, before any error JSON of its own. Its stdout and exit code do not change:
+
+```json
+{"warning": "UnusedArgument", "message": "--config-path is not used: run_predictor.py reads no AI configuration file."}
+```
 
 ### Input JSON Schema
 
@@ -249,8 +256,8 @@ python run_predictor.py --server-name <name> --telemetrydatajson <json> [options
 ```
 
 **Notes:**
-- Features must match those defined in `ai_config.json` for the target model
-- Missing features are filled with 0.0 or per-model `missing_strategy`
+- The feature names come from the model files, not from `ai_config.json`
+- Missing features are filled with 0.0
 - Feature order is normalized using saved `feature_info` metadata
 
 ### Output JSON Schema
@@ -307,6 +314,8 @@ In `message`, `details`, `input_servername` and `input_analysistype`, text that 
 # Basic health prediction
 python run_predictor.py \
   --server-name "prod-server-01" \
+  --analysis-type Health \
+  --model-dir "/var/lib/arc/models/production" \
   --telemetrydatajson '{"cpu_usage": 0.75, "memory_usage": 0.60}'
 
 # Failure prediction with custom model directory
@@ -330,7 +339,7 @@ python run_predictor.py \
 ### Synopsis
 
 ```powershell
-Get-PredictiveInsights -ServerName <string> [-AnalysisType <string>] [-ServerData <hashtable>]
+Get-PredictiveInsights -ServerName <string> -AIModelDirectory <string> [-AnalysisType <string>] [-ServerData <hashtable>]
 ```
 
 ### Parameters
@@ -338,6 +347,7 @@ Get-PredictiveInsights -ServerName <string> [-AnalysisType <string>] [-ServerDat
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `-ServerName` | string | Yes | Target server name |
+| `-AIModelDirectory` | string | No, but needed in practice | Passed to the engine as `--modeldir` (see its row above) |
 | `-AnalysisType` | string | No | Full, Health, Failure, or Anomaly |
 | `-ServerData` | hashtable | No | Telemetry data as PowerShell hashtable |
 
@@ -345,7 +355,7 @@ Get-PredictiveInsights -ServerName <string> [-AnalysisType <string>] [-ServerDat
 
 ```powershell
 # Get full predictive insights
-$insights = Get-PredictiveInsights -ServerName "server-001" -AnalysisType "Full" -ServerData @{
+$insights = Get-PredictiveInsights -ServerName "server-001" -AIModelDirectory "C:\ArcAI\models" -AnalysisType "Full" -ServerData @{
     cpu_usage = 0.75
     memory_usage = 0.60
     error_count = 2
@@ -360,11 +370,7 @@ $insights.recommendations
 
 ## Configuration Reference
 
-See `ai_config.json` for detailed configuration of:
-- Feature definitions per model type
-- Model hyperparameters
-- Analysis thresholds
-- Pattern analyzer settings
+`src/config/ai_config.json` holds the feature definitions and hyperparameters of each model type. `docs/Configuration.md` lists the keys that are read, including the analysis thresholds and pattern analyzer settings that the shipped file does not set, and the shipped keys that are not read.
 
 JSON Schema available at: `src/config/schemas/ai_config.schema.json`
 

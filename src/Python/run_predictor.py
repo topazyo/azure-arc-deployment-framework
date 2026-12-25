@@ -57,20 +57,29 @@ def build_parser():
     )
     parser.add_argument(
         "--model-dir", type=str, default=DEFAULT_MODEL_DIR,
-        help="Directory where models are stored."
+        help="Directory that holds the trained model files. The default, "
+             "data/models/latest, is not in the repository."
     )
     parser.add_argument(
-        "--config-path", type=str,
-        default=os.path.join(
-            PROJECT_ROOT_ASSUMED, "src", "config", "ai_config.json"
-        ),
-        help="Path to AI configuration file."
+        "--config-path", type=str, default=None,
+        help="Not used: this script reads no AI configuration file. Kept so "
+             "that existing commands still run; giving it writes a JSON "
+             "warning to stderr."
     )
     parser.add_argument(
         "--telemetrydatajson", type=str, required=True,
         help="JSON string containing the telemetry data for prediction."
     )
     return parser
+
+
+def warn_unused_config_path(args):
+    """Write one JSON line to stderr when --config-path is given, because nothing reads it (AR-87)."""
+    if args.config_path is not None:
+        print(json.dumps({
+            "warning": "UnusedArgument",
+            "message": "--config-path is not used: run_predictor.py reads no AI configuration file."
+        }), file=sys.stderr, flush=True)
 
 
 def build_error_emitter(args):
@@ -256,6 +265,7 @@ def main():
     # using specific models. For a more holistic analysis (risk scoring,
     # pattern analysis), use invoke_ai_engine.py.
     args = build_parser().parse_args()
+    warn_unused_config_path(args)
     debug_indent = 4 if os.environ.get('DEBUG_PYTHON_WRAPPER') else None
     emit_structured_error = build_error_emitter(args)
 
