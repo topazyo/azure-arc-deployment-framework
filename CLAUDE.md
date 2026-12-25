@@ -11,7 +11,7 @@ bash .claude/skills/verify/verify.sh            # everything that works on Linux
 bash .claude/skills/verify/verify.sh python     # or: powershell, secrets
 ```
 
-It prints PASS, FAIL or NOT RUN for each check. NOT RUN is not a pass: report it. A REVIEW line means the branch changes the checks themselves: explain why. The full run takes a few minutes, so give the command a 10-minute timeout.
+It prints PASS, FAIL or NOT RUN for each check. NOT RUN is not a pass: report it. NOTE means that the checks ran on other versions than the pins: report it with the PASS. A REVIEW line means the branch changes the checks themselves: explain why. The full run takes a few minutes, so give the command a 10-minute timeout.
 
 | Check | Cloud VM | CI |
 | --- | --- | --- |
