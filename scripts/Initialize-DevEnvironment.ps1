@@ -118,7 +118,8 @@ $endMarker
 
     $pattern = "(?s)$([regex]::Escape($startMarker)).*?$([regex]::Escape($endMarker))"
     if ($existingContent -match $pattern) {
-        $updatedContent = [regex]::Replace($existingContent, $pattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $managedBlock })
+        # Set-Content ends the file with a new line, so the old one is cut first
+        $updatedContent = [regex]::Replace($existingContent.TrimEnd("`r", "`n"), $pattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $managedBlock })
     }
     elseif ([string]::IsNullOrWhiteSpace($existingContent)) {
         $updatedContent = $managedBlock

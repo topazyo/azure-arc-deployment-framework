@@ -77,9 +77,10 @@ Describe 'Initialize-DevEnvironment profile block' {
             $testProfile = Join-Path $repository 'profile.ps1'
             Set-Content -LiteralPath $testProfile -Value '# mine'
             $PROFILE = [pscustomobject]@{ CurrentUserAllHosts = $testProfile }
-            # Every module is there already, so nothing is installed.
-            Mock Get-Module { [pscustomobject]@{ Name = $Name } } -ParameterFilter { $ListAvailable }
+            # Every module is there already, so nothing is installed. Install-Module is mocked first: PowerShell
+            # cannot load the module that holds it while Get-Module is mocked.
             Mock Install-Module { throw 'a module install was started' }
+            Mock Get-Module { [pscustomobject]@{ Name = $Name } } -ParameterFilter { $ListAvailable }
         }
 
         It 'leaves the profile alone when it is run with <Case>' -ForEach @(
@@ -208,8 +209,8 @@ Describe 'Initialize-DevEnvironment profile block' {
 
         It 'stops when a module install fails' {
             $PROFILE = [pscustomobject]@{ CurrentUserAllHosts = Join-Path $TestDrive 'install/profile.ps1' }
-            Mock Get-Module { } -ParameterFilter { $ListAvailable }
             Mock Install-Module { Write-Error 'the step failed' -ErrorAction ($PesterBoundParameters['ErrorAction'] ?? 'Continue') }
+            Mock Get-Module { } -ParameterFilter { $ListAvailable }
             $ErrorActionPreference = 'Continue'
             { Initialize-PowerShellEnvironment 2>$null } | Should -Throw -ExpectedMessage 'the step failed'
             Should -Invoke Install-Module -Times 1 -Exactly
