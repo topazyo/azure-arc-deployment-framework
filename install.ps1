@@ -33,7 +33,7 @@ function Install-Dependencies {
 
     if ($Dev) {
         Write-Host "Installing development dependencies..."
-        # Windows ships Pester 3.4.0, and the tests need version 5. The two have different signers, so without
+        # Windows ships Pester 3.4.0, and the tests need 5.3.0 or later. The two have different signers, so without
         # -SkipPublisherCheck Install-Module refuses the new one.
         if (-not (Get-Module -ListAvailable -FullyQualifiedName @{ ModuleName = 'Pester'; ModuleVersion = '5.3.0' })) {
             Install-Module -Name Pester -MinimumVersion 5.3.0 -Force -SkipPublisherCheck -ErrorAction Stop

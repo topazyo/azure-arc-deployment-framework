@@ -53,7 +53,7 @@ function Install-Module {
     [CmdletBinding()]
     param([string]$Name, [string]$RequiredVersion, [string]$MinimumVersion, [switch]$Force, [switch]$AllowClobber, [switch]$SkipPublisherCheck)
     $skip = if ($PSBoundParameters.ContainsKey('SkipPublisherCheck')) { [string]$SkipPublisherCheck } else { 'not passed' }
-    $script:calls += @{ Name = $Name; MinimumVersion = $MinimumVersion; Skip = $skip; Protocol = Get-Protocol }
+    $script:calls += @{ Name = $Name; MinimumVersion = $MinimumVersion; Force = [bool]$Force; Skip = $skip; Protocol = Get-Protocol }
     if ($Name -eq $script:failing) { Write-Error "no download for $Name" }
 }
 
@@ -103,26 +103,41 @@ $certificate = New-Object System.Security.Cryptography.X509Certificates.X509Cert
 foreach ($start in $Old, 0) {
     $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
     $listener.Start()
-    $server = [powershell]::Create().AddScript({
+    # Windows PowerShell 5.1 can change the value 240 for the whole process when it opens a runspace, so this
+    # runspace is opened before the start value is set.
+    $runspace = [runspacefactory]::CreateRunspace()
+    $runspace.Open()
+    $server = [powershell]::Create()
+    $server.Runspace = $runspace
+    $null = $server.AddScript({
             param($listener, $certificate)
             $client = $listener.AcceptTcpClient()
+            # A client that gives up before its first byte must not leave this read waiting.
+            $client.ReceiveTimeout = 5000
             $stream = New-Object System.Net.Security.SslStream($client.GetStream(), $false)
             try {
                 $stream.AuthenticateAsServer($certificate, $false, [System.Security.Authentication.SslProtocols]::Tls12, $false)
                 $null = $stream.ReadByte()
+            }
+            catch {
+                $reason = $_.Exception
+                while ($null -ne $reason.InnerException) { $reason = $reason.InnerException }
+                "$($reason.GetType().Name) $($reason.HResult): $($reason.Message)"
             }
             finally { $stream.Dispose(); $client.Close() }
         }).AddArgument($listener).AddArgument($certificate)
     $pending = $server.BeginInvoke()
     try {
         Set-Protocol $start
+        $before = Get-Protocol
         $answer = Test-Strict -HostName 'localhost' -Port $listener.LocalEndpoint.Port
-        @{ Case = "handshake-$start"; Success = $answer.Success; Protocol = [string]$answer.Protocol; Error = [string]$answer.Error; After = Get-Protocol }
-        $null = $pending.AsyncWaitHandle.WaitOne(10000)
+        $listenerError = if ($pending.AsyncWaitHandle.WaitOne(10000)) { [string]$server.EndInvoke($pending) } else { 'it did not end' }
+        @{ Case = "handshake-$start"; Before = $before; After = Get-Protocol; Success = $answer.Success; Protocol = [string]$answer.Protocol; Error = [string]$answer.Error; ListenerError = $listenerError }
     }
     finally {
         $listener.Stop()
         $server.Dispose()
+        $runspace.Dispose()
     }
 }
 $certificate.Reset()
@@ -201,6 +216,7 @@ foreach ($start in $Old, 0, 15360) {
         $case.Thrown | Should -BeExactly ''
         $case.Calls.Name -join ',' | Should -BeExactly 'Pester,PSScriptAnalyzer,platyPS'
         $case.Calls[0].MinimumVersion | Should -BeExactly '5.3.0'
+        $case.Calls[0].Force | Should -BeTrue
     }
 
     It 'P2 install.ps1 -Dev skips the publisher check for Pester only' {
@@ -269,7 +285,9 @@ foreach ($start in $Old, 0, 15360) {
     ) {
         $value = if ($Start -eq 'old') { $Old } else { 0 }
         $case = Get-Case "handshake-$value"
-        $case.Error | Should -BeExactly ''
+        $case.Before | Should -Be $value
+        $case.After | Should -Be $value
+        $case.Error | Should -BeExactly '' -Because "the listener reported '$($case.ListenerError)'"
         $case.Success | Should -BeTrue
         $case.Protocol | Should -BeExactly 'Tls12'
     }
