@@ -77,6 +77,9 @@ BeforeAll {
     # The module's Get-ArcAgentConfig reads only the agent root and agentconfig.json; every other
     # UNC path under the test server does not exist, and an unexpected read fails the test.
     Mock Test-Connection -ModuleName $m { $true }
+    # Every other path goes to the real command.
+    Mock Test-Path -ModuleName $m { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
+    Mock Get-Content -ModuleName $m { Microsoft.PowerShell.Management\Get-Content @PesterBoundParameters }
     Mock Test-Path -ModuleName $m -ParameterFilter { "$Path" -like "\\$($script:Server)\*" } {
         "$Path" -in @($script:AgentRoot, $script:AgentConfigPath)
     }

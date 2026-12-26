@@ -102,9 +102,9 @@ jobs:
         shell: pwsh
         run: Install-Module -Name PSScriptAnalyzer -Force -Scope CurrentUser
 
-      - name: Install Pester 5.7.1
+      - name: Install Pester 6.3.0
         shell: pwsh
-        run: Install-Module -Name Pester -RequiredVersion 5.7.1 -Force -Scope CurrentUser -SkipPublisherCheck
+        run: Install-Module -Name Pester -RequiredVersion 6.3.0 -Force -Scope CurrentUser -SkipPublisherCheck
 
       - name: Run PSScriptAnalyzer
         shell: pwsh
@@ -129,7 +129,7 @@ jobs:
           # the checkout or writes outside the sandbox.
           . ./tests/Powershell/_support/Enable-HostMutationGuard.ps1
           $null = Enable-HostMutationGuard -SandboxRoot (Join-Path $env:RUNNER_TEMP 'pester-sandbox')
-          Import-Module Pester -RequiredVersion 5.7.1 -ErrorAction Stop
+          Import-Module Pester -RequiredVersion 6.3.0 -ErrorAction Stop
           $configuration = New-PesterConfiguration
           $configuration.Run.Path = './tests/PowerShell'
           $configuration.Run.PassThru = $true
@@ -163,7 +163,7 @@ jobs:
           $ErrorActionPreference = 'Continue'
           . ./tests/Powershell/_support/Enable-HostMutationGuard.ps1
           $null = Enable-HostMutationGuard -SandboxRoot (Join-Path $env:RUNNER_TEMP 'pester-sandbox')
-          Import-Module Pester -RequiredVersion 5.7.1 -ErrorAction Stop
+          Import-Module Pester -RequiredVersion 6.3.0 -ErrorAction Stop
           $configuration = New-PesterConfiguration
           $configuration.Run.Path = './tests/PowerShell'
           $configuration.Run.PassThru = $true

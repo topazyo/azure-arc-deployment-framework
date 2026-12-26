@@ -458,6 +458,7 @@ Describe 'Get-RemediationAction.ps1 Coverage' {
     BeforeEach {
         Mock Add-Content {} -ErrorAction SilentlyContinue
         Mock New-Item    {} -ErrorAction SilentlyContinue -ParameterFilter { $ItemType -eq 'Directory' }
+        Mock Test-Path   { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path   { $true } -ParameterFilter { $Path -like '*Logs*' }
     }
 

@@ -2227,7 +2227,7 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
         } -ParameterFilter { $ScriptBlock.ToString() -like '*Azure Monitor Agent\config*' }
         Mock Invoke-Command {
             @{ DisplayName = 'Azure Monitor Agent'; ImagePath = 'C:\bin\ama.exe'; Start = 2; Type = 16 }
-        } -ParameterFilter { $ScriptBlock.ToString() -like '*CurrentControlSet\\Services\\AzureMonitorAgent*' }
+        } -ParameterFilter { $ScriptBlock.ToString() -like '*CurrentControlSet\Services\AzureMonitorAgent*' }
         Mock Invoke-Command {
             @{ FileVersion = '1.9.0.0'; ProductVersion = '1.9.0.0' }
         } -ParameterFilter { $ScriptBlock.ToString() -like '*AzureMonitorAgent.exe*' }
@@ -2236,6 +2236,7 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
         $result | Should -Not -BeNullOrEmpty
         $result.ConfigFound | Should -Be $true
         $result.Version | Should -Be '1.9.0.0'
+        $result.ConfigDetails.Registry.DisplayName | Should -Be 'Azure Monitor Agent'
     }
 
     It 'extracts workspaceId from SettingsJson into top-level property' {
