@@ -245,9 +245,15 @@ function Get-PredictiveInsights {
 
         Write-Verbose "Starting Get-PredictiveInsights for server '$ServerName' with analysis type '$AnalysisType'."
 
+        # A caller that silences errors goes on after a throw. So where a later statement could still act,
+        # a return follows, in an if of its own: Windows PowerShell 5.1 can skip the rest of the block that
+        # holds the throw. A return in begin does not stop process, which therefore tests both flags.
+        $pythonFound = $false
+        $engineFound = $false
         $aiEngineScript = $ScriptPath
         if ($aiEngineScript) {
-            if (-not (Test-Path $aiEngineScript)) {
+            $engineFound = Test-Path $aiEngineScript
+            if (-not $engineFound) {
                 Write-PredictiveInsightsLog -Message "AI Engine script 'invoke_ai_engine.py' not found at '$aiEngineScript'. Please specify correct path via -ScriptPath." `
                     -Level Error -Component 'Get-PredictiveInsights'
                 throw "AI Engine script not found."
@@ -260,19 +266,21 @@ function Get-PredictiveInsights {
             if (-not $pythonRoot) { $pythonRoot = Join-Path $PSScriptRoot '..\..\Python' }
             $aiEngineScript = [System.IO.Path]::GetFullPath((Join-Path $pythonRoot 'invoke_ai_engine.py'))
 
-            if (-not (Test-Path $aiEngineScript)) {
+            $engineFound = Test-Path $aiEngineScript
+            if (-not $engineFound) {
                 Write-PredictiveInsightsLog -Message "AI Engine script 'invoke_ai_engine.py' not found at '$aiEngineScript'. Please specify correct path via -ScriptPath." `
                     -Level Error -Component 'Get-PredictiveInsights'
                 throw "AI Engine script not found."
             }
         }
+        if (-not $engineFound) { return }
         Write-Verbose "Using AI Engine script at '$aiEngineScript'."
 
         # Check for the Python executable: probe the name as given, then python3 for the default.
         # -ErrorAction SilentlyContinue silences a refusal's throw that no try encloses; the check then
         # returns nothing, and that probe does not run (PR-117).
-        $pythonFound = $false
         $checkedName = Resolve-PythonExecutable -Name $PythonExecutable
+        if ($null -eq $checkedName) { return }  # refused, so python3 is not tried either
 
         # Windows PowerShell 5.1 turns redirected stderr into an error under 'Stop' or 'Ignore', which
         # ends a probe of a launcher that writes its version there. So each probe runs under 'Continue'.
@@ -319,8 +327,9 @@ function Get-PredictiveInsights {
     }
 
     process {
-        # Reached when the caller silences the throw above: a refused Python must not start.
-        if (-not $pythonFound) { return }
+        # Reached when the caller silences a throw above: without its script the engine must not start,
+        # and a refused Python must not start.
+        if (-not ($engineFound -and $pythonFound)) { return }
         Write-Verbose "Retrieving predictive insights for server '$ServerName' (Analysis: $AnalysisType)..."
 
         # AR-63 (PR-66): the engine unpickles the model files, and unpickling runs code, so the model
@@ -354,8 +363,8 @@ function Get-PredictiveInsights {
             $refusal = "AI model directory refused: $trustReason"
             Write-PredictiveInsightsLog -Message $refusal -Level Error -Component 'Get-PredictiveInsights'
             throw $refusal
-            return  # reached when the caller silences the throw
         }
+        if (-not ($trustLaunchable -or $trustNotChecked)) { return }
 
         $argv = @($aiEngineScript, '--servername', $ServerName, '--analysistype', $AnalysisType)
         if ($trustNotChecked) {
@@ -370,7 +379,11 @@ function Get-PredictiveInsights {
         # The Verbose line below shows the payload's length, not the telemetry itself.
         $displayArgv = $argv
         if ($null -ne $ServerData) {
-            $serverDataJson = ConvertTo-ServerDataJson -Data $ServerData -Name $ServerName
+            # Caught, then thrown outside the catch: a silenced throw in the helper would not stop this call.
+            $refused = $null
+            try { $serverDataJson = ConvertTo-ServerDataJson -Data $ServerData -Name $ServerName } catch { $refused = $_ }
+            if ($null -ne $refused) { throw $refused }
+            if ($null -ne $refused) { return }
             $argv += @('--serverdatajson', $serverDataJson)
             $displayArgv += @('--serverdatajson', "<$($serverDataJson.Length) characters>")
         }
@@ -381,7 +394,10 @@ function Get-PredictiveInsights {
         # backslash in a value can no longer split it or swallow the next argument. Built once,
         # before the retry loop, so a refused value (a NUL character) stops the call here,
         # before any process starts.
-        $arguments = ConvertTo-NativeArgumentString -Argument $argv
+        $refused = $null
+        try { $arguments = ConvertTo-NativeArgumentString -Argument $argv } catch { $refused = $_ }
+        if ($null -ne $refused) { throw $refused }
+        if ($null -ne $refused) { return }
 
         Write-Verbose "Executing: $PythonExecutable $(ConvertTo-NativeArgumentString -Argument $displayArgv) (Timeout: ${TimeoutSeconds}s, MaxRetries: $MaxRetries)"
 
@@ -392,6 +408,7 @@ function Get-PredictiveInsights {
         $stdOut       = ''
         $stdErr       = ''
         $process      = $null
+        $launchFailed = $false
 
         do {
             $attempt++
@@ -403,8 +420,8 @@ function Get-PredictiveInsights {
                 [System.IO.Path]::GetTempPath(),
                 "arc_stderr_${CorrelationId}_${attempt}.txt")
 
-            # A launch failure ends the call: throw is script-terminating, so a caller without
-            # a try never goes on into the timeout and retry path below.
+            # A launch failure ends the call. The flag ends it also when the caller silences the
+            # throw; $process can still hold an earlier run that timed out.
             try {
                 $process = Start-Process -FilePath $pythonLaunchPath -ArgumentList $arguments `
                     -NoNewWindow -PassThru `
@@ -421,7 +438,10 @@ function Get-PredictiveInsights {
                     try { $process.Kill() } catch { Write-Verbose "Failed to terminate timed-out AI Engine process cleanly: $($_.Exception.Message)" }
                 }
             }
-            catch { throw }
+            catch {
+                $launchFailed = $true
+                throw
+            }
 
             $stdOut = Get-Content -Path $stdOutFile -Raw -ErrorAction SilentlyContinue
             $stdErr = Get-Content -Path $stdErrFile -Raw -ErrorAction SilentlyContinue
@@ -441,9 +461,11 @@ function Get-PredictiveInsights {
                 }
                 throw "AI Engine timed out after $TimeoutSeconds seconds (CorrelationId: $CorrelationId)."
             }
+            if ($timedOut) { return }
 
             break  # A run that finished is not run again, whatever its exit code (AR-89).
-        } while ($attempt -lt $maxAttempts)
+        } while ($attempt -lt $maxAttempts -and -not $launchFailed)
+        if ($launchFailed) { return }
 
         $stdErrLines = @(ConvertTo-PredictiveInsightsStderrLine -Text $stdErr)
 
@@ -457,6 +479,7 @@ function Get-PredictiveInsights {
             }
             throw "$failure."
         }
+        if ($process.ExitCode -ne 0) { return }
 
         if ([string]::IsNullOrWhiteSpace($stdOut)) {
             Write-PredictiveInsightsLog -Message "AI Engine returned no output (CorrelationId: $CorrelationId)" `
@@ -464,7 +487,9 @@ function Get-PredictiveInsights {
             Write-PredictiveInsightsStderr -Line $stdErrLines -Level Error -Id $CorrelationId  # empty stdout
             throw "AI Engine returned empty output."
         }
+        if ([string]::IsNullOrWhiteSpace($stdOut)) { return }
 
+        $parsed = $false
         try {
             $insights = $stdOut | ConvertFrom-Json -ErrorAction Stop
             Write-Verbose "Successfully parsed JSON response from AI Engine."
@@ -472,6 +497,7 @@ function Get-PredictiveInsights {
             $insights | Add-Member -MemberType NoteProperty -Name 'PSServerName'      -Value $ServerName    -Force
             $insights | Add-Member -MemberType NoteProperty -Name 'PSAnalysisType'    -Value $AnalysisType  -Force
             $insights | Add-Member -MemberType NoteProperty -Name 'PSCorrelationId'   -Value $CorrelationId -Force
+            $parsed = $true
         }
         catch {
             Write-PredictiveInsightsLog -Message "Failed to parse JSON response from AI Engine (CorrelationId: $CorrelationId)" `
@@ -480,6 +506,7 @@ function Get-PredictiveInsights {
             Write-Verbose "JSON parsing details: $($_.Exception.Message)"
             throw "JSON parsing failed."
         }
+        if (-not $parsed) { return }
 
         # The result is valid here: a logger that fails (an unusable log path, for one) costs a
         # warning, not the result. At base this path wrote no log entry.

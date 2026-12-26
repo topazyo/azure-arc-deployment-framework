@@ -50,15 +50,26 @@ function Initialize-ArcDeployment {
     begin {
         Write-Verbose "Starting Arc Deployment Initialization process."
 
+        # A caller that silences errors goes on after a throw. So where a later statement could still act,
+        # a return follows, in an if of its own: Windows PowerShell 5.1 can skip the rest of the block that
+        # holds the throw. A return in begin does not stop process, which therefore tests both flags.
+        $modulesFound = $false
+        $contextReady = $false
+
         # Check for Az.Accounts and Az.Resources modules
-        if (-not (Get-Module -Name Az.Accounts -ListAvailable)) {
+        $accountsFound = [bool](Get-Module -Name Az.Accounts -ListAvailable)
+        if (-not $accountsFound) {
             Write-Verbose "Az.Accounts module is required. Please install it first."
             throw "Az.Accounts module not found."
         }
-        if (-not (Get-Module -Name Az.Resources -ListAvailable)) {
+        if (-not $accountsFound) { return }
+        $resourcesFound = [bool](Get-Module -Name Az.Resources -ListAvailable)
+        if (-not $resourcesFound) {
             Write-Verbose "Az.Resources module is required. Please install it first."
             throw "Az.Resources module not found."
         }
+        if (-not $resourcesFound) { return }
+        $modulesFound = $accountsFound -and $resourcesFound
 
         # Check Azure Login Status
         $currentContext = Get-AzContext
@@ -66,6 +77,7 @@ function Initialize-ArcDeployment {
             Write-Verbose "Not logged into Azure. Please run Connect-AzAccount first."
             throw "Azure login required."
         }
+        if (-not $currentContext) { return }
 
         Write-Verbose "Current Azure context: Account '$($currentContext.Account)' Subscription '$($currentContext.Subscription.Name)' Tenant '$($currentContext.Tenant.Id)'"
 
@@ -75,6 +87,7 @@ function Initialize-ArcDeployment {
                 Set-AzContext -SubscriptionId $SubscriptionId -TenantId $TenantId -ErrorAction Stop | Out-Null
                 $currentContext = Get-AzContext
                 Write-Verbose "Successfully set Azure context to subscription '$SubscriptionId'."
+                $contextReady = $true
             }
             catch {
                 Write-Verbose "Failed to set Azure context to subscription '$SubscriptionId'. Please ensure you have access and the subscription ID is correct."
@@ -82,10 +95,14 @@ function Initialize-ArcDeployment {
             }
         } else {
             Write-Verbose "Azure context subscription matches the target subscription."
+            $contextReady = $true
         }
     }
 
     process {
+        # Reached also after a silenced throw or an error in begin. Goes on only with both modules and with
+        # a context that matched or a switch that raised no error.
+        if (-not ($modulesFound -and $contextReady)) { return }
         Write-Verbose "Initializing Azure environment for Arc deployment..."
         Write-Verbose "Target Subscription ID: $SubscriptionId"
         Write-Verbose "Target Resource Group Name: $ResourceGroupName"
@@ -93,6 +110,7 @@ function Initialize-ArcDeployment {
         if ($TenantId) { Write-Verbose "Target Tenant ID (informational): $TenantId" }
 
         $rgExists = $false
+        $createFailed = $false
         try {
             Get-AzResourceGroup -Name $ResourceGroupName -ErrorAction SilentlyContinue | Out-Null
             if ($?) { # Check if previous command was successful
@@ -117,6 +135,7 @@ function Initialize-ArcDeployment {
                 }
                 catch {
                     Write-Verbose "Failed to create resource group '$ResourceGroupName'. Error: $($_.Exception.Message)"
+                    $createFailed = $true
                     throw "Resource group creation failed."
                 }
             } else {
@@ -144,6 +163,8 @@ function Initialize-ArcDeployment {
                 }
             }
         }
+
+        if ($createFailed) { return }
 
         $output = [PSCustomObject]@{
             SubscriptionId    = $currentContext.Subscription.Id

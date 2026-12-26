@@ -81,6 +81,8 @@ function Invoke-ArcAnalysis {
     }
 
     process {
+        # Reached when the caller silences the throw above: refused input gets no result and no score.
+        if (-not ($isDictionary -or $isObject)) { return }
         try {
             $findings = New-Object System.Collections.Generic.List[string]
             $recommendations = New-Object System.Collections.Generic.List[string]
@@ -149,6 +151,7 @@ function Invoke-ArcAnalysis {
     }
 
     end {
+        if (-not ($isDictionary -or $isObject)) { return }
         return [PSCustomObject]$analysisResults
     }
 }
