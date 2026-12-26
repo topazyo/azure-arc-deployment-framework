@@ -59,6 +59,7 @@ BeforeDiscovery {
         @{ Id = 'D9'; Title = 'stops without Az.Resources'; Loud = 'no call, threw Az.Resources module not found.'; Quiet = 'no call, returned 0' }
         @{ Id = 'D10'; Title = 'does not switch the subscription without Az.Resources'; Loud = 'no call, threw Az.Resources module not found.'; Quiet = 'no call, returned 0' }
         @{ Id = 'D11'; Title = 'returns nothing when the group cannot be created'; Loud = 'CREATE-TARGET, threw Resource group creation failed.'; Quiet = 'CREATE-TARGET, returned 0' }
+        @{ Id = 'D12'; Title = 'creates no group for a login without a subscription'; Loud = 'no call, returned 0'; Quiet = 'no call, returned 0' }
 
         @{ Id = 'A1'; Title = 'analyzes a dictionary'; Loud = 'no call, returned 1'; Quiet = 'no call, returned 1' }
         @{ Id = 'A2'; Title = 'returns nothing for an array'; Quiet = 'no call, returned 0'
@@ -237,7 +238,8 @@ $null = Invoke-InSpace 'param($Work)
     function global:Get-Module { param($Name, [switch]$ListAvailable) if ($Name -ne $global:State.Missing) { [pscustomobject]@{ Name = $Name } } }
     function global:Get-AzContext {
         if ($global:State.NoLogin) { return }
-        [pscustomobject]@{ Account = ''a''; Subscription = [pscustomobject]@{ Id = $global:Subscription; Name = ''n'' }; Tenant = [pscustomobject]@{ Id = ''t'' } }
+        $subscription = if (-not $global:State.NoSubscription) { [pscustomobject]@{ Id = $global:Subscription; Name = ''n'' } }
+        [pscustomobject]@{ Account = ''a''; Subscription = $subscription; Tenant = [pscustomobject]@{ Id = ''t'' } }
     }
     function global:Set-AzContext {
         [CmdletBinding()]param($SubscriptionId, $TenantId)
@@ -279,6 +281,7 @@ Invoke-DeploymentCase 'D8' @{ Missing = 'Az.Accounts'; Mismatch = $true }
 Invoke-DeploymentCase 'D9' @{ Missing = 'Az.Resources' }
 Invoke-DeploymentCase 'D10' @{ Missing = 'Az.Resources'; Mismatch = $true }
 Invoke-DeploymentCase 'D11' @{ CreateFails = $true }
+Invoke-DeploymentCase 'D12' @{ NoSubscription = $true }
 Invoke-Case 'A1' 'Invoke-ArcAnalysis' @{ DiagnosticData = @{ ServerName = 'SRV' } }
 Invoke-Case 'A2' 'Invoke-ArcAnalysis' @{ DiagnosticData = @(@{ ServerName = 'SRV' }, @{ ServerName = 'SRV' }) }
 Invoke-Case 'A3' 'Invoke-ArcAnalysis' @{ DiagnosticData = 'report text' }

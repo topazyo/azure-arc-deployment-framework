@@ -100,7 +100,7 @@ function Initialize-ArcDeployment {
     }
 
     process {
-        # Without the modules, or in another subscription than the target, nothing may be changed.
+        # Without the modules or a login, or when the target subscription was not set, nothing is changed.
         if (-not ($modulesFound -and $contextReady)) { return }
         Write-Verbose "Initializing Azure environment for Arc deployment..."
         Write-Verbose "Target Subscription ID: $SubscriptionId"
