@@ -56,13 +56,13 @@ graph TD
 
 #### TelemetryProcessor
 - Preprocesses server telemetry data
-- Performs anomaly detection
+- Has an anomaly detection step that never reports an anomaly, because `process_telemetry` gives it one sample per call. The engine's anomaly result comes from ArcPredictor.
 - Is a library class: the engine does not call it
 
 #### PatternAnalyzer
 - Recognizes temporal, behavioral, and failure patterns
 - Analyzes performance trends
-- Needs several records for temporal and behavioral patterns, trends and failure precursors. The engine passes one record, so it finds none of those.
+- Needs several records for temporal and behavioral patterns, trends and failure precursors. The engine passes one record, so with the default settings it finds none of those.
 
 #### ArcPredictor
 - Executes model inference for failure prediction
@@ -104,12 +104,14 @@ sequenceDiagram
     Server->>Azure: Connect
 ```
 
+The Azure Connected Machine agent performs this flow when the operator runs the onboarding command. The framework does not.
+
 ### Security Components
 - Certificate management
 - TLS configuration
 - Network security
 - Identity management
-- Access control
+- Access check on the model directory before the engine loads models
 
 ## Data Flow
 
@@ -156,15 +158,14 @@ These exported commands run remediation steps:
 
 ## Scalability Architecture
 
-Not implemented. The commands work on one server per call.
+Not implemented. The commands work on one server per call. An internal helper, `Invoke-ParallelOperation`, exists, but no command calls it.
 
 ## Integration Points
 
 ### Azure Services
 - Azure Arc
 - Azure Monitor
-- Azure Policy
-- Azure Security Center
+- Azure Policy: one internal helper queries the compliance state, but no exported command calls it
 
 ### External Systems
 None. The code has no SIEM, CMDB or ticketing integration.
@@ -173,9 +174,9 @@ None. The code has no SIEM, CMDB or ticketing integration.
 
 - The Python engine reads `ai_config.json`. `Start-ArcTroubleshooter` reads `analysis-patterns.json`, but its checks are hard-coded and ignore the patterns.
 - The module also loads `server_inventory.json` and `validation_matrix.json`, but no command uses the loaded values.
-- `Set-DataCollectionRules` reads `dcr-templates.json`, but refuses the shipped templates because they name no location or resource group.
-- No code reads `deployment-templates.json`, `monitoring-profiles.json` or `remediation-templates.json`.
-- `Test-ConfigurationDrift` compares the local machine with a baseline file. Built-in checks replace each section that the file does not provide, or all of them when the file is missing or unreadable. The command reports the differences and changes nothing.
+- The internal function `Set-DataCollectionRules` reads `dcr-templates.json`, but refuses the shipped templates because they name no location or resource group.
+- No code reads `deployment-templates.json`, `monitoring-profiles.json` or `remediation-templates.json`. Only scripts that the module does not load read `security-baseline.json`.
+- `Start-ArcTroubleshooter` runs the internal function `Test-ConfigurationDrift`, which compares the local machine with a baseline file (`-DriftBaselinePath`). Built-in checks replace each section that the file does not provide, or all of them when the file is missing or unreadable. The command reports the differences and changes nothing.
 
 ## Monitoring Architecture
 
