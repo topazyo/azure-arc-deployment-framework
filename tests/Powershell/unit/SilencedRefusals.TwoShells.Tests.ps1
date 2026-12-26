@@ -85,7 +85,8 @@ Describe 'Refusals when the caller silences errors' {
 
         # Stands in for python.exe. It notes each start in launcher.log, a --version probe or a run,
         # so a row can tell whether anything started. A run then acts as the name of the engine
-        # script says. Only 5.1's Add-Type can write an .exe.
+        # script says. It stays for half a second, because 5.1 loses the exit code of a process that ends
+        # before its handle is opened. Only 5.1's Add-Type can write an .exe.
         $compile = @'
 param([string]$Target)
 $ErrorActionPreference = 'Stop'
@@ -97,6 +98,7 @@ public static class Launcher {
         bool probe = a.Length > 0 && a[0] == "--version";
         File.AppendAllText(log, probe ? "probe\n" : "run\n");
         if (probe) return 0;
+        System.Threading.Thread.Sleep(500);
         string script = Path.GetFileName(a[0]);
         if (script == "empty.py") return 0;
         Console.Out.Write(script == "notjson.py" ? "not JSON" : "{\"stub\":\"ok\"}");
