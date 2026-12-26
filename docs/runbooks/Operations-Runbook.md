@@ -43,6 +43,8 @@ This runbook is the operator-facing entry point for common deployment, validatio
 Use the repository root as the working directory for all local commands in this runbook.
 
 ```powershell
+# On older Windows versions the session can start without TLS 1.2, and the PowerShell Gallery needs it
+if ([int][Net.ServicePointManager]::SecurityProtocol -ne 0) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 }
 Install-Module -Name Az.Accounts -Force
 Install-Module -Name Az.Resources -Force
 Install-Module -Name Az.ConnectedMachine -Force
@@ -66,7 +68,9 @@ pwsh -File .\scripts\Initialize-DevEnvironment.ps1 -CreateVirtualEnv -InstallDep
 Use a manual bootstrap only when automated hook changes are not allowed on the workstation.
 
 ```powershell
-Install-Module -Name Pester -MinimumVersion 5.3.0 -Force -AllowClobber
+# On older Windows versions the session can start without TLS 1.2, and the PowerShell Gallery needs it
+if ([int][Net.ServicePointManager]::SecurityProtocol -ne 0) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 }
+Install-Module -Name Pester -MinimumVersion 5.3.0 -Force -AllowClobber -SkipPublisherCheck
 Install-Module -Name PSScriptAnalyzer -MinimumVersion 1.20.0 -Force -AllowClobber
 Install-Module -Name platyPS -MinimumVersion 0.14.2 -Force -AllowClobber
 python -m pip install -r requirements.txt
