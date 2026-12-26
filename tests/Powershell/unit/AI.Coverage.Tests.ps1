@@ -160,6 +160,7 @@ Describe 'Get-AIRecommendations.ps1 Coverage' {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
         Mock Add-Content {} -ErrorAction SilentlyContinue
         Mock New-Item    {} -ErrorAction SilentlyContinue -ParameterFilter { $ItemType -eq 'Directory' }
+        Mock Test-Path   { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path   { $true } -ParameterFilter { $Path -like '*Logs*' }
     }
 
@@ -232,6 +233,7 @@ Describe 'Get-AIPredictions.ps1 Coverage' {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
         Mock Add-Content {} -ErrorAction SilentlyContinue
         Mock New-Item    {} -ErrorAction SilentlyContinue -ParameterFilter { $ItemType -eq 'Directory' }
+        Mock Test-Path   { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path   { $true } -ParameterFilter { $Path -like '*Logs*' }
     }
 
@@ -1235,6 +1237,7 @@ Describe 'Get-AIPredictions.ps1 additional branch coverage' {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
         Mock Add-Content {} -ErrorAction SilentlyContinue
         Mock New-Item    {} -ErrorAction SilentlyContinue -ParameterFilter { $ItemType -eq 'Directory' }
+        Mock Test-Path   { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path   { $true } -ParameterFilter { $Path -like '*Logs*' }
     }
 
@@ -1291,6 +1294,7 @@ Describe 'ConvertTo-AIFeatures.ps1 additional branches' {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
         Mock Add-Content {} -ErrorAction SilentlyContinue
         Mock New-Item    {} -ErrorAction SilentlyContinue -ParameterFilter { $ItemType -eq 'Directory' }
+        Mock Test-Path   { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path   { $true } -ParameterFilter { $Path -like '*Logs*' }
     }
 
@@ -1404,6 +1408,7 @@ Describe 'ConvertTo-AIFeatures.ps1 targeted branch coverage' {
 
     It 'loads FeatureDefinition from a JSON file path when file exists' {
         $featureDefJson = '{"textProperties":[{"propertyName":"Message","vectorization":"KeywordCount","keywords":["error"]}]}'
+        Mock Test-Path { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path { $true } -ParameterFilter { $Path -like '*.json' }
         Mock Get-Content { $featureDefJson } -ParameterFilter { $Path -like '*.json' }
         $items = @([PSCustomObject]@{ Message = 'error occurred' })
@@ -1412,6 +1417,7 @@ Describe 'ConvertTo-AIFeatures.ps1 targeted branch coverage' {
     }
 
     It 'falls back to default FE when FeatureDefinition JSON path does not exist' {
+        Mock Test-Path { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path { $false } -ParameterFilter { $Path -like '*.json' }
         $items = @([PSCustomObject]@{ Message = 'test error' })
         $result = ConvertTo-AIFeatures -InputData $items -FeatureDefinition 'C:\Nonexistent\features.json' -LogPath "$TestDrive\cf.log"

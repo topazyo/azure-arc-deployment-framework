@@ -355,6 +355,7 @@ Describe 'Start-RemediationAction: the allowlist file' {
 
     It 'reads the shipped allowlist beside the executor, whatever the location (built-in REM_RunDiskCleanup)' {
         $cleanmgr = Join-Path $script:SysDir 'cleanmgr.exe'
+        Mock Test-Path { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path { $true } -ParameterFilter { $LiteralPath -ceq $cleanmgr }
         $action = New-TestAction -Id 'REM_RunDiskCleanup' -Target 'cleanmgr.exe' -Params @{ Args = '/sagerun:1' }
         Push-Location $TestDrive

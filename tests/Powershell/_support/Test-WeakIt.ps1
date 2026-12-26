@@ -132,7 +132,7 @@ function Test-IsZeroLiteral {
 }
 
 function Test-IsWeakShould {
-    # Operator aliases from Pester 5.7.1: HaveType = BeOfType, GE = BeGreaterOrEqual.
+    # Operator aliases from Pester 6.3.0: HaveType = BeOfType, GE = BeGreaterOrEqual.
     param($ShouldAst)
     $names = @($ShouldAst.CommandElements |
         Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] } |

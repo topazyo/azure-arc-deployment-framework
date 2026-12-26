@@ -838,6 +838,7 @@ Describe 'Start-AIRemediationWorkflow: model directory trust' {
     }
 
     It 'fails the workflow before any action runs when the model-directory helper file is missing' {
+        Mock Test-Path { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path { $false } -ParameterFilter { $LiteralPath -like '*Test-ModelDirectoryTrust.ps1' }
         $run = Invoke-TrustWorkflow
         $run.Result.OverallStatus | Should -BeExactly 'FailedWithError'

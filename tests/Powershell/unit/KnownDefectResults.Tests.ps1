@@ -2,7 +2,7 @@
 # KnownDefect message check CI runs on the tagged tests' NUnit XML. Every case
 # writes its result XML and manifest under TestDrive and runs the check in a
 # child process, so exit codes are the ones CI sees. The real-Pester rows run
-# Pester 5.7.1 in a child process over fixture files written under TestDrive,
+# Pester 6.3.0 in a child process over fixture files written under TestDrive,
 # outside this suite's discovery. Cmdlets are module-qualified: an earlier file
 # in the run (Validation.Tests.ps1) replaces New-Item, Set-Content and others
 # with global functions.
@@ -269,7 +269,7 @@ Describe 'Test-KnownDefectResults.ps1 on results Pester writes' {
         $runner = @'
 param([string]$Root)
 $ErrorActionPreference = 'Stop'
-Import-Module Pester -RequiredVersion 5.7.1
+Import-Module Pester -RequiredVersion 6.3.0
 foreach ($name in 'pin', 'throw', 'none', 'beforeall', 'fixed') {
     $c = New-PesterConfiguration
     $c.Run.Path = Join-Path (Join-Path $Root $name) 'Fixture.Tests.ps1'

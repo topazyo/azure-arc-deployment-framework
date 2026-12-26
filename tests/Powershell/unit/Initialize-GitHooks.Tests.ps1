@@ -116,6 +116,7 @@ Describe 'Initialize-GitHooks' {
         @{ File = 'pre-commit' }
     ) {
         $repo = New-TestRepository "failed-$File"
+        Mock Set-Content { Microsoft.PowerShell.Management\Set-Content @PesterBoundParameters }
         Mock Set-Content { Write-Error 'the write failed' -ErrorAction ($PesterBoundParameters['ErrorAction'] ?? 'Continue') } -ParameterFilter { $Path -like "*$File" }
         { Install-Hook $repo.Main } | Should -Throw -ExpectedMessage 'the write failed'
         Should -Invoke Set-Content -Times 1 -Exactly -ParameterFilter { $Path -like "*$File" }

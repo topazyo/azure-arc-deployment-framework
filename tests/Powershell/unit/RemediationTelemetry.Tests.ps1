@@ -281,6 +281,7 @@ Describe 'Start-AIRemediationWorkflow remediation telemetry' {
 
     Context 'argument helper' {
         It 'fails the workflow before any action runs when the argument helper file is missing' {
+            Mock Test-Path { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
             Mock Test-Path { $false } -ParameterFilter { $LiteralPath -like '*ConvertTo-NativeArgumentString.ps1' }
             $run = Invoke-TelemetryWorkflow
             $run.Result.OverallStatus | Should -BeExactly 'FailedWithError'
@@ -291,6 +292,7 @@ Describe 'Start-AIRemediationWorkflow remediation telemetry' {
         }
 
         It 'fails the workflow before any action runs when the helper file is missing, under -ErrorAction SilentlyContinue' {
+            Mock Test-Path { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
             Mock Test-Path { $false } -ParameterFilter { $LiteralPath -like '*ConvertTo-NativeArgumentString.ps1' }
             $run = Invoke-TelemetryWorkflow -Extra @{ ErrorAction = 'SilentlyContinue' }
             $run.Result.OverallStatus | Should -BeExactly 'FailedWithError'
@@ -299,6 +301,7 @@ Describe 'Start-AIRemediationWorkflow remediation telemetry' {
         }
 
         It 'runs without the argument helper when telemetry is off' {
+            Mock Test-Path { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
             Mock Test-Path { $false } -ParameterFilter { $LiteralPath -like '*ConvertTo-NativeArgumentString.ps1' }
             $run = Invoke-TelemetryWorkflow -NoTelemetry
             $run.Result.OverallStatus | Should -Not -Be 'FailedWithError'

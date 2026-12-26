@@ -22,7 +22,7 @@ Describe 'Install-RootCertificates.ps1' {
         $result = Install-RootCertificates -CertificatePaths @($certPath) -SkipIfExists
 
         $result[0].Status | Should -Be 'AlreadyExists'
-        Assert-MockCalled Import-Certificate -Times 0
+        Should -Invoke Import-Certificate -Times 0 -Exactly
     }
 
     It 'forces import when requested' {
@@ -37,7 +37,7 @@ Describe 'Install-RootCertificates.ps1' {
         $result = Install-RootCertificates -CertificatePaths @($certPath) -SkipIfExists:$false -ForceImport
 
         $result[0].Status | Should -Be 'Success'
-        Assert-MockCalled Import-Certificate -Times 1
+        Should -Invoke Import-Certificate -Times 1 -Exactly
     }
 }
 

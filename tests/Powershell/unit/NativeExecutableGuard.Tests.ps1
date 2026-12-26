@@ -392,6 +392,7 @@ function Start-RemediationAction {
         @{ Note = ''; Preference = $null }
         @{ Note = ', under -ErrorAction SilentlyContinue'; Preference = 'SilentlyContinue' }
     ) {
+        Mock Test-Path { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path { $false } -ParameterFilter { $LiteralPath -like '*Resolve-NativeExecutable.ps1' }
         $extraParameters = @{}
         if ($Preference) { $extraParameters.ErrorAction = $Preference }
@@ -402,6 +403,7 @@ function Start-RemediationAction {
     }
 
     It 'runs without the guard file when telemetry is off' {
+        Mock Test-Path { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path { $false } -ParameterFilter { $LiteralPath -like '*Resolve-NativeExecutable.ps1' }
         $run = Invoke-GuardWorkflow -Exe $script:Python -NoTelemetry
         $run.Result.OverallStatus | Should -Not -Be 'FailedWithError'

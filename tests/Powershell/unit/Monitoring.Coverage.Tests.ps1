@@ -371,6 +371,7 @@ Describe 'Get-DataCollectionRules.ps1 Coverage' {
     It 'Get-ArcAgentConfig discovers subscription and resource group from registry' {
         . $script:DcrPath -ServerName 'DISCOVER-SRV' -SubscriptionId 'sub-1' -ResourceGroupName 'rg-arc' -LogPath "$TestDrive\dcr-load.log" | Out-Null
 
+        Mock Test-Path { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path { $true } -ParameterFilter { $Path -like 'HKLM:*Azure Connected Machine Agent*' }
         Mock Get-ItemProperty {
             [PSCustomObject]@{
