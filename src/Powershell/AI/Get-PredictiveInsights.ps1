@@ -274,17 +274,23 @@ function Get-PredictiveInsights {
         $pythonFound = $false
         $checkedName = Resolve-PythonExecutable -Name $PythonExecutable
 
+        # Windows PowerShell 5.1 turns redirected stderr into an error under 'Stop' or 'Ignore', which
+        # ends a probe of a launcher that writes its version there. So each probe runs under 'Continue'.
+        $callerPreference = $ErrorActionPreference
         try {
             if ($null -ne $checkedName) {
+                $ErrorActionPreference = 'Continue'
                 & $PythonExecutable --version 2>$null | Out-Null
                 if ($? -or $LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) { $pythonFound = $true }
             }
         } catch { Write-Verbose "Primary Python probe failed for '$PythonExecutable'." }
+        finally { $ErrorActionPreference = $callerPreference }
 
         if (-not $pythonFound -and $PythonExecutable -eq "python") {
             $checkedFallback = Resolve-PythonExecutable -Name 'python3'
             try {
                 if ($null -ne $checkedFallback) {
+                    $ErrorActionPreference = 'Continue'
                     & python3 --version 2>$null | Out-Null
                     if ($? -or $LASTEXITCODE -eq 0 -or $null -eq $LASTEXITCODE) {
                         $PythonExecutable = "python3"
@@ -293,6 +299,7 @@ function Get-PredictiveInsights {
                     }
                 }
             } catch { Write-Verbose "Fallback python3 probe failed." }
+            finally { $ErrorActionPreference = $callerPreference }
         }
 
         if (-not $pythonFound) {
@@ -402,6 +409,9 @@ function Get-PredictiveInsights {
                     -RedirectStandardOutput $stdOutFile `
                     -RedirectStandardError  $stdErrFile `
                     -ErrorAction Stop
+                # Windows PowerShell 5.1 loses the exit code unless the handle is opened while the
+                # process runs, so nothing may come before this line. Test mocks have no Handle.
+                if ($process -is [System.Diagnostics.Process]) { $null = $process.Handle }
 
                 $completed = $process.WaitForExit($TimeoutSeconds * 1000)
                 if (-not $completed) {
