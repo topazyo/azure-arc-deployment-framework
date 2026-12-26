@@ -13,6 +13,11 @@ function Install-Dependencies {
         [switch]$Dev
     )
 
+    # The PowerShell Gallery needs TLS 1.2. The value 0 leaves the choice to Windows, so it stays.
+    if ([int][Net.ServicePointManager]::SecurityProtocol -ne 0) {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    }
+
     Write-Host "Installing required PowerShell modules..."
     $modules = @(
         @{Name = 'Az.Accounts'; Version = '2.7.0'},
@@ -22,20 +27,25 @@ function Install-Dependencies {
 
     foreach ($module in $modules) {
         if (-not (Get-Module -ListAvailable -Name $module.Name)) {
-            Install-Module -Name $module.Name -RequiredVersion $module.Version -Force
+            Install-Module -Name $module.Name -RequiredVersion $module.Version -Force -ErrorAction Stop
         }
     }
 
     if ($Dev) {
         Write-Host "Installing development dependencies..."
+        # Windows ships Pester 3.4.0, and the tests need version 5. The two have different signers, so without
+        # -SkipPublisherCheck Install-Module refuses the new one.
+        if (-not (Get-Module -ListAvailable -FullyQualifiedName @{ ModuleName = 'Pester'; ModuleVersion = '5.3.0' })) {
+            Install-Module -Name Pester -MinimumVersion 5.3.0 -Force -SkipPublisherCheck -ErrorAction Stop
+        }
+
         $devModules = @(
-            'Pester',
             'PSScriptAnalyzer',
             'platyPS'
         )
         foreach ($module in $devModules) {
             if (-not (Get-Module -ListAvailable -Name $module)) {
-                Install-Module -Name $module -Force
+                Install-Module -Name $module -Force -ErrorAction Stop
             }
         }
     }

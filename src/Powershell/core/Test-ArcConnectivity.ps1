@@ -305,8 +305,16 @@ function Test-SslConnection {
             return $true  # Accept all certificates for testing
         })
 
-        # Authenticate
-        $sslStream.AuthenticateAsClient($HostName)
+        # Authenticate. On older Windows versions the one-argument call does not offer TLS 1.2, which Azure needs.
+        # The value 0 leaves the choice to Windows.
+        $protocols = [int][Net.ServicePointManager]::SecurityProtocol
+        if ($protocols -ne 0) {
+            $protocols = $protocols -bor [int][System.Security.Authentication.SslProtocols]::Tls12
+            $sslStream.AuthenticateAsClient($HostName, $null, [System.Security.Authentication.SslProtocols]$protocols, $false)
+        }
+        else {
+            $sslStream.AuthenticateAsClient($HostName)
+        }
 
         # Get connection details
         $result = @{

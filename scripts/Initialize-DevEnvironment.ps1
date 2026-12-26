@@ -187,6 +187,11 @@ function Initialize-PowerShellEnvironment {
     param ()
 
     try {
+        # The PowerShell Gallery needs TLS 1.2. The value 0 leaves the choice to Windows, so it stays.
+        if ([int][Net.ServicePointManager]::SecurityProtocol -ne 0) {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        }
+
         Write-Information "Initializing PowerShell environment..."
 
         # Install required PowerShell modules
@@ -204,7 +209,10 @@ function Initialize-PowerShellEnvironment {
             $required = @{ ModuleName = $module.Name; ModuleVersion = $module.MinimumVersion }
             if (-not (Get-Module -ListAvailable -FullyQualifiedName $required)) {
                 Write-Information "Installing module: $($module.Name)"
-                Install-Module -Name $module.Name -MinimumVersion $module.MinimumVersion -Force -AllowClobber -ErrorAction Stop
+                # Windows ships a Pester with another signer, and without this switch Install-Module refuses the new one.
+                # The other modules do not get the switch at all, not even as $false.
+                $pesterOnly = if ($module.Name -eq 'Pester') { @{ SkipPublisherCheck = $true } } else { @{} }
+                Install-Module -Name $module.Name -MinimumVersion $module.MinimumVersion -Force -AllowClobber @pesterOnly -ErrorAction Stop
             }
             else {
                 Write-Verbose "Module already installed: $($module.Name)"

@@ -82,6 +82,8 @@ git clone https://github.com/topazyo/azure-arc-deployment-framework.git
 ### Manual Installation
 ```powershell
 # Install PowerShell dependencies
+# On older Windows versions the session can start without TLS 1.2, and the PowerShell Gallery needs it
+if ([int][Net.ServicePointManager]::SecurityProtocol -ne 0) { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 }
 Install-Module -Name Az.Accounts -Force
 Install-Module -Name Az.Resources -Force
 Install-Module -Name Az.ConnectedMachine -Force
