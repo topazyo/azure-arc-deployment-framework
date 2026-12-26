@@ -160,6 +160,7 @@ Describe 'Get-AIRecommendations.ps1 Coverage' {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
         Mock Add-Content {} -ErrorAction SilentlyContinue
         Mock New-Item    {} -ErrorAction SilentlyContinue -ParameterFilter { $ItemType -eq 'Directory' }
+        Mock Test-Path   { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path   { $true } -ParameterFilter { $Path -like '*Logs*' }
     }
 
@@ -232,6 +233,7 @@ Describe 'Get-AIPredictions.ps1 Coverage' {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
         Mock Add-Content {} -ErrorAction SilentlyContinue
         Mock New-Item    {} -ErrorAction SilentlyContinue -ParameterFilter { $ItemType -eq 'Directory' }
+        Mock Test-Path   { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path   { $true } -ParameterFilter { $Path -like '*Logs*' }
     }
 
@@ -1235,6 +1237,7 @@ Describe 'Get-AIPredictions.ps1 additional branch coverage' {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
         Mock Add-Content {} -ErrorAction SilentlyContinue
         Mock New-Item    {} -ErrorAction SilentlyContinue -ParameterFilter { $ItemType -eq 'Directory' }
+        Mock Test-Path   { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path   { $true } -ParameterFilter { $Path -like '*Logs*' }
     }
 
@@ -1291,6 +1294,7 @@ Describe 'ConvertTo-AIFeatures.ps1 additional branches' {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
         Mock Add-Content {} -ErrorAction SilentlyContinue
         Mock New-Item    {} -ErrorAction SilentlyContinue -ParameterFilter { $ItemType -eq 'Directory' }
+        Mock Test-Path   { Microsoft.PowerShell.Management\Test-Path @PesterBoundParameters }
         Mock Test-Path   { $true } -ParameterFilter { $Path -like '*Logs*' }
     }
 
