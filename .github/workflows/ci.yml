@@ -261,6 +261,22 @@ jobs:
             test-results-ps.xml
             test-results-ps-known-defect.xml
 
+  # The manifest supports Windows PowerShell 5.1 (AR-19), but the other PowerShell steps run
+  # PowerShell 7, which accepts syntax that 5.1 rejects. This job parses and imports the
+  # module on 5.1; it runs none of its commands.
+  windows-powershell-check:
+    name: Windows PowerShell 5.1 Check
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A child process with the arguments the script's Pester tests use.
+      - name: Parse and import the module
+        shell: powershell
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ./tests/Powershell/_support/Test-WindowsPowerShell51.ps1
+
   install-smoke:
     name: Installer Smoke Test
     runs-on: windows-latest

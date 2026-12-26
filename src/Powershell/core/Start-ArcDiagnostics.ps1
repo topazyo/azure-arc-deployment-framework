@@ -182,7 +182,7 @@ function Start-ArcDiagnostics {
             # Connectivity Tests
             $diagnosticResults.Connectivity = @{
                 Arc = Invoke-DiagnosticCollector -Name 'Connectivity.Arc' -Collector { Test-ArcConnectivity -ServerName $ServerName }
-                AMA = if ($WorkspaceId) { Invoke-DiagnosticCollector -Name 'Connectivity.AMA' -Collector { Test-AMAConnectivity -ServerName $ServerName } }
+                AMA = $(if ($WorkspaceId) { Invoke-DiagnosticCollector -Name 'Connectivity.AMA' -Collector { Test-AMAConnectivity -ServerName $ServerName } })
                 Proxy = Invoke-DiagnosticCollector -Name 'Connectivity.Proxy' -Collector { Get-ProxyConfiguration -ServerName $ServerName }
                 NetworkPaths = Invoke-DiagnosticCollector -Name 'Connectivity.NetworkPaths' -Collector { Test-NetworkPaths -ServerName $ServerName }
             }
@@ -191,7 +191,7 @@ function Start-ArcDiagnostics {
             # Log Collection
             $diagnosticResults.Logs = @{
                 Arc = Invoke-DiagnosticCollector -Name 'Logs.Arc' -Collector { Get-ArcAgentLogs -ServerName $ServerName }
-                AMA = if ($WorkspaceId) { Invoke-DiagnosticCollector -Name 'Logs.AMA' -Collector { Get-AMALogs -ServerName $ServerName } }
+                AMA = $(if ($WorkspaceId) { Invoke-DiagnosticCollector -Name 'Logs.AMA' -Collector { Get-AMALogs -ServerName $ServerName } })
                 System = Invoke-DiagnosticCollector -Name 'Logs.System' -Collector { Get-SystemLogs -ServerName $ServerName -LastHours 24 }
                 Security = Invoke-DiagnosticCollector -Name 'Logs.Security' -Collector { Get-SecurityLogs -ServerName $ServerName -LastHours 24 }
             }

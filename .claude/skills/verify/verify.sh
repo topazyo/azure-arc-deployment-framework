@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs the checks that work on Linux and prints one line per check: PASS, FAIL or NOT RUN.
 # NO INPUT means there was nothing to scan. REVIEW lists changed check or setup files.
+# NOTE means that the checks ran on other versions than the pins: report it with the PASS.
 # Exit code: 0 all passed, 1 a check failed, 3 nothing failed but a check could not run.
 #
 # Pester and the installer smoke test need Windows. CI runs them; this script never does.
@@ -64,11 +65,13 @@ if [ -z "${PIP_CERT:-}" ] && [ -r /etc/ssl/certs/ca-certificates.crt ]; then
 fi
 
 # Succeeds when every "name==version" line in requirements.txt is what is installed.
+# Otherwise it lists every difference.
 pins_match() {
   "$PY" - <<'EOF'
 import re, sys
 from importlib.metadata import PackageNotFoundError, version
 
+differs = []
 for line in open("requirements.txt", encoding="utf-8"):
     pin = re.match(r"([A-Za-z0-9._-]+)==([^\s;#]+)", line)
     if pin:
@@ -77,12 +80,17 @@ for line in open("requirements.txt", encoding="utf-8"):
         except PackageNotFoundError:
             found = "not installed"
         if found != pin[2]:
-            sys.exit(f"{pin[1]}: requirements.txt has {pin[2]}, installed: {found}")
+            differs.append(f"{pin[1]} {found} (pin {pin[2]})")
+if differs:
+    sys.exit(", ".join(differs))
 EOF
 }
 
+# A new linked worktree has no .venv, so try the main checkout's after the checkout's own.
+main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
 PY=''
-for candidate in "$VENV/bin/python" .venv/bin/python .venv/Scripts/python.exe; do
+for candidate in "$VENV/bin/python" .venv/bin/python .venv/Scripts/python.exe \
+  "$main/.venv/bin/python" "$main/.venv/Scripts/python.exe"; do
   [ -x "$candidate" ] && PY="$candidate" && break
 done
 
@@ -101,6 +109,8 @@ if wants python; then
     "$PY" -m pip install -q --disable-pip-version-check --root-user-action=ignore \
       --only-binary=:all: -r requirements.txt && pins_match ||
       reason="the packages in requirements.txt could not be installed"
+  elif ! differs="$(pins_match 2>&1)"; then
+    summary+=("NOTE     $PY does not match requirements.txt: $differs")
   fi
   if [ -n "$reason" ]; then
     skip "flake8" "$reason"

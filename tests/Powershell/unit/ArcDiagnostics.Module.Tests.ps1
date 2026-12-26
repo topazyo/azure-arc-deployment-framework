@@ -110,6 +110,13 @@ Describe 'Start-ArcDiagnostics in module mode with the Arc service absent (AR-11
         $script:R.ArcStatus.Keys | Should -Not -Contain 'Dependencies'
     }
 
+    It 'leaves the AMA connectivity and log items empty without a workspace' {
+        $script:R.Connectivity.Keys | Should -Contain 'AMA'
+        $script:R.Connectivity.AMA | Should -Be $null
+        $script:R.Logs.Keys | Should -Contain 'AMA'
+        $script:R.Logs.AMA | Should -Be $null
+    }
+
     It 'reports each unimplemented log collector as NotImplemented' {
         $script:R.Logs.Arc.Status | Should -BeExactly 'NotImplemented'
         $script:R.Logs.Arc.Message | Should -BeExactly 'Get-ArcAgentLogs is not implemented.'

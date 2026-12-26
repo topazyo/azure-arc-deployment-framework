@@ -220,3 +220,125 @@ Describe 'D' {
         ($script:Classified | Where-Object { $_.Path -eq 'D > weak > w-tag-first' }).Reason | Should -Be 'no-assertion'
     }
 }
+
+Describe 'Test-WeakIt.ps1 and assertions in helper functions' {
+    BeforeAll {
+        # A-Other.Tests.ps1 is read before Helper.Tests.ps1, which calls its helper.
+        $script:HelperFile = @'
+Describe 'D' {
+    BeforeAll {
+        class Checker { [void] AssertOne() { 1 | Should -Be 1 } }
+        function Assert-Strong { param($x) $x | Should -Be 1 }
+        function Assert-Weak { param($x) $x | Should -Not -BeNullOrEmpty }
+        function Assert-Outer { param($x) Assert-Middle $x }
+        function Assert-Middle { param($x) Assert-Strong $x }
+        function Assert-Mocked { Should -Invoke Get-Date -Times 1 }
+        function Get-Plain { 1 }
+        function script:Assert-Scoped { param($x) $x | Should -Be 1 }
+    }
+    It 'strong helper' { Assert-Strong 1 }
+    It 'strong helper in another letter case' { assert-strong 1 }
+    It 'strong helper called after another function' { Get-Plain; Assert-Strong 1 }
+    It 'helper reached through two others' { Assert-Outer 1 }
+    It 'Should -Invoke in a helper' { Assert-Mocked }
+    It 'helper defined with a prefix' { Assert-Scoped 1 }
+    It 'call with script:' { script:Assert-Strong 1 }
+    It 'call with Global:' { Global:Assert-Strong 1 }
+    It 'call with local:' { local:Assert-Strong 1 }
+    It 'call with private:' { private:Assert-Strong 1 }
+    It 'weak inline assertion beside a strong helper' { 1 | Should -Not -BeNullOrEmpty; Assert-Strong 1 }
+    It 'strong helper called only in a mock body' { Mock Get-Date { Assert-Strong 1 }; Get-Plain }
+    It 'weak helper' { Assert-Weak 1 }
+    It 'function without an assertion' { Get-Plain }
+    It 'helper name in a string' { 'Assert-Strong 1' }
+    It 'command with the name of a class method' { AssertOne }
+    It 'helper from another file' { Assert-FromOther 1 }
+}
+Describe 'First definition' {
+    BeforeAll { function Assert-Twice { param($x) $x | Should -Be 1 } }
+    It 'name defined twice, the strong one' { Assert-Twice 1 }
+}
+Describe 'Second definition' {
+    BeforeAll { function Global:Assert-Twice { param($x) $x | Should -Not -BeNullOrEmpty } }
+    It 'name defined twice, the weak one' { Assert-Twice 1 }
+}
+'@
+        $root = New-Suite 'helpers' @{
+            'unit/Helper.Tests.ps1'  = $script:HelperFile
+            'unit/A-Other.Tests.ps1' = @'
+Describe 'Other' {
+    BeforeAll { function Assert-FromOther { param($x) $x | Should -Be 1 } }
+    It 'uses its own helper' { Assert-FromOther 1 }
+}
+'@
+        }
+        $script:HelperReasons = @{}
+        & $script:HostExe -NoProfile -NonInteractive -Command {
+            param($Script, $Root)
+            & $Script -TestRoot $Root -PassThru
+        } -args $script:RatchetScript, $root | ForEach-Object {
+            $script:HelperReasons[($_.Path -split ' > ')[-1]] = $_.Reason
+        }
+        # A ratchet that failed reports no It, which would look like 'accepted' below.
+        $LASTEXITCODE | Should -Be 0
+    }
+
+    It 'accepts <Case>' -ForEach @(
+        @{ Case = 'strong helper' }
+        @{ Case = 'strong helper in another letter case' }
+        @{ Case = 'strong helper called after another function' }
+        @{ Case = 'helper reached through two others' }
+        @{ Case = 'Should -Invoke in a helper' }
+        @{ Case = 'helper defined with a prefix' }
+        @{ Case = 'call with script:' }
+        @{ Case = 'call with Global:' }
+        @{ Case = 'call with local:' }
+        @{ Case = 'call with private:' }
+        @{ Case = 'weak inline assertion beside a strong helper' }
+        # A documented limit: whether the call is reached is not known.
+        @{ Case = 'strong helper called only in a mock body' }
+    ) {
+        # Without this, a case name that is not in the fixture would pass below.
+        $script:HelperFile.Contains("It '$Case' {") | Should -BeTrue
+        $script:HelperReasons.ContainsKey($Case) | Should -BeFalse
+    }
+
+    It 'still reports <Case> as <Reason>' -ForEach @(
+        @{ Case = 'weak helper'; Reason = 'weak-only' }
+        @{ Case = 'function without an assertion'; Reason = 'no-assertion' }
+        @{ Case = 'helper name in a string'; Reason = 'no-assertion' }
+        @{ Case = 'command with the name of a class method'; Reason = 'no-assertion' }
+        @{ Case = 'helper from another file'; Reason = 'no-assertion' }
+        @{ Case = 'name defined twice, the strong one'; Reason = 'no-assertion' }
+        @{ Case = 'name defined twice, the weak one'; Reason = 'no-assertion' }
+    ) {
+        $script:HelperReasons[$Case] | Should -Be $Reason
+    }
+
+    It 'follows a helper that calls itself, and ends' {
+        $root = New-Suite 'recursive' @{
+            'baseline.json'    = '{ "files": {} }'
+            'unit/R.Tests.ps1' = @'
+Describe 'D' {
+    BeforeAll { function Assert-Loop { param($x) if ($x) { Assert-Loop $false }; 1 | Should -Be 1 } }
+    It 'recursive helper' { Assert-Loop $true }
+}
+'@
+        }
+        # Not Invoke-Ratchet: a script that follows the helper for ever must fail this
+        # row, not hang the run.
+        $start = [System.Diagnostics.ProcessStartInfo]::new($script:HostExe)
+        $start.Arguments = '-NoProfile -NonInteractive -File "{0}" -TestRoot "{1}" -BaselinePath "{2}"' -f
+            $script:RatchetScript, $root, (Microsoft.PowerShell.Management\Join-Path $root 'baseline.json')
+        $start.UseShellExecute = $false
+        $start.RedirectStandardOutput = $true
+        $child = [System.Diagnostics.Process]::Start($start)
+        $output = $child.StandardOutput.ReadToEndAsync()
+        if (-not $child.WaitForExit(60000)) {
+            $child.Kill()
+            throw 'Test-WeakIt.ps1 did not end within 60 seconds.'
+        }
+        $child.ExitCode | Should -Be 0
+        $output.Result | Should -Match 'Weak-It ratchet: 0 weak It\(s\)'
+    }
+}

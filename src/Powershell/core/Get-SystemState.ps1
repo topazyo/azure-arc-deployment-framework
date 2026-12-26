@@ -284,7 +284,7 @@ function Get-WindowsUpdateStatus {
             $history = $searcher.QueryHistory(0, $pendingCount)
 
             @{
-                LastUpdateCheck = $searcher.GetTotalHistoryCount() -gt 0 ? $history[0].Date : $null
+                LastUpdateCheck = $(if ($searcher.GetTotalHistoryCount() -gt 0) { $history[0].Date } else { $null })
                 PendingUpdates = @(Get-WmiObject -Class Win32_QuickFixEngineering).Count
                 LastInstalledUpdate = $history | Where-Object { $_.Operation -eq 1 } |
                     Select-Object -First 1 | ForEach-Object { $_.Date }

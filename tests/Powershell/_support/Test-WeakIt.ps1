@@ -11,6 +11,23 @@
 # Assert-VerifiableMock count as real assertions. A `throw` inside an It is not
 # counted: in this suite it appears only in Mock bodies.
 #
+# Assertions in a function that the It calls by name count too, also through
+# other functions, when the file holds exactly one function statement for that
+# name. A scope prefix (script:, global:, local:, private:) is ignored in both
+# places. A function from another file, or a name with more than one function
+# statement, is not followed, so its assertions do not count.
+# Known limits. In each of these an It that proves nothing can count as strong:
+#   - It is not known whether a call is reached, whether a function nested in a
+#     helper is called at all, or whether the definition is visible where the It
+#     calls it. A helper called in a Mock body or in a branch counts, as a Should
+#     written in that place does.
+#   - A definition made through the Function: drive (Set-Item Function:X) and a
+#     Mock of the helper are not seen: the function statement is followed although
+#     another body may run.
+#   - A helper whose real assertion is only about its own setup counts.
+#   - A weak value passed to a helper as an argument is not seen
+#     (Assert-AtLeast 0, where the helper uses Should -BeGreaterOrEqual $Minimum).
+#
 # Check mode (default) fails (exit 1) when:
 #   - an It is weak and the baseline does not list it (a new weak It), or a key
 #     occurs more often than the baseline allows;
@@ -134,6 +151,45 @@ function Test-IsWeakShould {
     return $false
 }
 
+$scopePrefix = '^(script|global|local|private):'
+
+function Get-FunctionTable {
+    # Function name without its scope prefix -> its definitions in the file. A class
+    # method is a FunctionDefinitionAst too, but no command can call it.
+    param($FileAst)
+    $table = @{}
+    $definitions = $FileAst.FindAll({
+            param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $n.Parent -isnot [System.Management.Automation.Language.FunctionMemberAst]
+        }, $true)
+    foreach ($definition in $definitions) {
+        $name = $definition.Name -replace $scopePrefix, ''
+        if (-not $table.ContainsKey($name)) { $table[$name] = @() }
+        $table[$name] += $definition
+    }
+    return $table
+}
+
+function Get-ReachedCommand {
+    # The commands in $Ast and in the functions it calls, each function once. A name
+    # with more than one definition is not followed: which one runs is not known.
+    param($Ast, [hashtable]$Functions)
+    $isCommand = { param($n) $n -is [System.Management.Automation.Language.CommandAst] }
+    $seen = @{}
+    $queue = [System.Collections.Generic.Queue[object]]::new()
+    $queue.Enqueue($Ast)
+    while ($queue.Count -gt 0) {
+        foreach ($command in $queue.Dequeue().FindAll($isCommand, $true)) {
+            $command
+            $name = $command.GetCommandName() -replace $scopePrefix, ''
+            if (-not $Functions.ContainsKey($name) -or $seen.ContainsKey($name)) { continue }
+            $seen[$name] = $true
+            if ($Functions[$name].Count -eq 1) { $queue.Enqueue($Functions[$name][0].Body) }
+        }
+    }
+}
+
 function Get-WeakIt {
     param([System.IO.FileInfo]$File, [string]$RootPath)
     $tokens = $null
@@ -147,11 +203,9 @@ function Get-WeakIt {
             param($n)
             $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'It'
         }, $true)
+    $functions = Get-FunctionTable $ast
     foreach ($it in $its) {
-        $commands = @($it.FindAll({
-                    param($n)
-                    $n -is [System.Management.Automation.Language.CommandAst]
-                }, $true) | Where-Object { $_ -ne $it })
+        $commands = @(Get-ReachedCommand -Ast $it -Functions $functions | Where-Object { $_ -ne $it })
         $shoulds = @($commands | Where-Object { $_.GetCommandName() -eq 'Should' })
         $mockAsserts = @($commands | Where-Object {
                 $_.GetCommandName() -in 'Assert-MockCalled', 'Assert-VerifiableMock', 'Assert-VerifiableMocks'

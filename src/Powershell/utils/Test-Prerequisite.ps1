@@ -31,7 +31,7 @@ function Test-Prerequisite {
 
                 try {
                     $checkResult = & $requirement.Value.Test
-                    $check.Status = $checkResult.Success ? "Success" : "Failed"
+                    $check.Status = if ($checkResult.Success) { "Success" } else { "Failed" }
                     $check.Details = $checkResult.Details
 
                     if (-not $checkResult.Success -and $Remediate -and $requirement.Value.Remediation) {
@@ -45,7 +45,7 @@ function Test-Prerequisite {
 
                         # Recheck after remediation
                         $recheckResult = & $requirement.Value.Test
-                        $check.Status = $recheckResult.Success ? "Remediated" : "RemediationFailed"
+                        $check.Status = if ($recheckResult.Success) { "Remediated" } else { "RemediationFailed" }
                         $check.Details = $recheckResult.Details
                     }
                 }

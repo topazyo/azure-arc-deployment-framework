@@ -28,4 +28,4 @@ description: Run this repository's lint, test, analyzer and secret checks and re
 
    Do not run `Invoke-Pester` yourself.
 
-5. In your report, copy the summary lines from the script and list the CI checks that are still pending. Never describe NOT RUN, NO INPUT or pending as passed. If there is a REVIEW line, say why the branch changes those files.
+5. In your report, copy the summary lines from the script and list the CI checks that are still pending. Never describe NOT RUN, NO INPUT or pending as passed. NOTE means that the checks ran on other versions than the pins: report it with the PASS. If there is a REVIEW line, say why the branch changes those files.

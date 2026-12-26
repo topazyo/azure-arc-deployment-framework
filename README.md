@@ -99,10 +99,10 @@ Import-Module -Name ./src/Powershell/AzureArcFramework.psd1
 ### Optional Environment Variables
 | Variable | Required | Default | Description | Where Used |
 |----------|----------|---------|-------------|------------|
-| PYTHONPATH | No | N/A | Add src/Python for AI scripts | Python AI components |
+| PYTHONPATH | No | N/A | Add `src` to import the `Python` package from your own code; the two command-line scripts add it themselves | Python AI components |
 
 ### Config Files
-- [`src/config/ai_config.json`](src/config/ai_config.json): AI engine settings (e.g., model dirs, telemetry features). Defaults to placeholder models; update for production.
+- [`src/config/ai_config.json`](src/config/ai_config.json): AI engine settings: the features and hyperparameters of each model. It does not set the model directory. `docs/Configuration.md` lists the keys that are read.
 - [`src/config/server_inventory.json`](src/config/server_inventory.json): Server list for bulk ops.
 - [`src/config/validation_matrix.json`](src/config/validation_matrix.json): Validation rules.
 
@@ -119,7 +119,7 @@ Do not commit secrets (e.g., workspace keys) to repo; use secure storage or env 
 
 ### Typical Workflows
 - **Deployment**: `Initialize-ArcDeployment` prepares the resource group, then `New-ArcDeployment` returns the onboarding command for a server (Quickstart step 4).
-- **AI Insights**: Run `Get-PredictiveInsights -ServerName "SERVER01"` (requires Python and ai_config.json).
+- **AI Insights**: Run `Get-PredictiveInsights -ServerName "SERVER01" -AIModelDirectory "C:\ArcAI\models"` (requires Python, ai_config.json and your own trained models, which are not in the repository).
 - **Troubleshooting**: `Start-ArcTroubleshooter -ServerName "SERVER01"` for diagnostics.
 
 ## Project Layout
