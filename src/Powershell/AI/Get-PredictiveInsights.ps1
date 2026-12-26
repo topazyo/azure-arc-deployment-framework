@@ -319,6 +319,8 @@ function Get-PredictiveInsights {
     }
 
     process {
+        # Reached when the caller silences the throw above: a refused Python must not start.
+        if (-not $pythonFound) { return }
         Write-Verbose "Retrieving predictive insights for server '$ServerName' (Analysis: $AnalysisType)..."
 
         # AR-63 (PR-66): the engine unpickles the model files, and unpickling runs code, so the model

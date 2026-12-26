@@ -39,8 +39,8 @@ Describe 'Get-PredictiveInsights in both shells' {
         }
 
         # Python launchers. For --version they write to stderr and exit 0 (good) or 9009 (bad); for
-        # anything else they add a line to a marker file and print one JSON object. Only 5.1's
-        # Add-Type can write an .exe.
+        # anything else they add a line to a marker file and print their own file name as the
+        # result. Only 5.1's Add-Type can write an .exe.
         $compile = @'
 param([string]$Build)
 $ErrorActionPreference = 'Stop'
@@ -50,7 +50,7 @@ $code = @(
     '    public static int Main(string[] a) {'
     '        if (a.Length > 0 && a[0] == "--version") { Console.Error.WriteLine("Python 3.99.0"); return EXIT; }'
     '        File.AppendAllText(Assembly.GetExecutingAssembly().Location + ".ran", "ran\n");'
-    '        Console.Out.Write("{\"stub\":\"launcher\"}");'
+    '        Console.Out.Write("{\"stub\":\"" + Path.GetFileName(Assembly.GetExecutingAssembly().Location) + "\"}");'
     '        return 0;'
     '    }'
     '}'
@@ -64,10 +64,9 @@ Add-Type -TypeDefinition $code.Replace('NAME', 'BadLauncher').Replace('EXIT', '9
         $good = [System.IO.Path]::Combine($build, 'good.exe')
         $bad = [System.IO.Path]::Combine($build, 'bad.exe')
         if (-not ([System.IO.File]::Exists($good) -and [System.IO.File]::Exists($bad))) {
-            throw "The launchers were not compiled (TimedOut=$($compiled.TimedOut) ExitCode=$($compiled.ExitCode))."
+            throw "The launchers were not compiled (TimedOut=$($compiled.TimedOut) ExitCode=$($compiled.ExitCode)): $($compiled.Error)"
         }
 
-        # Each shell gets its own copies, so the two children share no marker file.
         $layout = @{
             'good\launcher.exe' = $good
             'bad\launcher.exe'  = $bad
@@ -76,18 +75,15 @@ Add-Type -TypeDefinition $code.Replace('NAME', 'BadLauncher').Replace('EXIT', '9
             'none\python.exe'   = $bad
             'none\python3.exe'  = $bad
         }
-        foreach ($edition in 'Desktop', 'Core') {
-            foreach ($relative in $layout.Keys) {
-                $target = [System.IO.Path]::Combine($script:Work, $edition, $relative)
-                $null = [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($target))
-                [System.IO.File]::Copy($layout[$relative], $target)
-            }
+        foreach ($relative in $layout.Keys) {
+            $target = [System.IO.Path]::Combine($script:Work, $relative)
+            $null = [System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($target))
+            [System.IO.File]::Copy($layout[$relative], $target)
         }
 
         $scenarios = @'
 param([string]$Module, [string]$Work, [string]$Models, [string]$Python)
-$own = [System.IO.Path]::Combine($Work, [string]$PSVersionTable.PSEdition)
-$global:AzureArcFramework_LogPath = [System.IO.Path]::Combine($own, 'framework.log')
+$global:AzureArcFramework_LogPath = [System.IO.Path]::Combine($Work, "framework-$($PSVersionTable.PSEdition).log")
 Import-Module $Module -Force -WarningAction SilentlyContinue
 $startPath = $env:PATH
 
@@ -98,7 +94,7 @@ function Invoke-Case {
     $ran = 0
     $global:SeenPreference = 'not called'
     try {
-        if ($Launchers) { Remove-Item -Path ([System.IO.Path]::Combine($own, $Launchers, '*.ran')) -ErrorAction SilentlyContinue }
+        if ($Launchers) { Remove-Item -Path ([System.IO.Path]::Combine($Work, $Launchers, '*.ran')) -ErrorAction SilentlyContinue }
         $call = @{ ServerName = 'SRV'; AIModelDirectory = $Models; MaxRetries = 0; TimeoutSeconds = 60
             CorrelationId = [guid]::NewGuid().ToString('N').Substring(0, 12) }
         foreach ($key in $With.Keys) { $call[$key] = $With[$key] }
@@ -107,18 +103,36 @@ function Invoke-Case {
     }
     catch { $message = $_.Exception.Message -replace 'CorrelationId: \w+', 'CorrelationId: X' }
     if ($Launchers) {
-        foreach ($marker in [System.IO.Directory]::GetFiles([System.IO.Path]::Combine($own, $Launchers), '*.ran')) {
+        foreach ($marker in [System.IO.Directory]::GetFiles([System.IO.Path]::Combine($Work, $Launchers), '*.ran')) {
             $ran += [System.IO.File]::ReadAllLines($marker).Length
         }
     }
     [pscustomobject]@{ Name = $Name; Stub = $stub; Message = $message; Ran = $ran; Seen = $global:SeenPreference }
 }
 
+# The caller silences errors and has no try, so a throw in the function does not stop it. This
+# script runs under the helper's try, which would hide that: the call gets its own runspace.
+function Invoke-SilencedCase {
+    param([string]$Name, [string]$Launchers, [string]$Preference)
+    $folder = [System.IO.Path]::Combine($Work, $Launchers)
+    Remove-Item -Path ([System.IO.Path]::Combine($folder, '*.ran')) -ErrorAction SilentlyContinue
+    $call = @{ ServerName = 'SRV'; AIModelDirectory = $Models; MaxRetries = 0; TimeoutSeconds = 60; ScriptPath = $ok
+        PythonExecutable = [System.IO.Path]::Combine($folder, 'launcher.exe'); ErrorAction = $Preference }
+    $shell = [powershell]::Create()
+    $null = $shell.AddScript('param($Module, $Log, $Call)
+        $global:AzureArcFramework_LogPath = $Log
+        Import-Module $Module -WarningAction SilentlyContinue
+        $null = Get-PredictiveInsights @Call 2>$null 3>$null').AddArgument($Module).AddArgument($global:AzureArcFramework_LogPath).AddArgument($call)
+    $message = ''
+    try { $null = $shell.Invoke() } catch { $message = $_.Exception.InnerException.Message } finally { $shell.Dispose() }
+    [pscustomobject]@{ Name = $Name; Message = $message; Ran = [System.IO.Directory]::GetFiles($folder, '*.ran').Length }
+}
+
 $ok = [System.IO.Path]::Combine($Work, 'ok.py')
-$good = [System.IO.Path]::Combine($own, 'good', 'launcher.exe')
-$bad = [System.IO.Path]::Combine($own, 'bad', 'launcher.exe')
-$mixedPath = "$([System.IO.Path]::Combine($own, 'mixed'));$env:SystemRoot\System32"
-$nonePath = "$([System.IO.Path]::Combine($own, 'none'));$env:SystemRoot\System32"
+$good = [System.IO.Path]::Combine($Work, 'good', 'launcher.exe')
+$bad = [System.IO.Path]::Combine($Work, 'bad', 'launcher.exe')
+$mixedPath = "$([System.IO.Path]::Combine($Work, 'mixed'));$env:SystemRoot\System32"
+$nonePath = "$([System.IO.Path]::Combine($Work, 'none'));$env:SystemRoot\System32"
 
 Invoke-Case 'R1' @{ PythonExecutable = $Python; ScriptPath = $ok }
 Invoke-Case 'R2' @{ PythonExecutable = $Python; ScriptPath = [System.IO.Path]::Combine($Work, 'exit2.py') }
@@ -128,6 +142,9 @@ Invoke-Case 'R4Ignore' @{ PythonExecutable = $good; ScriptPath = $ok; ErrorActio
 Invoke-Case 'R5' @{ PythonExecutable = $good; ScriptPath = $ok } 'good'
 Invoke-Case 'R6Stop' @{ PythonExecutable = $bad; ScriptPath = $ok; ErrorAction = 'Stop' } 'bad'
 Invoke-Case 'R6Default' @{ PythonExecutable = $bad; ScriptPath = $ok } 'bad'
+Invoke-SilencedCase 'R10Good' 'good' 'SilentlyContinue'
+Invoke-SilencedCase 'R10Silent' 'bad' 'SilentlyContinue'
+Invoke-SilencedCase 'R10Ignore' 'bad' 'Ignore'
 
 $env:PATH = $mixedPath
 Invoke-Case 'R7' @{ ScriptPath = $ok; ErrorAction = 'Stop' } 'mixed'
@@ -165,7 +182,7 @@ $env:PATH = $startPath
             $run.Edition | Should -BeExactly $Edition
             ([string]$run.Version -split '\.')[0] | Should -BeExactly $Major
             $cases = @($run.Result | Microsoft.PowerShell.Core\Where-Object { $_.Name -ceq $Name })
-            $cases.Count | Should -Be 1 -Because "the child saves every case (TimedOut=$($run.TimedOut) ExitCode=$($run.ExitCode))"
+            $cases.Count | Should -Be 1 -Because "the child saves every case (TimedOut=$($run.TimedOut) ExitCode=$($run.ExitCode)) $($run.Error)"
             $cases[0]
         }
     }
@@ -190,7 +207,7 @@ $env:PATH = $startPath
         foreach ($name in 'R4Stop', 'R4Ignore') {
             $case = Get-Case $Edition $Major $name
             $case.Message | Should -BeExactly ''
-            $case.Stub | Should -BeExactly 'launcher'
+            $case.Stub | Should -BeExactly 'launcher.exe'
             $case.Ran | Should -Be 1
         }
     }
@@ -198,7 +215,7 @@ $env:PATH = $startPath
     It 'R5 accepts a launcher that writes its version to stderr, by default, in <Edition>' -ForEach $shellCases {
         $case = Get-Case $Edition $Major 'R5'
         $case.Message | Should -BeExactly ''
-        $case.Stub | Should -BeExactly 'launcher'
+        $case.Stub | Should -BeExactly 'launcher.exe'
         $case.Ran | Should -Be 1
     }
 
@@ -213,7 +230,7 @@ $env:PATH = $startPath
     It 'R7 falls back to python3 that writes its version to stderr, under Stop, in <Edition>' -ForEach $shellCases {
         $case = Get-Case $Edition $Major 'R7'
         $case.Message | Should -BeExactly ''
-        $case.Stub | Should -BeExactly 'launcher'
+        $case.Stub | Should -BeExactly 'python3.exe'
         $case.Ran | Should -Be 1
     }
 
@@ -227,6 +244,12 @@ $env:PATH = $startPath
         (Get-Case $Edition $Major 'R9Stop').Seen | Should -BeExactly 'Stop'
         (Get-Case $Edition $Major 'R9Silent').Seen | Should -BeExactly 'SilentlyContinue'
         (Get-Case $Edition $Major 'R9Fallback').Seen | Should -BeExactly 'SilentlyContinue'
+    }
+
+    It 'R10 does not start a refused Python when the caller silences errors, in <Edition>' -ForEach $shellCases {
+        (Get-Case $Edition $Major 'R10Good').Ran | Should -Be 1
+        (Get-Case $Edition $Major 'R10Silent').Ran | Should -Be 0
+        (Get-Case $Edition $Major 'R10Ignore').Ran | Should -Be 0
     }
 
     It 'H1 gives a 5.1 child only the three Windows PowerShell module folders' {
@@ -277,5 +300,26 @@ Start-Sleep -Seconds 60
                     Microsoft.PowerShell.Management\Stop-Process -Force -ErrorAction SilentlyContinue
             }
         }
+    }
+
+    It 'H3 reports a script that throws, and a result that cannot be saved' {
+        $path = [System.IO.Path]::Combine($script:Work, 'throws.ps1')
+        [System.IO.File]::WriteAllText($path, '[Console]::Out.WriteLine(''to stdout''); [Console]::Error.WriteLine(''to stderr''); ''lost''; throw ''on purpose''')
+        $runs = @(Invoke-InBothShells -ScriptPath $path -WorkingDirectory $script:Work)
+        $runs.Count | Should -Be 2
+        foreach ($run in $runs) {
+            $run.ExitCode | Should -Be 1
+            $run.Error | Should -BeExactly 'on purpose'
+            @($run.Result).Count | Should -Be 0
+            $run.StdOut.Trim() | Should -BeExactly 'to stdout'
+            $run.StdErr.Trim() | Should -BeExactly 'to stderr'
+        }
+
+        # 5.1 cannot write a dictionary whose key is a number as JSON.
+        [System.IO.File]::WriteAllText($path, '@{ 1 = ''a'' }')
+        $run = Invoke-InBothShells -ScriptPath $path -WorkingDirectory $script:Work -Shell Desktop
+        $run.ExitCode | Should -Be 1
+        [string]::IsNullOrEmpty($run.Error) | Should -BeExactly $false
+        @($run.Result).Count | Should -Be 0
     }
 }

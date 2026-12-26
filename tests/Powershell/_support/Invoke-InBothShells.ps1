@@ -12,8 +12,8 @@
 # relative default path cannot write into the checkout.
 #
 # ExitCode is 0 when the script ended and its result was saved, and 1 when it
-# threw; Error then holds the message, and output written before the throw is not
-# kept. A script's own exit code is not passed on.
+# threw or its result could not be written as JSON; Error then holds the message,
+# and Result is empty. A script's own exit code is not passed on.
 # When the child crashes, times out or saves nothing, Result is $null. The
 # function throws only when a shell or the script is missing.
 #   - A script that calls exit early still reports ExitCode 0, with only the
@@ -32,6 +32,8 @@
 # PowerShell 7 turns ISO date strings into DateTime when it reads JSON and 5.1
 # does not. This affects -Argument in the 7 child and Result in a 7 parent, so a
 # script builds its dates itself, and returns a date as its type name and text.
+# 5.1 writes a string that came from Get-Content as an object with extra fields:
+# cast such text to [string], or read the file through .NET.
 #
 # The function works from a 5.1 parent as well as from a 7 parent.
 
@@ -88,10 +90,13 @@ try {
     foreach ($ibsProperty in $ibsRequest.Argument.PSObject.Properties) { $ibsArgument[$ibsProperty.Name] = $ibsProperty.Value }
     Microsoft.PowerShell.Management\Set-Location -LiteralPath $ibsRequest.WorkingDirectory
     $ibsOutcome.Result = @(& $ibsRequest.ScriptPath @ibsArgument)
+    $ibsJson = Microsoft.PowerShell.Utility\ConvertTo-Json -InputObject $ibsOutcome -Depth 8 -ErrorAction Stop
 }
-catch { $ibsOutcome.Error = [string]$_.Exception.Message }
-[System.IO.File]::WriteAllText([System.IO.Path]::Combine($PSScriptRoot, 'result.json'),
-    (Microsoft.PowerShell.Utility\ConvertTo-Json -InputObject $ibsOutcome -Depth 8), $ibsUtf8)
+catch {
+    $ibsOutcome = @{ Error = [string]$_.Exception.Message; Result = @() }
+    $ibsJson = Microsoft.PowerShell.Utility\ConvertTo-Json -InputObject $ibsOutcome
+}
+[System.IO.File]::WriteAllText([System.IO.Path]::Combine($PSScriptRoot, 'result.json'), $ibsJson, $ibsUtf8)
 if ($null -ne $ibsOutcome.Error) { exit 1 }
 exit 0
 '@
