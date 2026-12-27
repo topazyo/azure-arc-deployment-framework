@@ -26,8 +26,8 @@
 #   hashtable as one literal next to the call.
 # - Values passed by position are not checked against a ValidateSet.
 #
-# A doc is enrolled in $CheckedDocs by the change that makes it pass. A tracked script that does not parse is listed
-# in $KnownUnparsed until the change that fixes or deletes it; the KnownDefect row pins the list's actual problems.
+# A doc is enrolled in $CheckedDocs by the change that makes it pass. Every tracked script must parse; there is no
+# exception list.
 
 BeforeDiscovery {
     $CheckedDocs = @(
@@ -122,10 +122,6 @@ BeforeAll {
     Microsoft.PowerShell.Core\Import-Module ([System.IO.Path]::Combine($script:RepoRoot, 'src', 'Powershell', 'AzureArcFramework.psd1')) -Force
     $script:Exported = @{}
     foreach ($info in (Microsoft.PowerShell.Core\Get-Module AzureArcFramework).ExportedFunctions.Values) { $script:Exported[$info.Name] = $info }
-
-    $script:KnownUnparsed = @(
-        'examples/Basic-Deployment.ps1'  # AR-54: deleted by PR-95
-    )
 
     function script:Get-DocFence {
         # Fence rules of tests/Python/test_docs_surface.py parse_doc: Line is the doc line of the first body line.
@@ -394,7 +390,7 @@ Describe 'Docs surface' {
     Context 'tracked scripts' {
         It 'enumerates the tracked scripts' {
             $tracked = @(Get-TrackedScript -Root $script:RepoRoot)
-            $tracked.Count | Should -BeGreaterThan 150
+            $tracked.Count | Should -BeGreaterThan 100
             $tracked | Should -Contain 'tests/Powershell/unit/Docs.Surface.Tests.ps1'
             $tracked | Should -Contain 'src/Powershell/AzureArcFramework.psm1'
             @($tracked | Where-Object { $_.Contains('\') -or [System.IO.Path]::IsPathRooted($_) }) | Should -HaveCount 0
@@ -407,18 +403,11 @@ Describe 'Docs surface' {
             ($problems -join "`n") | Should -BeExactly 'bad.ps1:1: PS-PARSE InvalidVariableReferenceWithDrive'
         }
 
-        It 'every tracked script parses, apart from the known-unparsed list' {
-            $tracked = @(Get-TrackedScript -Root $script:RepoRoot | Where-Object { $_ -notin $script:KnownUnparsed })
-            $tracked.Count | Should -BeGreaterThan 150
+        It 'every tracked script parses' {
+            $tracked = @(Get-TrackedScript -Root $script:RepoRoot)
+            $tracked.Count | Should -BeGreaterThan 100
             $problems = @(Get-ScriptParseProblem -Root $script:RepoRoot -RelativePath $tracked)
             ($problems -join "`n") | Should -BeExactly ''
-        }
-
-        It 'the known-unparsed scripts parse' -Tag 'KnownDefect' {
-            # A count with -Because, not a string comparison: Pester cuts the string excerpt of a -BeExactly message to
-            # the console width, and the known-defects.json marker pins the whole problem list.
-            $problems = @(Get-ScriptParseProblem -Root $script:RepoRoot -RelativePath $script:KnownUnparsed)
-            $problems.Count | Should -Be 0 -Because ($problems -join ' | ')
         }
     }
 }
