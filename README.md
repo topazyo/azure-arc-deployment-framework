@@ -134,7 +134,6 @@ azure-arc-deployment-framework/
 ├── docs/                # Documentation (AI-Components.md, Usage.md)
 ├── tests/              # Test suites (Python via pytest, PowerShell via Pester)
 ├── scripts/           # Utilities (e.g., Initialize-DevEnvironment.ps1)
-├── examples/           # Sample scripts, outdated: they call commands the module does not export
 ├── build/              # Build artifacts
 ├── Diagnostics/        # Diagnostic logs
 ├── .pytest_cache/      # Python test cache
