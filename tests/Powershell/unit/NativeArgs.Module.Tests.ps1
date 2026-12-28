@@ -168,20 +168,20 @@ Describe 'Get-PredictiveInsights: native argument passing' {
     It 'passes a correlation ID that contains a quote as one quoted argument' {
         # A quote cannot reach Python here: the correlation ID is also part of the redirect file
         # names, and a quote is not allowed in a Windows file name (a residual). This row checks
-        # the string handed to Start-Process instead.
-        Mock Start-Process -ModuleName $script:ModuleName { throw 'mocked' }
+        # the string handed to Start-PredictiveInsightsProcess instead.
+        Mock Start-PredictiveInsightsProcess -ModuleName $script:ModuleName { throw 'mocked' }
         try { Get-PredictiveInsights -ServerName 'SRV04' -CorrelationId 'c"d' @common | Out-Null } catch { $null = $_ }
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
             $ArgumentList.Count -eq 1 -and $ArgumentList[0] -clike '* "--correlation-id" "c\"d"'
         }
     }
 
     It 'refuses a server name that contains a NUL character before starting Python' {
-        Mock Start-Process -ModuleName $script:ModuleName { throw 'Start-Process must not run' }
+        Mock Start-PredictiveInsightsProcess -ModuleName $script:ModuleName { throw 'Start-PredictiveInsightsProcess must not run' }
         $thrown = { Get-PredictiveInsights -ServerName "se$([char]0)cret" -CorrelationId 'cid-g5' @common } |
             Should -Throw -ExpectedMessage 'Native argument 2 contains a NUL character*' -PassThru
         $thrown.Exception.Message | Should -Not -BeLike '*cret*'
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 }
 
@@ -203,7 +203,7 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
     BeforeEach {
         [Environment]::SetEnvironmentVariable('PATH', $script:SavedEnv['PATH'], 'Process')
         Remove-Item -LiteralPath $script:Marker -ErrorAction SilentlyContinue
-        Mock Start-Process -ModuleName $script:ModuleName { throw 'Start-Process must not run' }
+        Mock Start-PredictiveInsightsProcess -ModuleName $script:ModuleName { throw 'Start-PredictiveInsightsProcess must not run' }
     }
 
     AfterEach {
@@ -218,7 +218,7 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
         { Get-PredictiveInsights -ServerName 'SRV05' -PythonExecutable $exe -ScriptPath $script:Echo } |
             Should -Throw -ExpectedMessage "Python executable '*$(Split-Path -Leaf $exe)' is a batch file*"
         Test-Path -LiteralPath $script:Marker | Should -BeFalse
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'refuses a bare name that PATH resolves to a batch file' {
@@ -227,7 +227,7 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
         { Get-PredictiveInsights -ServerName 'SRV06' -PythonExecutable 'pr51py' -ScriptPath $script:Echo } |
             Should -Throw -ExpectedMessage "Python executable '*$(Split-Path -Leaf $exe)' is a batch file*"
         Test-Path -LiteralPath $script:Marker | Should -BeFalse
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'refuses a python3 fallback that is a batch file' {
@@ -237,7 +237,7 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
         { Get-PredictiveInsights -ServerName 'SRV07' -ScriptPath $script:Echo } |
             Should -Throw -ExpectedMessage "Python executable '*$(Split-Path -Leaf $exe)' is a batch file*"
         Test-Path -LiteralPath $script:Marker | Should -BeFalse
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'refuses a batch file named <Name>' -ForEach @(
@@ -250,7 +250,7 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
         { Get-PredictiveInsights -ServerName 'SRV09' -PythonExecutable $exe -ScriptPath $script:Echo } |
             Should -Throw -ExpectedMessage "Python executable '*$Shown' is a batch file*"
         Test-Path -LiteralPath $script:Marker | Should -BeFalse
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'refuses a quoted Python executable path' {
@@ -260,18 +260,18 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
         { Get-PredictiveInsights -ServerName 'SRV11' -PythonExecutable $exe -ScriptPath $script:Echo } |
             Should -Throw -ExpectedMessage "Python executable '*' contains a double quote*"
         Test-Path -LiteralPath $script:Marker | Should -BeFalse
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'still reports an empty Python executable as not found' {
         { Get-PredictiveInsights -ServerName 'SRV10' -PythonExecutable '' -ScriptPath $script:Echo } |
             Should -Throw -ExpectedMessage 'Python executable not found.'
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'launches the full path that a bare python name resolves to' {
         $env:PATH = "$(Split-Path -Parent $script:Python);$env:PATH"
-        Mock Start-Process -ModuleName $script:ModuleName {
+        Mock Start-PredictiveInsightsProcess -ModuleName $script:ModuleName {
             Set-Content -LiteralPath $RedirectStandardOutput -Value '{}'
             Set-Content -LiteralPath $RedirectStandardError -Value ''
             $process = [pscustomobject]@{ ExitCode = 0 }
@@ -282,7 +282,7 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
         $bare = [System.IO.Path]::GetFileNameWithoutExtension($script:Python)
         $r = Get-PredictiveInsights -ServerName 'SRV08' -PythonExecutable $bare -ScriptPath $script:Echo -CorrelationId 'cid-b5'
         $r.PSServerName | Should -BeExactly 'SRV08'
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
             $FilePath -ceq $script:Python -and $ArgumentList.Count -eq 1 -and $ArgumentList[0] -clike '* "--servername" "SRV08" *'
         }
     }
@@ -294,7 +294,7 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
         { Get-PredictiveInsights -ServerName 'SRV12' -PythonExecutable $exe -ScriptPath $script:Echo } |
             Should -Throw -ExpectedMessage "Python executable '*python.bat' is a batch file*"
         Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Message -like '*is a batch file*' }
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'refuses a Python executable that ends in <Case>' -ForEach @(
@@ -306,7 +306,7 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
         { Get-PredictiveInsights -ServerName 'SRV13' -PythonExecutable $exe -ScriptPath $script:Echo } |
             Should -Throw -ExpectedMessage 'Python executable contains a control character*'
         Test-Path -LiteralPath $script:Marker | Should -BeFalse
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'still refuses a batch file with ARC_AI_FORCE_MOCKS=1 and ARC_AI_FORCE_PYTHON_FAIL=1 set (smoke: no code reads them)' {
@@ -322,7 +322,7 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
             { Get-PredictiveInsights -ServerName 'SRV14' -PythonExecutable $exe -ScriptPath $script:Echo } |
                 Should -Throw -ExpectedMessage "Python executable '*python.bat' is a batch file*"
             Test-Path -LiteralPath $script:Marker | Should -BeFalse
-            Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+            Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
         }
         finally {
             foreach ($hook in $savedHooks.Keys) { [Environment]::SetEnvironmentVariable($hook, $savedHooks[$hook], 'Process') }
@@ -334,7 +334,7 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
         { Get-PredictiveInsights -ServerName 'SRV15' -PythonExecutable $exe -ScriptPath $script:Echo } |
             Should -Throw -ExpectedMessage "Python executable '*python.bat' is a batch file*"
         Test-Path -LiteralPath $script:Marker | Should -BeFalse
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'refuses the default python when PATH lists python.bat first' {
@@ -344,7 +344,7 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
         { Get-PredictiveInsights -ServerName 'SRV16' -ScriptPath $script:Echo } |
             Should -Throw -ExpectedMessage "Python executable '*python.bat' is a batch file*"
         Test-Path -LiteralPath $script:Marker | Should -BeFalse
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'refuses a batch file whose name ends in U+2002 as a batch file' {
@@ -354,7 +354,7 @@ Describe 'Get-PredictiveInsights: batch-file Python executables' {
         { Get-PredictiveInsights -ServerName 'SRV17' -PythonExecutable $exe -ScriptPath $script:Echo } |
             Should -Throw -ExpectedMessage "Python executable '*' is a batch file*"
         Test-Path -LiteralPath $script:Marker | Should -BeFalse
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     # -ErrorAction SilentlyContinue silences a throw that no try encloses; Pester runs every It inside a try,
@@ -395,6 +395,6 @@ if ($Exe) {
         Get-Command -Name 'pr117-no-such-python' -CommandType Application -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
         { Get-PredictiveInsights -ServerName 'SRV18' -PythonExecutable 'pr117-no-such-python' -ScriptPath $script:Echo } |
             Should -Throw -ExpectedMessage 'Python executable not found.'
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 }

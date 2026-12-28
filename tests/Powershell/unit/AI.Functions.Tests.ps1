@@ -6,7 +6,7 @@ if (-not (Get-Module -Name Pester)) {
 }
 
 Describe "Get-PredictiveInsights AI Function" {
-    # Store original Start-Process, Get-Content, Remove-Item if they exist, to restore them.
+    # Store original Start-PredictiveInsightsProcess, Get-Content, Remove-Item if they exist, to restore them.
     # Pester typically handles this, but being explicit can help in complex scenarios.
     # For this example, we'll rely on Pester's scoping of Mocks.
 
@@ -28,9 +28,9 @@ Describe "Get-PredictiveInsights AI Function" {
         Mock python { }
         Mock python3 { }
 
-        # Mock Start-Process to simulate successful Python script execution
-        Mock Start-Process {
-            param($FilePath, $ArgumentList, $Wait, $NoNewWindow, $PassThru, $RedirectStandardOutput, $RedirectStandardError)
+        # Mock Start-PredictiveInsightsProcess to simulate successful Python script execution
+        Mock Start-PredictiveInsightsProcess {
+            param($FilePath, $ArgumentList, $RedirectStandardOutput, $RedirectStandardError)
             Set-Content -Path $RedirectStandardOutput -Value '{"overall_risk": {"score": 0.5, "level": "Medium"}, "recommendations": []}'
             Set-Content -Path $RedirectStandardError -Value ""
             $mockProc = [pscustomobject]@{ ExitCode = 0 }
@@ -66,7 +66,7 @@ Describe "Get-PredictiveInsights AI Function" {
     It "should successfully execute and parse valid JSON output from Python script" {
         $server = "TestServer001"
         $analysis = "Full"
-        $expectedRiskLevel = "Medium" # Based on default mock Start-Process output
+        $expectedRiskLevel = "Medium" # Based on default mock Start-PredictiveInsightsProcess output
 
         $result = Get-PredictiveInsights -ServerName $server -AnalysisType $analysis
 
@@ -75,8 +75,8 @@ Describe "Get-PredictiveInsights AI Function" {
         $result.PSServerName | Should -Be $server # Check added PS parameters
         $result.PSAnalysisType | Should -Be $analysis
 
-        # Start-Process receives one string, every argument quoted (ConvertTo-NativeArgumentString).
-        Should -Invoke -CommandName Start-Process -Times 1 -Exactly -ParameterFilter {
+        # Start-PredictiveInsightsProcess receives one string, every argument quoted (ConvertTo-NativeArgumentString).
+        Should -Invoke -CommandName Start-PredictiveInsightsProcess -Times 1 -Exactly -ParameterFilter {
             $ArgumentList.Count -eq 1 -and $ArgumentList[0] -clike "* `"--servername`" `"$server`" `"--analysistype`" `"$analysis`" *"
         }
         Should -Invoke -CommandName Remove-Item -Times 2 # For stdout and stderr temp files
@@ -84,8 +84,8 @@ Describe "Get-PredictiveInsights AI Function" {
 
     It "should THROW if Python script returns non-zero exit code and provides stderr" {
         $errMsg = "Python script error"
-        Mock Start-Process -MockWith {
-            param($FilePath, $ArgumentList, $Wait, $NoNewWindow, $PassThru, $RedirectStandardOutput, $RedirectStandardError)
+        Mock Start-PredictiveInsightsProcess -MockWith {
+            param($FilePath, $ArgumentList, $RedirectStandardOutput, $RedirectStandardError)
             Set-Content -Path $RedirectStandardOutput -Value ""
             Set-Content -Path $RedirectStandardError -Value $errMsg
             $mockProc = [pscustomobject]@{ ExitCode = 1 }
@@ -100,8 +100,8 @@ Describe "Get-PredictiveInsights AI Function" {
 
     It "should THROW with JSON stderr as unparsed text if Python script returns non-zero exit code" {
         $errorJson = '{"error": "PythonDetailedError", "details": "Something specific failed"}'
-        Mock Start-Process -MockWith {
-            param($FilePath, $ArgumentList, $Wait, $NoNewWindow, $PassThru, $RedirectStandardOutput, $RedirectStandardError)
+        Mock Start-PredictiveInsightsProcess -MockWith {
+            param($FilePath, $ArgumentList, $RedirectStandardOutput, $RedirectStandardError)
             Set-Content -Path $RedirectStandardOutput -Value ""
             Set-Content -Path $RedirectStandardError -Value $errorJson
             $mockProc = [pscustomobject]@{ ExitCode = 1 }
@@ -115,8 +115,8 @@ Describe "Get-PredictiveInsights AI Function" {
     }
 
     It "should THROW if Python script returns zero exit code but empty stdout" {
-        Mock Start-Process -MockWith {
-            param($FilePath, $ArgumentList, $Wait, $NoNewWindow, $PassThru, $RedirectStandardOutput, $RedirectStandardError)
+        Mock Start-PredictiveInsightsProcess -MockWith {
+            param($FilePath, $ArgumentList, $RedirectStandardOutput, $RedirectStandardError)
             Set-Content -Path $RedirectStandardOutput -Value ""
             Set-Content -Path $RedirectStandardError -Value ""
             $mockProc = [pscustomobject]@{ ExitCode = 0 }
@@ -128,8 +128,8 @@ Describe "Get-PredictiveInsights AI Function" {
     }
 
     It "should THROW if Python script returns zero exit code but invalid JSON in stdout" {
-        Mock Start-Process -MockWith {
-            param($FilePath, $ArgumentList, $Wait, $NoNewWindow, $PassThru, $RedirectStandardOutput, $RedirectStandardError)
+        Mock Start-PredictiveInsightsProcess -MockWith {
+            param($FilePath, $ArgumentList, $RedirectStandardOutput, $RedirectStandardError)
             Set-Content -Path $RedirectStandardOutput -Value "This is not JSON"
             Set-Content -Path $RedirectStandardError -Value ""
             $mockProc = [pscustomobject]@{ ExitCode = 0 }
@@ -145,9 +145,9 @@ Describe "Get-PredictiveInsights AI Function" {
         $analysisTypesToTest = @("Health", "Failure", "Anomaly")
 
         foreach ($aType in $analysisTypesToTest) {
-            # Reset Start-Process mock for verification if it's not in BeforeEach for parameter filter
-            Mock Start-Process {
-                param($FilePath, $ArgumentList, $Wait, $NoNewWindow, $PassThru, $RedirectStandardOutput, $RedirectStandardError)
+            # Reset Start-PredictiveInsightsProcess mock for verification if it's not in BeforeEach for parameter filter
+            Mock Start-PredictiveInsightsProcess {
+                param($FilePath, $ArgumentList, $RedirectStandardOutput, $RedirectStandardError)
                 Set-Content -Path $RedirectStandardOutput -Value ('{"overall_risk": {"score": 0.3, "level": "Low"}, "analysis_type_processed": "' + ([regex]::Match($ArgumentList[0], '"--analysistype" "([^"]*)"').Groups[1].Value) + '" }')
                 Set-Content -Path $RedirectStandardError -Value ""
                 $mockProc = [pscustomobject]@{ ExitCode = 0 }
@@ -158,7 +158,7 @@ Describe "Get-PredictiveInsights AI Function" {
 
             $result = Get-PredictiveInsights -ServerName $server -AnalysisType $aType
             $result.analysis_type_processed | Should -Be $aType
-            Should -Invoke -CommandName Start-Process -Times 1 -Exactly -ParameterFilter {
+            Should -Invoke -CommandName Start-PredictiveInsightsProcess -Times 1 -Exactly -ParameterFilter {
                 $ArgumentList.Count -eq 1 -and $ArgumentList[0] -clike "* `"--servername`" `"$server`" `"--analysistype`" `"$aType`" *"
             }
         }
@@ -174,8 +174,8 @@ Describe "Get-PredictiveInsights AI Function" {
         $customScriptPath = "C:\custom\scripts\invoke_ai_engine.py"
 
         Mock Test-Path { param($Path) return $true } # Ensure Test-Path returns true for custom paths
-           Mock Start-Process {
-               param($FilePath, $ArgumentList, $Wait, $NoNewWindow, $PassThru, $RedirectStandardOutput, $RedirectStandardError, $ErrorAction)
+           Mock Start-PredictiveInsightsProcess {
+               param($FilePath, $ArgumentList, $RedirectStandardOutput, $RedirectStandardError, $ErrorAction)
              Set-Content -Path $RedirectStandardOutput -Value "{}"
              Set-Content -Path $RedirectStandardError -Value ""
              $mockProc = [pscustomobject]@{ ExitCode = 0 }
@@ -185,7 +185,7 @@ Describe "Get-PredictiveInsights AI Function" {
            } -Verifiable
 
         Get-PredictiveInsights -ServerName "serverX" -PythonExecutable $customPython -ScriptPath $customScriptPath | Should -Not -BeNull
-        Should -Invoke -CommandName Start-Process -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke -CommandName Start-PredictiveInsightsProcess -Times 1 -Exactly -ParameterFilter {
             $FilePath -ceq $customPython -and $ArgumentList.Count -eq 1 -and $ArgumentList[0] -clike "`"$customScriptPath`" *"
         }
     }

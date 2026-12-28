@@ -586,7 +586,7 @@ Describe 'Get-PredictiveInsights: model directory trust' {
             if (-not $sddl) { $sddl = $script:Good }
             New-TestSecurity -Sddl $sddl -File:([System.IO.File]::Exists($key))
         }
-        Mock Start-Process -ModuleName $script:ModuleName {
+        Mock Start-PredictiveInsightsProcess -ModuleName $script:ModuleName {
             Set-Content -LiteralPath $RedirectStandardOutput -Value '{"sentinel":"engine-ran"}'
             Set-Content -LiteralPath $RedirectStandardError -Value ''
             $process = [pscustomobject]@{ ExitCode = 0 }
@@ -601,7 +601,7 @@ Describe 'Get-PredictiveInsights: model directory trust' {
         $t = New-ModelTree -Name 'g1'
         $script:AclMap[$t.Dir] = 'O:BUD:(A;;FA;;;BA)'
         { Get-PredictiveInsights @script:Call -AIModelDirectory $t.Dir } | Should -Throw "*AI model directory refused:*'$($t.Dir)'*not owned by*"
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
         Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Level -ceq 'Error' -and $Message -like '*AI model directory refused*' }
     }
 
@@ -610,7 +610,7 @@ Describe 'Get-PredictiveInsights: model directory trust' {
         Push-Location -LiteralPath $TestDrive
         try { $null = Get-PredictiveInsights @script:Call -AIModelDirectory 'g2\models' }
         finally { Pop-Location }
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
             $ArgumentList[0] -clike "* `"--modeldir`" `"$($t.Dir)`" *"
         }
     }
@@ -644,13 +644,13 @@ Describe 'Get-PredictiveInsights: model directory trust' {
         }
         { Get-PredictiveInsights @script:Call -AIModelDirectory (Join-Path $TestDrive 'g3') } | Should -Throw '*AI model directory refused:*'
         Should -Invoke Test-ModelDirectoryTrust -ModuleName $script:ModuleName -Times 1 -Exactly
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'passes the given path unchanged when the check reports NotChecked' {
         Mock Test-ModelDirectoryTrust -ModuleName $script:ModuleName { [pscustomobject]@{ Status = 'NotChecked'; Path = $Path; Reason = '' } }
         $null = Get-PredictiveInsights @script:Call -AIModelDirectory 'rel\models'
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
             $ArgumentList[0] -clike '* "--modeldir" "rel\models" *'
         }
     }
@@ -659,13 +659,13 @@ Describe 'Get-PredictiveInsights: model directory trust' {
         [void][System.IO.Directory]::CreateDirectory($script:Placeholder)
         $script:AclMap[$script:Placeholder] = 'O:BUD:(A;;FA;;;BA)'
         { Get-PredictiveInsights @script:Call } | Should -Throw "*AI model directory refused:*'$($script:Placeholder)'*"
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'passes a trusted default model directory to the engine as its full path' {
         [void][System.IO.Directory]::CreateDirectory($script:Placeholder)
         $null = Get-PredictiveInsights @script:Call
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
             $ArgumentList[0] -clike "* `"--modeldir`" `"$($script:Placeholder)`" *"
         }
     }
@@ -677,7 +677,7 @@ Describe 'Get-PredictiveInsights: model directory trust' {
         $extra = @{}
         if ($null -ne $Given) { $extra.AIModelDirectory = $Given }
         $null = Get-PredictiveInsights @script:Call @extra
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
             $ArgumentList[0] -cnotlike '*--modeldir*'
         }
     }

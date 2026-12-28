@@ -1,6 +1,6 @@
 # AR-89 (PR-56): no exit call or emit_error in src/Python passes 4 or 5, so Get-PredictiveInsights no longer
 # runs the engine again after it exits 5. A run that finishes is not run again, whatever its exit
-# code; only a timed-out run is retried, up to -MaxRetries times. Start-Process and Start-Sleep are
+# code; only a timed-out run is retried, up to -MaxRetries times. Start-PredictiveInsightsProcess and Start-Sleep are
 # mocked in the module, so no engine runs and no retry delay is spent.
 
 BeforeAll {
@@ -8,7 +8,7 @@ BeforeAll {
     $script:SrcRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..\src'))
     Import-Module (Join-Path $script:SrcRoot 'Powershell\AzureArcFramework.psd1') -Force
 
-    # Stands in for invoke_ai_engine.py; Start-Process is mocked, so it never runs.
+    # Stands in for invoke_ai_engine.py; Start-PredictiveInsightsProcess is mocked, so it never runs.
     $script:Engine = Join-Path $TestDrive 'invoke_ai_engine.py'
     Set-Content -LiteralPath $script:Engine -Value '# not run'
 }
@@ -23,7 +23,7 @@ Describe 'Get-PredictiveInsights retries only a timed-out engine (AR-89)' {
         Mock python -ModuleName $script:ModuleName { }
         Mock python3 -ModuleName $script:ModuleName { }
         Mock Start-Sleep -ModuleName $script:ModuleName { }
-        Mock Start-Process -ModuleName $script:ModuleName {
+        Mock Start-PredictiveInsightsProcess -ModuleName $script:ModuleName {
             $script:Launch++
             $step = $script:Plan[[Math]::Min($script:Launch, $script:Plan.Count) - 1]
             Set-Content -LiteralPath $RedirectStandardOutput -Value '{"sentinel":"engine-ran"}'
@@ -53,7 +53,7 @@ Describe 'Get-PredictiveInsights retries only a timed-out engine (AR-89)' {
         $err = { Get-PredictiveInsights @script:Call } | Should -Throw -PassThru
         $err.Exception.Message | Should -BeExactly "AI Engine script failed with exit code $ExitValue (CorrelationId: cid-retry)."
 
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 1 -Exactly
         Should -Invoke Start-Sleep -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
@@ -61,7 +61,7 @@ Describe 'Get-PredictiveInsights retries only a timed-out engine (AR-89)' {
         $result = Get-PredictiveInsights @script:Call
 
         $result.sentinel | Should -BeExactly 'engine-ran'
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 1 -Exactly
         Should -Invoke Start-Sleep -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
@@ -72,7 +72,7 @@ Describe 'Get-PredictiveInsights retries only a timed-out engine (AR-89)' {
         $err.Exception.Message | Should -BeExactly 'AI Engine timed out after 10 seconds (CorrelationId: cid-retry).'
 
         # Two sleeps also show that the module-scoped Start-Sleep mock applies.
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 3 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 3 -Exactly
         Should -Invoke Start-Sleep -ModuleName $script:ModuleName -Times 2 -Exactly
     }
 
@@ -82,7 +82,7 @@ Describe 'Get-PredictiveInsights retries only a timed-out engine (AR-89)' {
         $result = Get-PredictiveInsights @script:Call
 
         $result.sentinel | Should -BeExactly 'engine-ran'
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 2 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 2 -Exactly
         Should -Invoke Start-Sleep -ModuleName $script:ModuleName -Times 1 -Exactly
     }
 
@@ -92,7 +92,7 @@ Describe 'Get-PredictiveInsights retries only a timed-out engine (AR-89)' {
         $err = { Get-PredictiveInsights @script:Call } | Should -Throw -PassThru
         $err.Exception.Message | Should -BeExactly 'AI Engine script failed with exit code 5 (CorrelationId: cid-retry).'
 
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 2 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 2 -Exactly
         Should -Invoke Start-Sleep -ModuleName $script:ModuleName -Times 1 -Exactly
     }
 }

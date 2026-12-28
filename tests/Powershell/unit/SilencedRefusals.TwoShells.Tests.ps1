@@ -85,8 +85,7 @@ Describe 'Refusals when the caller silences errors' {
 
         # Stands in for python.exe. It notes each start in launcher.log, a --version probe or a run,
         # so a row can tell whether anything started. A run then acts as the name of the engine
-        # script says. It stays for half a second, because 5.1 loses the exit code of a process that ends
-        # before its handle is opened. Only 5.1's Add-Type can write an .exe.
+        # script says. Only 5.1's Add-Type can write an .exe.
         $compile = @'
 param([string]$Target)
 $ErrorActionPreference = 'Stop'
@@ -98,7 +97,6 @@ public static class Launcher {
         bool probe = a.Length > 0 && a[0] == "--version";
         File.AppendAllText(log, probe ? "probe\n" : "run\n");
         if (probe) return 0;
-        System.Threading.Thread.Sleep(500);
         string script = Path.GetFileName(a[0]);
         if (script == "empty.py") return 0;
         Console.Out.Write(script == "notjson.py" ? "not JSON" : "{\"stub\":\"ok\"}");
@@ -171,7 +169,8 @@ function Read-Call {
     $lines = [System.IO.File]::ReadAllLines($log)
     "probe $(@($lines -eq 'probe').Count), run $(@($lines -eq 'run').Count)"
 }
-# With State.Launch, Start-Process is a stand-in: no process starts, and the time limit passes at once.
+# With State.Launch, the function that starts the engine is a stand-in: no process starts, and the time
+# limit passes at once. A module looks in its own scope first, so the stand-in goes there.
 $null = Invoke-InSpace 'param($Log)
     $global:LauncherLog = $Log
     function global:Set-CaseState {
@@ -179,17 +178,19 @@ $null = Invoke-InSpace 'param($Log)
         if ($root) { & (Get-Module AzureArcFramework) { param($Root) $script:PythonRoot = $Root } $root }
         if (-not $global:State.Launch) { return }
         function global:Start-Sleep { }
-        function global:Start-Process {
-            [CmdletBinding()]
-            param($FilePath, $ArgumentList, [switch]$NoNewWindow, [switch]$PassThru, $RedirectStandardOutput, $RedirectStandardError)
-            [System.IO.File]::AppendAllText($global:LauncherLog, "run`n")
-            $global:Calls += ''run''
-            if ($global:Calls.Count -ge $global:State.FailFrom) { throw ''cannot start'' }
-            [System.IO.File]::WriteAllText($RedirectStandardOutput, ''{"stub":"ok"}'')
-            $process = [pscustomobject]@{ ExitCode = $global:State.ExitCode }
-            $process | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { $false }
-            $process | Add-Member -MemberType ScriptMethod -Name Kill -Value { }
-            $process
+        & (Get-Module AzureArcFramework) {
+            function script:Start-PredictiveInsightsProcess {
+                [CmdletBinding()]
+                param($FilePath, $ArgumentList, $RedirectStandardOutput, $RedirectStandardError)
+                [System.IO.File]::AppendAllText($global:LauncherLog, "run`n")
+                $global:Calls += ''run''
+                if ($global:Calls.Count -ge $global:State.FailFrom) { throw ''cannot start'' }
+                [System.IO.File]::WriteAllText($RedirectStandardOutput, ''{"stub":"ok"}'')
+                $process = [pscustomobject]@{ ExitCode = $global:State.ExitCode }
+                $process | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { $false }
+                $process | Add-Member -MemberType ScriptMethod -Name Kill -Value { }
+                $process
+            }
         }
     }' $log
 function Invoke-EngineCase {
@@ -219,7 +220,7 @@ Invoke-EngineCase 'E12' -Script 'exit1.py'
 Invoke-EngineCase 'E13' -Script 'empty.py'
 Invoke-EngineCase 'E14' -Script 'notjson.py'
 Invoke-EngineCase 'E19' @{ PythonExecutable = 'python' }
-# Last, because the stand-in for Start-Process stays.
+# Last, because the stand-in stays.
 Invoke-EngineCase 'E15' -State @{ Launch = $true; ExitCode = -1 }
 Invoke-EngineCase 'E16' -State @{ Launch = $true; ExitCode = 0 }
 Invoke-EngineCase 'E17' -State @{ Launch = $true; ExitCode = -1; FailFrom = 1 }

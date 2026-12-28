@@ -423,19 +423,24 @@ function Get-PredictiveInsights {
             # A launch failure ends the call. The flag ends it also when the caller silences the
             # throw; $process can still hold an earlier run that timed out.
             try {
-                $process = Start-Process -FilePath $pythonLaunchPath -ArgumentList $arguments `
-                    -NoNewWindow -PassThru `
+                $process = Start-PredictiveInsightsProcess -FilePath $pythonLaunchPath -ArgumentList $arguments `
                     -RedirectStandardOutput $stdOutFile `
                     -RedirectStandardError  $stdErrFile `
                     -ErrorAction Stop
-                # Windows PowerShell 5.1 loses the exit code unless the handle is opened while the
-                # process runs, so nothing may come before this line. Test mocks have no Handle.
-                if ($process -is [System.Diagnostics.Process]) { $null = $process.Handle }
 
                 $completed = $process.WaitForExit($TimeoutSeconds * 1000)
                 if (-not $completed) {
                     $timedOut = $true
                     try { $process.Kill() } catch { Write-Verbose "Failed to terminate timed-out AI Engine process cleanly: $($_.Exception.Message)" }
+                }
+                # A process that the engine started can hold the streams open after the engine has
+                # ended, so the wait for the copies has a limit. Test mocks are not a Process.
+                if ($process -is [System.Diagnostics.Process]) {
+                    $copied = $process.OutputCopy.AsyncWaitHandle.WaitOne(5000)
+                    foreach ($file in $process.OutputFile) { $file.Dispose() }
+                    # A copy that failed (a full disk, for one) ends the call: a retry would fail too.
+                    if ($copied -and $process.OutputCopy.IsFaulted) { throw $process.OutputCopy.Exception.GetBaseException() }
+                    if (-not $copied) { Write-Verbose "AI Engine output not read to its end: another process holds it open (CorrelationId: $CorrelationId)." }
                 }
             }
             catch {
@@ -521,5 +526,52 @@ function Get-PredictiveInsights {
 
     end {
         Write-Verbose "Finished Get-PredictiveInsights for server '$ServerName' (CorrelationId: $CorrelationId)."
+    }
+}
+
+# Starts the engine, sends its two output streams to files and returns the process at once.
+# Not Start-Process -PassThru: on Windows PowerShell 5.1 that loses the exit code of a process that
+# ends before its handle is opened. [Process]::Start opens the handle itself.
+# The returned process carries OutputCopy, a task that ends when both streams are copied, and
+# OutputFile, the two open files. The caller waits for the task, then closes the files.
+function Start-PredictiveInsightsProcess {
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)][string]$FilePath,
+        [Parameter(Mandatory)][string[]]$ArgumentList,
+        [Parameter(Mandatory)][string]$RedirectStandardOutput,
+        [Parameter(Mandatory)][string]$RedirectStandardError
+    )
+
+    if (-not $PSCmdlet.ShouldProcess($FilePath, 'Start process')) { return }
+
+    $start = New-Object -TypeName System.Diagnostics.ProcessStartInfo
+    $start.FileName = $FilePath
+    $start.Arguments = $ArgumentList -join ' '
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    # Set-Location does not change the directory of this process, which the engine would get.
+    $start.WorkingDirectory = $ExecutionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
+
+    $files = @()
+    try {
+        $files += [System.IO.File]::Create($RedirectStandardOutput)
+        $files += [System.IO.File]::Create($RedirectStandardError)
+        $process = [System.Diagnostics.Process]::Start($start)
+    }
+    catch {
+        foreach ($file in $files) { $file.Dispose() }
+        throw
+    }
+
+    # Both copies run at the same time: an engine that fills one pipe waits until it is read.
+    $copies = [System.Threading.Tasks.Task[]]@(
+        $process.StandardOutput.BaseStream.CopyToAsync($files[0])
+        $process.StandardError.BaseStream.CopyToAsync($files[1])
+    )
+    $process | Add-Member -PassThru -NotePropertyMembers @{
+        OutputCopy = [System.Threading.Tasks.Task]::WhenAll($copies)
+        OutputFile = $files
     }
 }

@@ -1053,7 +1053,7 @@ Describe 'Get-PredictiveInsights.ps1 Coverage' {
         # The version probe succeeds, and the engine 'runs' as a fake process that writes '{}'.
         Mock python { }
         Mock python3 { }
-        Mock Start-Process {
+        Mock Start-PredictiveInsightsProcess {
             Set-Content -LiteralPath $RedirectStandardOutput -Value '{}'
             Set-Content -LiteralPath $RedirectStandardError -Value ''
             $process = [pscustomobject]@{ ExitCode = 0 }
@@ -1067,7 +1067,7 @@ Describe 'Get-PredictiveInsights.ps1 Coverage' {
         $result = Get-PredictiveInsights -ServerName 'TEST-SRV' -ScriptPath $script:FakePyScript
         $result | Should -Not -BeNullOrEmpty
         $result.PSServerName | Should -Be 'TEST-SRV'
-        Should -Invoke Start-Process -Times 1 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -Times 1 -Exactly
     }
 
     It 'attaches PSAnalysisType to result' {
@@ -1080,10 +1080,10 @@ Describe 'Get-PredictiveInsights.ps1 Coverage' {
         $result.PSCorrelationId | Should -Be 'test-cid-1234'
     }
 
-    It 'passes Start-Process one quoted argument string' {
+    It 'passes Start-PredictiveInsightsProcess one quoted argument string' {
         Get-PredictiveInsights -ServerName 'TEST-SRV' -ScriptPath $script:FakePyScript -CorrelationId 'cid-c1' | Out-Null
         $expected = "`"$script:FakePyScript`" `"--servername`" `"TEST-SRV`" `"--analysistype`" `"Full`" `"--correlation-id`" `"cid-c1`""
-        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Start-PredictiveInsightsProcess -Times 1 -Exactly -ParameterFilter {
             $ArgumentList.Count -eq 1 -and $ArgumentList[0] -ceq $expected
         }
     }
@@ -1098,7 +1098,7 @@ Describe 'Get-PredictiveInsights.ps1 Coverage' {
         Mock python3 { throw 'python3 not found' }
         { Get-PredictiveInsights -ServerName 'TEST-SRV' -ScriptPath $script:FakePyScript } |
             Should -Throw -ExpectedMessage 'Python executable not found.'
-        Should -Invoke Start-Process -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -Times 0 -Exactly
     }
 
     It 'passes AIModelDirectory argument when provided' {
@@ -1106,7 +1106,7 @@ Describe 'Get-PredictiveInsights.ps1 Coverage' {
             -ScriptPath $script:FakePyScript `
             -AIModelDirectory "$TestDrive\models"
         $result | Should -Not -BeNullOrEmpty
-        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Start-PredictiveInsightsProcess -Times 1 -Exactly -ParameterFilter {
             $ArgumentList[0] -clike "* `"--modeldir`" `"$TestDrive\models`" *"
         }
     }
@@ -1120,7 +1120,7 @@ Describe 'Get-PredictiveInsights.ps1 Coverage' {
 
         Get-PredictiveInsights -ServerName 'TEST-SRV' | Out-Null
 
-        Should -Invoke Start-Process -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Start-PredictiveInsightsProcess -Times 1 -Exactly -ParameterFilter {
             $ArgumentList[0].StartsWith($expected, [System.StringComparison]::OrdinalIgnoreCase)
         }
     }

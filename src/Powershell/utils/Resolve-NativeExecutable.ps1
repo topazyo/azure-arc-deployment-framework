@@ -40,7 +40,7 @@ function Resolve-NativeExecutable {
             throw "Python executable '$candidate' is a batch file; cmd.exe does not honour the argument quoting, so pass the path of python.exe."
         }
     }
-    # Callers pass the returned path to Start-Process, which expands wildcard characters again: Windows
+    # Start-AIRemediationWorkflow passes the returned path to Start-Process, which expands wildcard characters again: Windows
     # PowerShell 5.1 resolved 'python.`[b`]at' to a file literally named 'python.[b]at', and Start-Process
     # then started python.bat beside it (PR-117). A path holding one is refused.
     $resolved = if ($application) { $application.Source } else { $Name }
