@@ -15,7 +15,7 @@ BeforeAll {
         $script:SavedEnv[$envName] = [Environment]::GetEnvironmentVariable($envName, 'Process')
     }
 
-    # Stands in for invoke_ai_engine.py; Start-Process is mocked, so it never runs.
+    # Stands in for invoke_ai_engine.py; Start-PredictiveInsightsProcess is mocked, so it never runs.
     $script:Engine = Join-Path $TestDrive 'invoke_ai_engine.py'
     Set-Content -LiteralPath $script:Engine -Value '# not run'
 }
@@ -35,7 +35,7 @@ Describe 'Get-PredictiveInsights ignores the removed ARC_AI_* test hooks (AR-67)
         $script:EngineExit = 0
         Mock python -ModuleName $script:ModuleName { }
         Mock python3 -ModuleName $script:ModuleName { }
-        Mock Start-Process -ModuleName $script:ModuleName {
+        Mock Start-PredictiveInsightsProcess -ModuleName $script:ModuleName {
             Set-Content -LiteralPath $RedirectStandardOutput -Value '{"sentinel":"engine-ran"}'
             Set-Content -LiteralPath $RedirectStandardError -Value ''
             $process = [pscustomobject]@{ ExitCode = $script:EngineExit }
@@ -63,7 +63,7 @@ Describe 'Get-PredictiveInsights ignores the removed ARC_AI_* test hooks (AR-67)
 
         $result.sentinel | Should -BeExactly 'engine-ran'
         $result.PSServerName | Should -BeExactly 'SRV-HOOK'
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 1 -Exactly
     }
 
     It 'still probes for Python with ARC_AI_FORCE_MOCKS=1 set' {
@@ -75,7 +75,7 @@ Describe 'Get-PredictiveInsights ignores the removed ARC_AI_* test hooks (AR-67)
 
         Should -Invoke python -ModuleName $script:ModuleName -Times 1 -Exactly
         Should -Invoke python3 -ModuleName $script:ModuleName -Times 1 -Exactly
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'runs the engine with ARC_AI_FORCE_MOCKS=1 and ARC_AI_FORCE_PYTHON_FAIL=1 set' {
@@ -86,25 +86,25 @@ Describe 'Get-PredictiveInsights ignores the removed ARC_AI_* test hooks (AR-67)
 
         $result.sentinel | Should -BeExactly 'engine-ran'
         Should -Invoke python -ModuleName $script:ModuleName -Times 1 -Exactly
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 1 -Exactly
     }
 
     It 'reports a failed launch with ARC_AI_FORCE_MOCKS=1 set' {
         $env:ARC_AI_FORCE_MOCKS = '1'
-        Mock Start-Process -ModuleName $script:ModuleName { throw 'sentinel launch failure' }
+        Mock Start-PredictiveInsightsProcess -ModuleName $script:ModuleName { throw 'sentinel launch failure' }
 
         { Get-PredictiveInsights @script:Call } | Should -Throw -ExpectedMessage 'sentinel launch failure'
 
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 1 -Exactly
     }
 
     It 'reports a launch that returns no process with ARC_AI_FORCE_MOCKS=1 set' {
         $env:ARC_AI_FORCE_MOCKS = '1'
-        Mock Start-Process -ModuleName $script:ModuleName { }
+        Mock Start-PredictiveInsightsProcess -ModuleName $script:ModuleName { }
 
         { Get-PredictiveInsights @script:Call } | Should -Throw -ExpectedMessage '*null-valued expression*'
 
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 1 -Exactly
     }
 
     It 'falls back to python3 when the python probe fails' {
@@ -114,7 +114,7 @@ Describe 'Get-PredictiveInsights ignores the removed ARC_AI_* test hooks (AR-67)
 
         $result.sentinel | Should -BeExactly 'engine-ran'
         Should -Invoke python3 -ModuleName $script:ModuleName -Times 1 -Exactly
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
             (Split-Path -Leaf $FilePath) -like 'python3*'
         }
     }
@@ -126,7 +126,7 @@ Describe 'Get-PredictiveInsights ignores the removed ARC_AI_* test hooks (AR-67)
         $err = { Get-PredictiveInsights @script:Call } | Should -Throw -PassThru
         $err.Exception.Message | Should -BeExactly 'AI Engine script failed with exit code 3 (CorrelationId: cid-hook).'
 
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 1 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 1 -Exactly
     }
 }
 

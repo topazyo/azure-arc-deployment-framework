@@ -35,8 +35,8 @@ function Test-ModelDirectoryTrust {
             Reason = 'The AI model directory path contains a control character; pass a full path such as C:\Program Files\AzureArcFramework\models.' }
     }
 
-    # Resolve once. A relative path joins PowerShell's current FileSystem location, which Start-Process
-    # gives the engine as its working directory. A drive-relative path ('C:models') resolves against a
+    # Resolve once. A relative path joins PowerShell's current FileSystem location, which the
+    # callers give the engine as its working directory. A drive-relative path ('C:models') resolves against a
     # different directory in .NET than in Python; a path that starts with a separator is root-relative
     # (the same problem), UNC, '\\?\' or '\\.\'; a ':' after the drive letter names an NTFS stream; and
     # a relative path from a UNC location resolves to a share. Each is refused.

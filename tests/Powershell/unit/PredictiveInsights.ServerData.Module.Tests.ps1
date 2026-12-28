@@ -242,7 +242,7 @@ Describe 'Get-PredictiveInsights -ServerData: refused before the engine starts' 
             MaxRetries       = 0
             CorrelationId    = 'cid-f'
         }
-        Mock Start-Process -ModuleName $script:ModuleName { throw 'Start-Process must not run' }
+        Mock Start-PredictiveInsightsProcess -ModuleName $script:ModuleName { throw 'Start-PredictiveInsightsProcess must not run' }
     }
 
     It 'refuses a server_name_id that is <CaseName>' -ForEach @(
@@ -253,28 +253,28 @@ Describe 'Get-PredictiveInsights -ServerData: refused before the engine starts' 
         $thrown = { Get-PredictiveInsights -ServerData @{ server_name_id = $CaseValue } @common } |
             Should -Throw -ExpectedMessage "ServerData key 'server_name_id' does not match -ServerName*" -PassThru
         $thrown.Exception.Message | Should -Not -BeLike '*OTHER-MRK*'
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'refuses a server_name_id that differs from -ServerName by a zero-width space' {
         $thrown = { Get-PredictiveInsights -ServerData @{ server_name_id = 'SRV01' + [char]0x200B } @common } |
             Should -Throw -ExpectedMessage "ServerData key 'server_name_id' does not match -ServerName*" -PassThru
         $thrown.Exception.Message.Contains([string][char]0x200B) | Should -BeFalse
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'refuses a server_name_id that names another server beside a key named Keys' {
         $thrown = { Get-PredictiveInsights -ServerData @{ Keys = 'x'; server_name_id = 'OTHER-MRK' } @common } |
             Should -Throw -ExpectedMessage "ServerData key 'server_name_id' does not match -ServerName*" -PassThru
         $thrown.Exception.Message | Should -Not -BeLike '*OTHER-MRK*'
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'refuses a mis-cased Server_Name_Id key that names another server' {
         $thrown = { Get-PredictiveInsights -ServerData @{ Server_Name_Id = 'OTHER-MRK' } @common } |
             Should -Throw -ExpectedMessage "ServerData key 'Server_Name_Id' does not match -ServerName*" -PassThru
         $thrown.Exception.Message | Should -Not -BeLike '*OTHER-MRK*'
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'refuses <CaseName>' -ForEach @(
@@ -289,7 +289,7 @@ Describe 'Get-PredictiveInsights -ServerData: refused before the engine starts' 
             Should -Throw -ExpectedMessage "ServerData key 'v' holds a $([WildcardPattern]::Escape($CaseType));*" -PassThru
         $thrown.Exception.Message | Should -Not -BeLike '*MRK-*'
         $thrown.Exception.Message | Should -Not -BeLike '*53a*'
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'refuses <CaseName>' -ForEach @(
@@ -299,20 +299,20 @@ Describe 'Get-PredictiveInsights -ServerData: refused before the engine starts' 
     ) {
         { Get-PredictiveInsights -ServerData @{ v = $CaseValue } @common } |
             Should -Throw -ExpectedMessage "ServerData key 'v' is NaN or infinite*"
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'refuses a key that is not a string' {
         { Get-PredictiveInsights -ServerData @{ 1 = 0.5 } @common } |
             Should -Throw -ExpectedMessage "ServerData has a key of type 'System.Int32'; every key must be a string*"
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 
     It 'refuses ServerData that serializes to 8193 characters' {
         $thrown = { Get-PredictiveInsights -ServerData @{ p = 'x' * (8193 - 33) } @common } |
             Should -Throw -ExpectedMessage 'ServerData serializes to 8193 characters; the limit is 8192*' -PassThru
         $thrown.Exception.Message | Should -Not -BeLike '*xxxx*'
-        Should -Invoke Start-Process -ModuleName $script:ModuleName -Times 0 -Exactly
+        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 0 -Exactly
     }
 }
 

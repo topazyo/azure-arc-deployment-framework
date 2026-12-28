@@ -3,8 +3,8 @@
 Quotes arguments into one command-line string for a native Windows process.
 
 .DESCRIPTION
-Start-Process joins -ArgumentList with spaces and passes the result to the process
-unchanged, so every argument must already be quoted the way the target program parses
+A command line reaches the process unchanged (Start-Process joins -ArgumentList with
+spaces and does no quoting), so every argument must already be quoted the way the target program parses
 its command line. This function applies the rules that the Microsoft C runtime and
 CommandLineToArgvW use, which Python follows:
 
