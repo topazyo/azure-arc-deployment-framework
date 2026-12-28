@@ -170,17 +170,8 @@
       "Test-LogIngestion.ps1 Coverage > returns Healthy status when query returns recent heartbeat data": 1
     },
     "unit/Remediation.Coverage.Tests.ps1": {
-      "Find-IssueCorrelations.ps1 Coverage > finds correlated events within time window": 1,
-      "Find-IssueCorrelations.ps1 Coverage > uses PrimaryIssueIdPattern to filter correlations": 1,
       "Find-IssuePatterns.ps1 Coverage > finds matching pattern when conditions are met": 1,
       "Find-IssuePatterns.ps1 Coverage > matches GreaterThan operator correctly": 1,
-      "Get-RollbackStep.ps1 additional branch coverage > handles malformed rules file gracefully": 1,
-      "Get-RollbackStep.ps1 additional branch coverage > handles rules file not found gracefully": 1,
-      "Get-RollbackStep.ps1 additional branch coverage > returns empty when rules file does not contain rollbackRules array": 1,
-      "Get-RollbackStep.ps1 Coverage > returns generic rollback step when no rules defined": 1,
-      "Get-RollbackStep.ps1 Coverage > returns rollback steps from rules file when action has none": 1,
-      "Get-RootCauseAnalysis.ps1 Coverage > returns generic RCA when no rules file specified": 1,
-      "Get-RootCauseAnalysis.ps1 Coverage > returns RCA results for matched issues with rules file": 1,
       "Invoke-TroubleshootingAnalysis.ps1 additional branch coverage > captures error and returns Error field when analysis throws": 1,
       "Invoke-TroubleshootingAnalysis.ps1 additional branch coverage > handles AMA diagnostics data when present": 1,
       "Invoke-TroubleshootingAnalysis.ps1 additional branch coverage > returns analysis result with empty data array": 1,
