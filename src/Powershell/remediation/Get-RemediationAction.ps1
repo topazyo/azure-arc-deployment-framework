@@ -7,7 +7,7 @@ Function Get-RemediationAction {
     [CmdletBinding()]
     param (
         [Parameter(Mandatory=$true)]
-        [object[]]$InputObject, # Can be output from Find-IssuePatterns, Get-RootCauseAnalysis, or string IDs
+        [object[]]$InputObject, # Can be output from Find-IssuePatterns, items with PotentialRootCauses, or string IDs
 
         [Parameter(Mandatory=$false)]
         [string]$RemediationRulesPath,
