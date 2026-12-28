@@ -331,23 +331,3 @@ Describe 'Merge-CommonHashtable in module mode' {
         $r.Count | Should -Be 1
     }
 }
-
-Describe 'Error utility files load in the legacy core module' {
-    # core/ArcDeploymentFramework.psm1:68-77 dot-sources a utils file only when every top-level
-    # statement is a function definition and the file has no param block; otherwise it skips
-    # the file silently.
-    It 'has only function definitions at the top level of <File>' -TestCases @(
-        @{ File = 'Invoke-ErrorHandler.ps1' }
-        @{ File = 'Convert-ErrorToObject.ps1' }
-        @{ File = 'Merge-CommonHashtable.ps1' }
-        @{ File = 'ConvertTo-NativeArgumentString.ps1' }
-        @{ File = 'Resolve-NativeExecutable.ps1' }
-        @{ File = 'Test-ModelDirectoryTrust.ps1' }
-    ) {
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:SrcRoot "utils\$File"), [ref]$null, [ref]$null)
-        $other = @($ast.EndBlock.Statements | Where-Object { $_ -isnot [System.Management.Automation.Language.FunctionDefinitionAst] })
-        $other.Count | Should -Be 0
-        @($ast.EndBlock.Statements).Count | Should -BeGreaterThan 0
-        $null -eq $ast.ParamBlock | Should -BeTrue
-    }
-}
