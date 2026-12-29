@@ -1,6 +1,6 @@
 # Get-ArcAgentConfig must not return raw agent configuration text or secret-named parsed values
 # unless -IncludeSecrets is passed (AR-56, PR-36). Callers embed the whole result in diagnostics
-# output (Start-ArcDiagnostics, Test-DeploymentValidation), so the default result is searched
+# output (Start-ArcDiagnostics, Get-SystemState), so the default result is searched
 # whole for a per-run sentinel planted in every config file.
 #
 # The module resolves a shadow Get-ArcAgentConfig until PR-38, so this file dot-sources the live

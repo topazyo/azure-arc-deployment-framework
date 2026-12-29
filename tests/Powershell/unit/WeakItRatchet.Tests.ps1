@@ -1,8 +1,8 @@
 # Tests for tests/Powershell/_support/Test-WeakIt.ps1 (AR-81). Every case builds a
 # small suite under TestDrive and runs the ratchet in a child process, so exit codes
 # are the ones CI sees. The fixture Its live in here-strings and are never run.
-# Cmdlets are module-qualified: an earlier file in the run (Validation.Tests.ps1)
-# replaces New-Item, Add-Content, Test-Path and others with global functions.
+# Cmdlets are module-qualified, so that a global function that an earlier file in the
+# run leaves behind cannot replace them.
 
 BeforeAll {
     $script:RatchetScript = (Microsoft.PowerShell.Management\Resolve-Path (Microsoft.PowerShell.Management\Join-Path $PSScriptRoot '..\_support\Test-WeakIt.ps1')).ProviderPath

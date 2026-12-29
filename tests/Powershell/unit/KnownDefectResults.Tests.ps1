@@ -3,9 +3,8 @@
 # writes its result XML and manifest under TestDrive and runs the check in a
 # child process, so exit codes are the ones CI sees. The real-Pester rows run
 # Pester 6.3.0 in a child process over fixture files written under TestDrive,
-# outside this suite's discovery. Cmdlets are module-qualified: an earlier file
-# in the run (Validation.Tests.ps1) replaces New-Item, Set-Content and others
-# with global functions.
+# outside this suite's discovery. Cmdlets are module-qualified, so that a global
+# function that an earlier file in the run leaves behind cannot replace them.
 
 BeforeAll {
     $script:Checker = (Microsoft.PowerShell.Management\Resolve-Path (Microsoft.PowerShell.Management\Join-Path $PSScriptRoot '..\_support\Test-KnownDefectResults.ps1')).ProviderPath
