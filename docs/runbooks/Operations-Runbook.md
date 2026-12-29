@@ -241,8 +241,10 @@ Verification notes:
 
 For targeted drift validation and remediation testing, prefer the sample fixtures documented in `docs/Validation-Fixtures.md`.
 
+The drift check is a step of `Start-ArcTroubleshooter`. It compares the local computer with the baseline, so run it on the server that you want to check. Built-in checks replace each section that the file does not provide, or all of them when the file is missing or unreadable.
+
 ```powershell
-Test-ConfigurationDrift -BaselinePath 'C:\baselines\arc-drift.json' -LogPath '.\Logs\drift.log'
+Start-ArcTroubleshooter -ServerName $env:COMPUTERNAME -DriftBaselinePath 'C:\baselines\arc-drift.json' -OutputPath '.\Logs'
 ```
 
 ```powershell
@@ -280,7 +282,7 @@ What the troubleshooter does in order:
 
 1. Collects system state.
 2. Runs Arc diagnostics.
-3. Optionally runs configuration drift checks.
+3. Checks configuration drift on the local computer, with the baseline from `-DriftBaselinePath`. Built-in checks replace what the file does not provide, or run alone when there is no readable file. For any server name other than the computer name, `localhost` or `.`, this step reports `NotSupported`.
 4. Runs AMA diagnostics if a workspace ID is provided.
 5. Invokes troubleshooting analysis.
 6. Optionally attempts remediation when `-AutoRemediate` is supplied.
@@ -591,12 +593,14 @@ $params = @{
 $deployment = New-ArcDeployment @params
 
 $deployment.OnboardingCommand
-Test-ConfigurationDrift -BaselinePath '.\tests\Powershell\fixtures\drift_baseline.json' -LogPath '.\Logs\fileserver-drift.log'
+
+# Run this one on FS01: the drift check reads the local computer
+Start-ArcTroubleshooter -ServerName 'FS01' -DriftBaselinePath '.\tests\Powershell\fixtures\drift_baseline.json' -OutputPath '.\Logs'
 ```
 
 Operational emphasis:
 
-- Preserve the correlation ID, the generated onboarding command, the drift log, and any storage-pressure evidence together. Never store a copy of the command with a secret filled in.
+- Preserve the correlation ID, the generated onboarding command, the troubleshooting JSON report with the drift results, and any storage-pressure evidence together. Never store a copy of the command with a secret filled in.
 - If remediation is needed, take your own backup before allowing automatic actions that modify server state: `Start-AIRemediationWorkflow` does not make one.
 - Escalate with the exact baseline path and validation output if the file server diverges from the expected hardening baseline.
 
@@ -637,7 +641,7 @@ Use this appendix when you need to know which command produced an artifact and w
 | PowerShell transcript log | `Start-ArcTroubleshooter`, `Start-ArcRemediation` | Timeline of operator-visible actions and command flow during troubleshooting or remediation |
 | Troubleshooting JSON report | `Start-ArcTroubleshooter` | Structured output of the full troubleshooting session for escalation and comparison |
 | Diagnostics JSON files under `Diagnostics/` | `Start-ArcDiagnostics` and troubleshooting flows that invoke it | Raw diagnostics bundle for Arc and AMA investigation |
-| Drift validation log | `Test-ConfigurationDrift` | Record of baseline comparison inputs and detected drift details |
+| Drift results in the troubleshooting JSON report | `Start-ArcTroubleshooter` | Expected and current value of each drift check, under the `ConfigurationDrift` component |
 | Remediation activity log | `Start-AIRemediationWorkflow` | Action-resolution, validation, and telemetry-export trace for AI remediation runs |
 | Retrain request export JSON | `Start-AIRemediationWorkflow` with `-RetrainExportPath` | Handoff artifact showing pending retrain requests rather than completed retraining |
 | Predictive stderr JSON or error output | `Get-PredictiveInsights` / `invoke_ai_engine.py` | Root-cause evidence for Python-side runtime, config, or model failures |
