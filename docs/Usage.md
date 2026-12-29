@@ -12,7 +12,7 @@ Import-Module .\src\Powershell\AzureArcFramework.psd1
 
 ### Prerequisites
 *   **PowerShell Version**: 5.1 or higher.
-*   **Azure Az PowerShell Modules**: Several cmdlets require `Az.Accounts` and `Az.Resources`. Others might require additional Az modules (e.g., `Az.ConnectedMachine` for agent operations not directly covered by these specific cmdlets). Install them via `Install-Module -Name Az -Scope CurrentUser -Repository PSGallery -Force`.
+*   **Azure Az PowerShell Modules**: Several cmdlets require `Az.Accounts` and `Az.Resources`. Others might require additional Az modules (e.g., `Az.ConnectedMachine` for agent operations not directly covered by these specific cmdlets). Install them via `Install-Module -Name Az -Scope CurrentUser -Repository PSGallery -Force`. On older Windows versions, first run the TLS 1.2 line from the Manual Installation section of `docs/Installation.md` in the same session.
 *   **Azure Login**: For cmdlets interacting with Azure (like `Initialize-ArcDeployment`), ensure you are logged into Azure using `Connect-AzAccount` with appropriate permissions.
 *   **Python for AI Features**: For `Get-PredictiveInsights`, Python (3.x recommended) must be installed and accessible. The `invoke_ai_engine.py` script (part of this framework) must also be present.
 
@@ -159,12 +159,10 @@ Predictive models are trained using Python scripts (e.g., `ArcModelTrainer` deta
 - See docs/Validation-Fixtures.md for structure and authoring guidance.
 
 #### Running drift checks with a custom baseline
-```powershell
-# Run configuration drift using your baseline JSON
-Test-ConfigurationDrift -BaselinePath 'C:\baselines\arc-drift.json' -LogPath 'C:\Logs\drift.log'
+The drift check is a step of `Start-ArcTroubleshooter`. It compares the local computer with the baseline, so run it on the server that you want to check. Built-in checks replace each section that the file does not provide, or all of them when the file is missing or unreadable. For any server name other than the computer name, `localhost` or `.`, the step reports `NotSupported`. The returned session and the JSON report hold the result in the `ConfigurationDrift` entry of `Components`.
 
-# Include drift inside Arc Troubleshooter
-Start-ArcTroubleshooter -ServerName 'ArcSrv01' -DriftBaselinePath 'C:\baselines\arc-drift.json' -OutputPath '.\Logs'
+```powershell
+Start-ArcTroubleshooter -ServerName $env:COMPUTERNAME -DriftBaselinePath 'C:\baselines\arc-drift.json' -OutputPath '.\Logs'
 ```
 
 #### Supplying validation rules to AI remediation
