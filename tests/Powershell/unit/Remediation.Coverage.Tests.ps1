@@ -575,7 +575,7 @@ Describe 'Invoke-TroubleshootingAnalysis.ps1 additional branch coverage' {
     BeforeAll {
         foreach ($fn in @('Find-SystemStateIssues','Find-ArcAgentIssues','Find-AMAIssues',
                   'Find-CommonPatterns','Get-IssueRecommendation','Measure-ImpactScore',
-                          'Test-OSCompatibility','Analyze-ArcHealth','Analyze-AMAHealth',
+                          'Test-OSCompatibility',
                           'Calculate-ResourceUtilization','Get-ResourceRecommendations')) {
             if (-not (Get-Command $fn -ErrorAction SilentlyContinue)) {
                 Set-Item "Function:global:$fn" -Value { param() @{} }

@@ -106,10 +106,10 @@ foreach ($relative in @('Install-AMAExtension.ps1', 'Set-DataCollectionRules.ps1
     }
 }
 
-# Dot-sourcing a script that has a top-level param() block (the script-style tools in
-# AI\) leaves its parameters behind as module variables, such as a $LogPath default
-# that Write-Log's caller-scope fallback would then pick up for every caller outside
-# the module. Remove those parameters; keep any variable that existed before.
+# Dot-sourcing a script that has a top-level param() block leaves its parameters behind
+# as module variables, such as a $LogPath default that Write-Log's caller-scope fallback
+# would then pick up for every caller outside the module. Remove those parameters; keep
+# any variable that existed before.
 foreach ($importedScriptPath in $importedScriptPaths) {
     $importTokens = $null
     $importErrors = $null

@@ -584,7 +584,7 @@ Function Start-AIRemediationWorkflow {
         Write-ActivityLog "Step 3: Skipped - no AI model is loaded."
 
         # --- Step 4: Get AI Recommendations ---
-        # Input for recommendations could be $features, $predictions, or even $InputData if patterns were from Find-DiagnosticPattern
+        # Input for recommendations could be $features, $predictions, or even $InputData if its items have a PatternName
         $inputForRecommendations = if ($features.Count -gt 0) { $features } else { $InputData } # Simplified choice
 
         if ($inputForRecommendations.Count -gt 0) {

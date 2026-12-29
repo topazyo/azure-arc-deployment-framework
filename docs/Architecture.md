@@ -107,7 +107,6 @@ sequenceDiagram
 The Azure Connected Machine agent performs this flow when the operator runs the onboarding command. The framework does not.
 
 ### Security Components
-- Certificate management
 - TLS configuration
 - Network security
 - Identity management
@@ -158,14 +157,13 @@ These exported commands run remediation steps:
 
 ## Scalability Architecture
 
-Not implemented. The commands work on one server per call. An internal helper, `Invoke-ParallelOperation`, exists, but no command calls it.
+Not implemented. The commands work on one server per call.
 
 ## Integration Points
 
 ### Azure Services
 - Azure Arc
 - Azure Monitor
-- Azure Policy: one internal helper queries the compliance state, but no exported command calls it
 
 ### External Systems
 None. The code has no SIEM, CMDB or ticketing integration.

@@ -131,7 +131,7 @@ Function Get-AIRecommendations {
         $recommendationRules = @(
             @{
                 RuleName = "ServiceUnexpectedTerminationRule"
-                IfCondition = @{ PatternName = "ServiceTerminatedUnexpectedly" } # Matches output from Find-DiagnosticPattern
+                IfCondition = @{ PatternName = "ServiceTerminatedUnexpectedly" } # Matches an input item that has this PatternName
                 # Alternate condition for features from ConvertTo-AIFeatures (less specific)
                 # IfCondition = @{ "Feature_Message_Keyword_terminated_unexpectedly_Count" = @{ GreaterThan = 0 } } # TODO: Implement GreaterThan
                 ThenRecommend = @(
