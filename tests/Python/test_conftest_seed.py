@@ -14,9 +14,6 @@ GLOBAL_OR_ARGLESS_CALL = re.compile(r'np\.random\.(?!(?:default_rng|RandomState)
 
 # The calls that stay: file, and the line's text after the np.random. prefix. This file is not scanned.
 KEPT_CALLS = [
-    ('test_analysis_utils.py', 'seed(42)'),
-    ('test_analysis_utils.py', 'normal(50, 10, 100)'),
-    ('test_analysis_utils.py', 'normal(0, 0.1) for i in range(50)]'),
     ('test_dummy_model_helper.py', 'seed() call produces, so a helper that'),  # a comment
     ('test_dummy_model_helper.py', 'random()'),
     ('test_dummy_model_helper.py', 'get_state()'),
