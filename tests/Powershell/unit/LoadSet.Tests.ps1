@@ -26,9 +26,6 @@ BeforeAll {
         'Validation/Test-ResourceProviderStatus.ps1'
         'Validation/Test-SecurityValidation.ps1'
         'Validation/ValidationMatrix.ps1'
-        # PR-106, the security folder
-        'security/Get-SecurityAudit.ps1'
-        'security/Test-SecurityCompliance.ps1'
     )
 
     # Paths are relative to -Root, with forward slashes.
