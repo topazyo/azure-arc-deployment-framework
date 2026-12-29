@@ -91,7 +91,7 @@ Write-Log -Message 'entry with explicit settings' -LogPath $explicit -Level Debu
     It 'leaves no parameter of a dot-sourced script as a module variable' {
         # Dot-sourcing a script with a top-level param() block leaves its parameters behind, and
         # Write-Log's caller-scope fallback would then write to a leaked $LogPath default. No script
-        # of the module has such a block, so the case adds one to a copy of the module.
+        # that the module loads has such a block, so the case adds one to a copy of the module.
         $case = Invoke-WriteLogCase -Name 'leaks' -ScriptText @'
 $source = (Get-Module -Name AzureArcFramework).ModuleBase
 Remove-Module -Name AzureArcFramework

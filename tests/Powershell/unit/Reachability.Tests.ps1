@@ -8,11 +8,14 @@
 #   - a string that is exactly the function's name (for example Get-Command -Name 'X');
 #   - a string that ends in the file name of a script under src/Powershell. The functions of that
 #     script can then be reached by name, which covers the stage files of the remediation workflow.
-# A function nested in the caller hides a module function of the same name. A call in the top-level
-# code of a script doesn't count, because the import passes that script no argument.
+# A function nested in the caller hides a module function of the same name.
 #
-# Limits. The test reads names in the code, so it can't see a name that is put together at run time
-# or that a caller passes in (the handlers of Invoke-ErrorHandler). It can also miss unused code:
+# Limits. The test reports a function that is in use when its only use is one of these:
+#   - a call in the top-level code of a script or of AzureArcFramework.psm1, which the import runs;
+#   - a name that is put together at run time, or that a caller passes in (the handlers of
+#     Invoke-ErrorHandler);
+#   - ${function:X}, or a script path in a string that holds a variable ("$PSScriptRoot\X.ps1").
+# It can also miss unused code:
 #   - a definition that the import replaces or never makes, such as the fallback functions in
 #     AzureArcFramework.psm1, isn't a function of the module;
 #   - a call in a nested function counts, even if nothing calls the nested function;
