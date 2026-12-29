@@ -5,8 +5,7 @@
 #     only when they exist, and reports ErrorHandled as a [bool] that is $true only when an
 #     action's Result has a Success member that is the boolean $true;
 #   - Convert-ErrorToObject turns an inner exception into an object directly (it is an
-#     Exception, not an ErrorRecord) and tolerates a record without InvocationInfo;
-#   - Merge-CommonHashtable is an advanced function with a mandatory -Original.
+#     Exception, not an ErrorRecord) and tolerates a record without InvocationInfo.
 # "Fails itself" means the catch in Invoke-ErrorHandler logged with Component
 # 'Invoke-ErrorHandler'; the throwing-step row is the positive control for that filter.
 # Exports are called module-qualified: Utils.Coverage.Tests.ps1 installs a global
@@ -293,41 +292,5 @@ Describe 'Convert-ErrorToObject in module mode' {
         $o = AzureArcFramework\Convert-ErrorToObject -ErrorRecord $record
         $o.InvocationInfo.ScriptLineNumber | Should -BeGreaterThan 0
         $o.InvocationInfo.Line | Should -Match "throw 'pr31-line'"
-    }
-}
-
-Describe 'Merge-CommonHashtable in module mode' {
-    It 'declares [CmdletBinding()]' {
-        $path = Join-Path $script:SrcRoot 'utils\Merge-CommonHashtable.ps1'
-        $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$null)
-        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Merge-CommonHashtable' }, $true)
-        @($fn.Body.ParamBlock.Attributes.TypeName.Name) | Should -Contain 'CmdletBinding'
-    }
-
-    It 'refuses a $null -Original at binding' {
-        $thrown = { AzureArcFramework\Merge-CommonHashtable -Original $null -Update @{} } | Should -Throw -PassThru
-        $thrown.FullyQualifiedErrorId | Should -BeLike 'ParameterArgumentValidationErrorNullNotAllowed*'
-    }
-
-    It 'returns a copy of -Original when -Update is $null or omitted' {
-        $original = @{ a = 1 }
-        $fromNull = AzureArcFramework\Merge-CommonHashtable -Original $original -Update $null
-        $omitted = AzureArcFramework\Merge-CommonHashtable -Original $original
-        $fromNull.a | Should -Be 1
-        $omitted.a | Should -Be 1
-        [object]::ReferenceEquals($fromNull, $original) | Should -BeFalse
-        [object]::ReferenceEquals($omitted, $original) | Should -BeFalse
-    }
-
-    It 'still binds -Original and -Update by position' {
-        $r = AzureArcFramework\Merge-CommonHashtable @{ a = 1 } @{ b = 2 }
-        $r.a | Should -Be 1
-        $r.b | Should -Be 2
-    }
-
-    It 'still accepts an empty -Original' {
-        $r = AzureArcFramework\Merge-CommonHashtable -Original @{} -Update @{ x = 42 }
-        $r.x | Should -Be 42
-        $r.Count | Should -Be 1
     }
 }

@@ -37,5 +37,4 @@ $script:ModuleModeCalls = [ordered]@{
     'Convert-ErrorToObject'           = "try { throw 'smoke' } catch { Convert-ErrorToObject -ErrorRecord `$_ }"
     'Invoke-ErrorHandler'             = "try { throw 'smoke' } catch { Invoke-ErrorHandler -ErrorRecord `$_ -Context 'smoke' }"
     'Test-Connectivity'               = "Test-Connectivity -ServerName 'TEST-SRV.invalid' -Endpoints @{ Local = @{ Host = '127.0.0.1'; Port = 9; Required = `$true } }"
-    'Merge-CommonHashtable'           = "Merge-CommonHashtable -Original @{ a = 1 } -Update @{ b = 2 }"
 }

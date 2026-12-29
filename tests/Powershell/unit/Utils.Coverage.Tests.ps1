@@ -204,43 +204,6 @@ Describe 'Test-Connectivity.ps1 Coverage' {
 }
 
 # ---------------------------------------------------------------------------
-# 15. Merge-CommonHashtable.ps1 (0% covered)
-# ---------------------------------------------------------------------------
-Describe 'Merge-CommonHashtable.ps1 Coverage' {
-    BeforeAll {
-        . (Join-Path $script:SrcRoot 'utils\Merge-CommonHashtable.ps1')
-    }
-
-    It 'merges two hashtables keeping all Original keys' {
-        $result = Merge-CommonHashtable -Original @{A=1; B=2} -Update @{C=3}
-        $result.A | Should -Be 1
-        $result.C | Should -Be 3
-    }
-
-    It 'Update overrides Original on key conflict' {
-        $result = Merge-CommonHashtable -Original @{A=1; B=2} -Update @{B=99}
-        $result.B | Should -Be 99
-    }
-
-    It 'handles empty Update hashtable' {
-        $result = Merge-CommonHashtable -Original @{A=1} -Update @{}
-        $result.A | Should -Be 1
-    }
-
-    It 'handles empty Original hashtable' {
-        $result = Merge-CommonHashtable -Original @{} -Update @{X=42}
-        $result.X | Should -Be 42
-    }
-
-    It 'does not mutate the Original hashtable' {
-        $original = @{A=1}
-        $result = Merge-CommonHashtable -Original $original -Update @{A=99}
-        $original.A | Should -Be 1
-        $result.A   | Should -Be 99
-    }
-}
-
-# ---------------------------------------------------------------------------
 # 17. Invoke-ErrorHandler.ps1 (0% covered)
 # ---------------------------------------------------------------------------
 Describe 'Invoke-ErrorHandler.ps1 Coverage' {

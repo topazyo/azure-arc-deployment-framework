@@ -36,8 +36,7 @@
         'New-RetryBlock',
         'Convert-ErrorToObject',
         'Invoke-ErrorHandler',
-        'Test-Connectivity',
-        'Merge-CommonHashtable'
+        'Test-Connectivity'
     )
 
     # Variables to export
