@@ -45,7 +45,6 @@ graph TD
 #### Management Engine
 - Configuration updates
 - Resource management
-- Security compliance checks do not work: the scripts in `src/Powershell/security` call functions that do not exist, and the module does not load them
 
 ### 2. Python AI Components
 

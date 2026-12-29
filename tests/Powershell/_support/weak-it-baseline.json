@@ -106,12 +106,6 @@
       "Test-RemediationResult.ps1 additional branch coverage > handles unknown ValidationType and marks NotImplemented": 1,
       "Test-RemediationResult.ps1 Coverage > populates ValidationStepResults for each step run": 1
     },
-    "unit/Security.Coverage.Tests.ps1": {
-      "Get-SecurityAudit.ps1 Coverage > handles exception and returns partial result": 1,
-      "Get-SecurityAudit.ps1 Coverage > queries Log Analytics when WorkspaceId is provided": 1,
-      "Test-SecurityCompliance.ps1 Coverage > includes DetailedResults when -DetailedOutput is specified": 1,
-      "Test-SecurityCompliance.ps1 Coverage > returns early when baseline file is missing": 1
-    },
     "unit/Utils.Coverage.Tests.ps1": {
       "Backup-OperationState ServiceConfiguration and Compress branches > backs up ServiceConfiguration item using Get-CimInstance": 1,
       "Backup-OperationState ServiceConfiguration and Compress branches > backs up with -Compress -KeepUncompressed does not call Remove-Item on dir": 1,
