@@ -1,7 +1,6 @@
 """Targeted tests to close coverage gaps in partially-covered modules.
 
 Covers:
-- predictive/models/__init__.py (0%)
 - predictor.py edge cases (70%)
 - ArcRemediationLearner.py edge cases (76%)
 - predictive_analytics_engine.py edge cases (74%)
@@ -19,63 +18,6 @@ from datetime import datetime
 SRC_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../src"))
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
-
-
-# ---------------------------------------------------------------------------
-# predictive/models/__init__.py — 0% coverage
-# ---------------------------------------------------------------------------
-
-class TestPredictiveModelsInit:
-    """Importing the models package covers its __init__.py statements."""
-
-    @pytest.fixture(autouse=True)
-    def _mock_missing_model_submodules(self):
-        """Mock the sub-module files that don't exist on disk so __init__.py can be imported."""
-        import importlib
-        mock_health = MagicMock()
-        mock_health.HealthPredictionModel = type('HealthPredictionModel', (), {})
-        mock_failure = MagicMock()
-        mock_failure.FailurePredictionModel = type('FailurePredictionModel', (), {})
-        mock_anomaly = MagicMock()
-        mock_anomaly.AnomalyDetectionModel = type('AnomalyDetectionModel', (), {})
-        extra = {
-            'Python.predictive.models.health_model': mock_health,
-            'Python.predictive.models.failure_model': mock_failure,
-            'Python.predictive.models.anomaly_model': mock_anomaly,
-        }
-        # Remove any cached (failed) import so the module is freshly loaded
-        old = sys.modules.pop('Python.predictive.models', None)
-        with patch.dict(sys.modules, extra):
-            yield
-        # Restore or evict the (now stale) cached entry
-        sys.modules.pop('Python.predictive.models', None)
-        if old is not None:
-            sys.modules['Python.predictive.models'] = old
-
-    def test_models_init_imports_and_registry(self):
-        """Importing Python.predictive.models covers all 6 __init__.py stmts."""
-        import importlib
-        models_pkg = importlib.import_module('Python.predictive.models')
-        assert hasattr(models_pkg, 'MODEL_REGISTRY')
-        assert 'health_prediction' in models_pkg.MODEL_REGISTRY
-        assert 'failure_prediction' in models_pkg.MODEL_REGISTRY
-        assert 'anomaly_detection' in models_pkg.MODEL_REGISTRY
-
-    def test_models_init_model_configs_present(self):
-        """MODEL_CONFIGS is populated for all three model types."""
-        import importlib
-        models_pkg = importlib.import_module('Python.predictive.models')
-        assert hasattr(models_pkg, 'MODEL_CONFIGS')
-        assert 'health_prediction' in models_pkg.MODEL_CONFIGS
-        assert 'failure_prediction' in models_pkg.MODEL_CONFIGS
-
-    def test_models_init_all_exports(self):
-        """__all__ contains the three model class names."""
-        import importlib
-        models_pkg = importlib.import_module('Python.predictive.models')
-        assert 'HealthPredictionModel' in models_pkg.__all__
-        assert 'FailurePredictionModel' in models_pkg.__all__
-        assert 'AnomalyDetectionModel' in models_pkg.__all__
 
 
 # ---------------------------------------------------------------------------

@@ -16,21 +16,3 @@ __all__ = [
     'ArcRemediationLearner',
     'PredictiveAnalyticsEngine'
 ]
-
-# Component configuration
-DEFAULT_CONFIG = {
-    'model_params': {
-        'n_estimators': 100,
-        'max_depth': 10,
-        'random_state': 42
-    },
-    'feature_engineering': {
-        'rolling_window': 5,
-        'lags': [1, 3, 5],
-        'enable_interactions': True
-    },
-    'prediction': {
-        'threshold': 0.7,
-        'confidence_required': 0.8
-    }
-}
