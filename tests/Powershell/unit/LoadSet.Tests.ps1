@@ -3,30 +3,14 @@
 # Fails when neither the module import nor the remediation workflow loads a script under
 # src/Powershell. A script passes when it is
 #   1. dot-sourced by AzureArcFramework.psm1 (measured, see BeforeAll),
-#   2. a default stage file of Start-AIRemediationWorkflow in remediation/,
+#   2. a default stage file of Start-AIRemediationWorkflow in remediation/, or
 #   3. under remediation/actions/, the folder of the remediation allowlist (an exception: nothing
-#      loads a script from there, and it holds none today), or
-#   4. on the list $StillToDelete below.
+#      loads a script from there, and it holds none today).
+# Load any other script, or delete it.
 
 BeforeAll {
     . ([System.IO.Path]::Combine($PSScriptRoot, '..\_support\Invoke-InBothShells.ps1'))
     $script:SourceRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($PSScriptRoot, '..\..\..\src\Powershell'))
-
-    # Scripts that neither the import nor the workflow loads, by the card of the remediation plan
-    # that deletes them. That card removes its entries. Add no file here: load it, or delete it.
-    $script:StillToDelete = @(
-        # PR-104, the Validation folder
-        'Validation/Get-ConfigurationDrifts.ps1'
-        'Validation/Test-ArcAgentValidation.ps1'
-        'Validation/Test-ConfigurationDrift.ps1'
-        'Validation/Test-DeploymentValidation.ps1'
-        'Validation/Test-ExtensionHealth.ps1'
-        'Validation/Test-NetworkValidation.ps1'
-        'Validation/Test-PerformanceValidation.ps1'
-        'Validation/Test-ResourceProviderStatus.ps1'
-        'Validation/Test-SecurityValidation.ps1'
-        'Validation/ValidationMatrix.ps1'
-    )
 
     # Paths are relative to -Root, with forward slashes.
     function Get-ScriptPath {
@@ -37,9 +21,9 @@ BeforeAll {
     }
 
     function Get-UnloadedScript {
-        param([string[]]$Script, [string[]]$Loaded, [string[]]$Stage, [string[]]$StillToDelete)
+        param([string[]]$Script, [string[]]$Loaded, [string[]]$Stage)
         foreach ($path in $Script) {
-            if ($path -in $Loaded -or $path -in $Stage -or $path -in $StillToDelete) { continue }
+            if ($path -in $Loaded -or $path -in $Stage) { continue }
             if ($path -like 'remediation/actions/*') { continue }
             $path
         }
@@ -71,7 +55,7 @@ Import-Module -Name (Join-Path $ModuleRoot 'AzureArcFramework.psd1') -WarningAct
 $global:LoadSetTrace
 '@)
     $run = Invoke-InBothShells -ScriptPath $probe -Shell Core -Argument @{ ModuleRoot = $copy } -WorkingDirectory ([System.IO.Path]::Combine($TestDrive, 'run'))
-    if ($run.ExitCode -ne 0 -or $null -eq $run.Result) { throw "The import of the module copy failed: $($run.Error)" }
+    if ($run.ExitCode -ne 0 -or $null -eq $run.Result) { throw "The import of the module copy failed (exit code $($run.ExitCode), timed out: $($run.TimedOut)): $($run.Error)" }
     $script:Loaded = @($run.Result)
 
     # The default paths in Start-AIRemediationWorkflow.ps1 that point into remediation/.
@@ -85,9 +69,9 @@ $global:LoadSetTrace
 }
 
 Describe 'Load set of src/Powershell' {
-    It 'every script passes one of the four rules' {
-        $unloaded = @(Get-UnloadedScript -Script $script:AllScripts -Loaded $script:Loaded -Stage $script:Stages -StillToDelete $script:StillToDelete)
-        $unloaded | Should -HaveCount 0
+    It 'every script passes one of the three rules' {
+        $unloaded = @(Get-UnloadedScript -Script $script:AllScripts -Loaded $script:Loaded -Stage $script:Stages)
+        $unloaded -join ', ' | Should -Be '' -Because 'each script is loaded or deleted, see the header of this file'
     }
 
     It 'the remediation workflow names these default stage files' {
@@ -100,14 +84,9 @@ Describe 'Load set of src/Powershell' {
         )
     }
 
-    It 'each stage file and each script on the list exists' {
-        $gone = @($script:Stages + $script:StillToDelete | Where-Object { $_ -notin $script:AllScripts })
-        $gone | Should -HaveCount 0
-    }
-
-    It 'neither the import nor the workflow loads a script on the list' {
-        $live = @($script:StillToDelete | Where-Object { $_ -in $script:Loaded -or $_ -in $script:Stages })
-        $live | Should -HaveCount 0
+    It 'each stage file exists' {
+        $gone = @($script:Stages | Where-Object { $_ -notin $script:AllScripts })
+        $gone -join ', ' | Should -Be ''
     }
 
     It 'finds scripts at each depth' {
@@ -120,8 +99,8 @@ Describe 'Load set of src/Powershell' {
     }
 
     It 'reports a script that no rule covers' {
-        $result = @(Get-UnloadedScript -Loaded 'utils/Loaded.ps1' -Stage 'remediation/Stage.ps1' -StillToDelete 'security/Listed.ps1' -Script @(
-                'utils/Loaded.ps1', 'remediation/Stage.ps1', 'security/Listed.ps1', 'remediation/actions/Action.ps1'
+        $result = @(Get-UnloadedScript -Loaded 'utils/Loaded.ps1' -Stage 'remediation/Stage.ps1' -Script @(
+                'utils/Loaded.ps1', 'remediation/Stage.ps1', 'remediation/actions/Action.ps1'
                 'utils/Other.ps1', 'remediation/Other.ps1', 'remediation/actions.ps1', 'security/actions/Other.ps1', 'security/Loaded.ps1'
             ))
         $result | Should -Be @('utils/Other.ps1', 'remediation/Other.ps1', 'remediation/actions.ps1', 'security/actions/Other.ps1', 'security/Loaded.ps1')

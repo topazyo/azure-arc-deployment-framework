@@ -3,8 +3,8 @@
 # from PowerShell 7 syntax and had no exact assertion. The suite itself runs on
 # PowerShell 7, so the rows that run the script start powershell.exe, as CI does; one
 # row starts pwsh to see the script refuse it.
-# Cmdlets are module-qualified: an earlier file in the run (Validation.Tests.ps1)
-# replaces New-Item, Test-Path and others with global functions.
+# Cmdlets are module-qualified, so that a global function that an earlier file in the
+# run leaves behind cannot replace them.
 
 BeforeAll {
     $script:CheckScript = (Microsoft.PowerShell.Management\Resolve-Path (Microsoft.PowerShell.Management\Join-Path $PSScriptRoot '..\_support\Test-WindowsPowerShell51.ps1')).ProviderPath

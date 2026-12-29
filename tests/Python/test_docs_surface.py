@@ -699,11 +699,11 @@ UNREAD_CONFIGS = {
 
 
 def loaded_code() -> dict[str, str]:
-    """Module and engine sources, without the Validation scripts that LoadSet.Tests.ps1 lists as not loaded."""
+    """Module and engine sources."""
     return {
         name: (REPO_ROOT / name).read_text(encoding="utf-8-sig")
         for name in sorted(tracked_paths())
-        if re.fullmatch(r"src/(Powershell/(?!Validation/).*\.psm?1|Python/.*\.py)", name)
+        if re.fullmatch(r"src/(Powershell/.*\.psm?1|Python/.*\.py)", name)
     }
 
 
@@ -724,7 +724,6 @@ def test_loaded_code_is_the_module_and_the_engine() -> None:
         "src/Powershell/core/Invoke-TroubleshootingAnalysis.ps1",
         "src/Python/invoke_ai_engine.py",
     } <= set(names)
-    assert [name for name in names if name.startswith("src/Powershell/Validation/")] == []
 
 
 @pytest.mark.parametrize(

@@ -3,8 +3,7 @@
 Compares the local machine's registry, service, firewall and audit-policy settings with a drift baseline.
 
 .DESCRIPTION
-The function form of Validation/Test-ConfigurationDrift.ps1, loaded by the module so that
-Start-ArcTroubleshooter's drift step can call it (AR-12). It reads the local machine only: any
+Start-ArcTroubleshooter's drift step calls it (AR-12). It reads the local machine only: any
 other ServerName returns Status 'NotSupported' without reading anything. It logs through
 Write-Log (the framework log), not a fixed ProgramData file.
 
@@ -142,7 +141,7 @@ function Test-ConfigurationDrift {
         if (-not $SkipFirewallChecks) {
             foreach ($check in $baseline.firewallChecks) {
                 $name = Get-ConfigurationDriftValue $check 'Name'
-                # Per rule, as the script did: a failing read (no NetSecurity module, a CIM error)
+                # Per rule: a failing read (no NetSecurity module, a CIM error)
                 # marks this rule only instead of turning the whole result into Status 'Error'.
                 try {
                     $rule = Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -170,8 +169,7 @@ function Test-ConfigurationDrift {
             foreach ($check in $baseline.auditPolicies) {
                 $name = [string](Get-ConfigurationDriftValue $check 'Name')
                 $current = if ($settings.ContainsKey($name)) { $settings[$name] } else { 'NOT_FOUND_OR_ERROR' }
-                # auditpol says "Success and Failure"; baselines may write "Success,Failure" (as the
-                # script normalised both sides).
+                # auditpol says "Success and Failure"; baselines may write "Success,Failure".
                 $expected = [string](Get-ConfigurationDriftValue $check 'Setting') -replace ' and ', ','
                 $details.Add((ConvertTo-ConfigurationDriftDetail 'AuditPolicy' $name 'Setting' $expected ($current -replace ' and ', ',')))
             }

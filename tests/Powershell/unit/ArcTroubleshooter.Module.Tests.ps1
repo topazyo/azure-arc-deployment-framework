@@ -99,6 +99,8 @@ Describe 'Test-ConfigurationDrift in module mode (AR-12)' {
         $result = InModuleScope $script:ModuleName -Parameters @{ B = $script:Baseline } { param($B) Test-ConfigurationDrift -ServerName $env:COMPUTERNAME -BaselinePath $B }
         $result.Status | Should -Be 'Compliant'
         $result.DriftDetected | Should -BeFalse
+        $result.ServerName | Should -Be $env:COMPUTERNAME
+        $result.Timestamp | Should -BeOfType [datetime]
         # 2 registry values, himds StartupType and State, 3 firewall properties, 1 audit policy.
         @($result.DriftDetails).Count | Should -Be 8
         @($result.DriftDetails | Where-Object Status -ne 'Compliant').Count | Should -Be 0
@@ -142,14 +144,36 @@ Describe 'Test-ConfigurationDrift in module mode (AR-12)' {
     It 'logs through the framework log, not a file path of its own' {
         InModuleScope $script:ModuleName -Parameters @{ B = $script:Baseline } { param($B) Test-ConfigurationDrift -BaselinePath $B } | Out-Null
         Should -Invoke Write-Log -ModuleName $script:ModuleName -ParameterFilter { $Component -eq 'Test-ConfigurationDrift' }
+        Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Level -eq 'INFO' -and $Message -like 'Starting the configuration drift check on *' }
+        Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Level -eq 'INFO' -and $Message -like 'Baseline loaded from *' }
+        Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Level -eq 'INFO' -and $Message -like 'Configuration drift check completed: 0 of 8 checks drifted.' }
         Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 0 -Exactly -ParameterFilter { -not [string]::IsNullOrEmpty($LogPath) }
     }
 
     It 'uses the built-in checks without a baseline file' {
         $result = InModuleScope $script:ModuleName { Test-ConfigurationDrift }
-        # 4 registry values, 3 services x 2, 2 firewall rules x 3, 2 audit policies.
-        @($result.DriftDetails).Count | Should -Be 18
-        @($result.DriftDetails | ForEach-Object Category | Sort-Object -Unique) | Should -Be @('AuditPolicy', 'Firewall', 'Registry', 'Service')
+        @($result.DriftDetails | ForEach-Object { "$($_.Category)/$($_.Item)/$($_.Property)=$($_.ExpectedValue)" }) | Should -Be @(
+            'Registry/HKLM:\SOFTWARE\Microsoft\.NETFramework\v4.0.30319/SchUseStrongCrypto=1'
+            'Registry/HKLM:\SOFTWARE\Microsoft\.NETFramework\v4.0.30319/SystemDefaultTlsVersions=1'
+            'Registry/HKLM:\SOFTWARE\Wow6432Node\Microsoft\.NETFramework\v4.0.30319/SchUseStrongCrypto=1'
+            'Registry/HKLM:\SOFTWARE\Wow6432Node\Microsoft\.NETFramework\v4.0.30319/SystemDefaultTlsVersions=1'
+            'Service/himds/StartupType=Automatic'
+            'Service/himds/State=Running'
+            'Service/AzureMonitorAgent/StartupType=Automatic'
+            'Service/AzureMonitorAgent/State=Running'
+            'Service/GCService/StartupType=Automatic'
+            'Service/GCService/State=Running'
+            'Firewall/Azure Arc Management/Enabled=True'
+            'Firewall/Azure Arc Management/Direction=Outbound'
+            'Firewall/Azure Arc Management/Action=Allow'
+            'Firewall/Azure Monitor/Enabled=True'
+            'Firewall/Azure Monitor/Direction=Outbound'
+            'Firewall/Azure Monitor/Action=Allow'
+            'AuditPolicy/Process Creation/Setting=Success'
+            'AuditPolicy/Credential Validation/Setting=Success,Failure'
+        )
+        Should -Invoke Get-ItemProperty -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Path -eq 'HKLM:\SOFTWARE\Wow6432Node\Microsoft\.NETFramework\v4.0.30319' -and $Name -eq 'SchUseStrongCrypto' }
+        Should -Invoke Get-NetFirewallRule -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $DisplayName -eq 'Azure Monitor' }
     }
 
     It 'falls back to the built-in checks when the baseline cannot be read' {
@@ -194,6 +218,40 @@ Describe 'Test-ConfigurationDrift in module mode (AR-12)' {
         @($result.DriftDetails).Count | Should -Be 8
         @($result.DriftDetails | Where-Object Status -eq 'Drifted' | ForEach-Object { "$($_.Category)/$($_.CurrentValue)" } | Sort-Object -Unique) |
             Should -Be @('Firewall/NOT_FOUND_OR_ERROR')
+    }
+
+    It 'marks only the registry rows when the registry cannot be read' {
+        Mock Get-ItemProperty -ModuleName $script:ModuleName { throw 'Access is denied' }
+        $result = InModuleScope $script:ModuleName -Parameters @{ B = $script:Baseline } { param($B) Test-ConfigurationDrift -BaselinePath $B }
+        $result.Status | Should -Be 'Drifted'
+        @($result.DriftDetails).Count | Should -Be 8
+        @($result.DriftDetails | Where-Object Status -eq 'Drifted' | ForEach-Object { "$($_.Category)/$($_.Property)=$($_.CurrentValue)" } | Sort-Object) |
+            Should -Be @('Registry/SchUseStrongCrypto=NOT_FOUND_OR_ERROR', 'Registry/SystemDefaultTlsVersions=NOT_FOUND_OR_ERROR')
+        Should -Invoke Get-ItemProperty -ModuleName $script:ModuleName -Times 2 -Exactly
+    }
+
+    It 'marks only the audit rows and logs an error when the audit policy cannot be read' {
+        Mock Get-ConfigurationDriftAuditPolicy -ModuleName $script:ModuleName { throw 'auditpol failed' }
+        $result = InModuleScope $script:ModuleName -Parameters @{ B = $script:Baseline } { param($B) Test-ConfigurationDrift -BaselinePath $B }
+        $result.Status | Should -Be 'Drifted'
+        @($result.DriftDetails).Count | Should -Be 8
+        @($result.DriftDetails | Where-Object Status -eq 'Drifted' | ForEach-Object { "$($_.Category)/$($_.Item)=$($_.CurrentValue)" }) |
+            Should -Be @('AuditPolicy/Process Creation=NOT_FOUND_OR_ERROR')
+        Should -Invoke Write-Log -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Level -eq 'ERROR' -and $Message -eq 'Failed to read the audit policy: auditpol failed' }
+    }
+
+    It 'reports a stopped service' {
+        Mock Get-Service -ModuleName $script:ModuleName { [PSCustomObject]@{ Name = 'himds'; Status = 'Stopped'; StartType = 'Automatic' } }
+        $result = InModuleScope $script:ModuleName -Parameters @{ B = $script:Baseline } { param($B) Test-ConfigurationDrift -BaselinePath $B }
+        @($result.DriftDetails | Where-Object Status -eq 'Drifted' | ForEach-Object { "$($_.Category)/$($_.Property)=$($_.CurrentValue)" }) |
+            Should -Be @('Service/State=Stopped')
+    }
+
+    It 'reports a firewall rule with another action' {
+        Mock Get-NetFirewallRule -ModuleName $script:ModuleName { [PSCustomObject]@{ DisplayName = 'Azure Arc Management'; Enabled = 'True'; Direction = 'Outbound'; Action = 'Block' } }
+        $result = InModuleScope $script:ModuleName -Parameters @{ B = $script:Baseline } { param($B) Test-ConfigurationDrift -BaselinePath $B }
+        @($result.DriftDetails | Where-Object Status -eq 'Drifted' | ForEach-Object { "$($_.Category)/$($_.Property)=$($_.CurrentValue)" }) |
+            Should -Be @('Firewall/Action=Block')
     }
 
     It 'compares audit settings written with "and" or a comma alike' {

@@ -1,7 +1,7 @@
 # Get-AMAConfig must not return a secret-named value from any AMA file it returns, at any depth,
-# unless -IncludeSecrets is passed (PR-111). Its callers keep the result in memory
-# (Test-DeploymentValidation embeds it whole) or project it (Start-ArcDiagnostics), so the
-# default result is searched whole for a per-run sentinel planted in every AMA file.
+# unless -IncludeSecrets is passed (PR-111). Its caller,
+# Start-ArcDiagnostics, keeps only a projection of the result. The default result is searched
+# whole for a per-run sentinel planted in every AMA file.
 #
 # Module mode: Get-AMAConfig runs under the module's StrictMode, where a dot-read of an absent
 # property throws. Every remote read is mocked in the module's scope and the server name is
