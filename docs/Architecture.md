@@ -172,7 +172,7 @@ None. The code has no SIEM, CMDB or ticketing integration.
 - The Python engine reads `ai_config.json`. `Start-ArcTroubleshooter` reads `analysis-patterns.json`, but its checks are hard-coded and ignore the patterns.
 - The module also loads `server_inventory.json` and `validation_matrix.json`, but no command uses the loaded values.
 - The internal function `Set-DataCollectionRules` reads `dcr-templates.json`, but refuses the shipped templates because they name no location or resource group.
-- No code reads `deployment-templates.json`, `monitoring-profiles.json` or `remediation-templates.json`. Only scripts that the module does not load read `security-baseline.json`.
+- Only scripts that the module does not load read `security-baseline.json`.
 - `Start-ArcTroubleshooter` runs the internal function `Test-ConfigurationDrift`, which compares the local machine with a baseline file (`-DriftBaselinePath`). Built-in checks replace each section that the file does not provide, or all of them when the file is missing or unreadable. The command reports the differences and changes nothing.
 
 ## Monitoring Architecture

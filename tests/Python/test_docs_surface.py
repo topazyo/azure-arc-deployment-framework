@@ -6,6 +6,9 @@ with the rules it must satisfy from then on.
 C1 PowerShell commands      C2 bash continuations in PowerShell   C3 Python CLI flags
 C4 repository paths         C5 ValidateSet literals               C6 python fences, edit residue
 C7 ai_config keys           C8 validation fixture keys
+
+The last section checks src/config: loaded code names each file or the file is listed, and the
+troubleshooting patterns name no command.
 """
 
 from __future__ import annotations
@@ -683,3 +686,84 @@ def test_ai_components_is_enrolled_with_c1_c5_and_c6() -> None:
 def test_runbook_dry_run_passes_whatif() -> None:
     # No rule checks that a switch binds; the preview block operators copy must keep -WhatIf on the call.
     assert "\nInitialize-ArcDeployment @params -WhatIf\n" in (REPO_ROOT / RUNBOOK).read_text(encoding="utf-8")
+
+
+# --- shipped configuration -------------------------------------------------------------
+
+# Files in src/config that no loaded code names. Remove an entry when that changes.
+UNREAD_CONFIGS = {
+    # Decision D-3 of the remediation plan keeps this security baseline byte for byte (see also the
+    # security baseline row of AGENTS.md section 4).
+    "security-baseline.json",
+}
+
+
+def loaded_code() -> dict[str, str]:
+    """Module and engine sources, without the Validation scripts that LoadSet.Tests.ps1 lists as not loaded."""
+    return {
+        name: (REPO_ROOT / name).read_text(encoding="utf-8-sig")
+        for name in sorted(tracked_paths())
+        if re.fullmatch(r"src/(Powershell/(?!Validation/).*\.psm?1|Python/.*\.py)", name)
+    }
+
+
+def unnamed_configs(names: list[str], code: str) -> set[str]:
+    """The file names that no quoted string ends with. An unquoted mention does not count."""
+    return {name for name in names if not re.search(rf"[\\/'\"]{re.escape(name)}['\"]", code)}
+
+
+def suggested_commands(data: Any) -> list[str]:
+    """Each "actions" key and each command name in the keys and strings, at any depth."""
+    return [found for text in json_names(data) for found in re.findall(rf"^[Aa]ctions$|{VERB_NOUN}", text)]
+
+
+def test_loaded_code_is_the_module_and_the_engine() -> None:
+    names = loaded_code()
+    assert {
+        "src/Powershell/AzureArcFramework.psm1",
+        "src/Powershell/core/Invoke-TroubleshootingAnalysis.ps1",
+        "src/Python/invoke_ai_engine.py",
+    } <= set(names)
+    assert [name for name in names if name.startswith("src/Powershell/Validation/")] == []
+
+
+@pytest.mark.parametrize(
+    "code, unnamed",
+    [
+        ("Join-Path $root 'x.json'", set()),
+        ('".\\config\\x.json"', set()),
+        ('"config/x.json"', set()),
+        ("# x.json holds the defaults", {"x.json"}),
+        ("'my-x.json'", {"x.json"}),
+        ("'x.json.bak'", {"x.json"}),
+        ("'x-json'", {"x.json"}),
+    ],
+    ids=["quoted", "backslash", "slash", "prose", "longer-name", "longer-suffix", "dot"],
+)
+def test_unnamed_configs_controls(code: str, unnamed: set[str]) -> None:
+    assert unnamed_configs(["x.json"], code) == unnamed
+
+
+def test_every_config_is_read_or_listed() -> None:
+    names = [path.name for path in (REPO_ROOT / "src/config").glob("*.json")]
+    assert unnamed_configs(names, "\n".join(loaded_code().values())) == set(UNREAD_CONFIGS)
+
+
+@pytest.mark.parametrize(
+    "data, expected",
+    [
+        ({"patterns": [{"remediation": {"actions": []}}]}, ["actions"]),
+        ({"patterns": [{"Actions": []}]}, ["Actions"]),
+        ({"patterns": [{"impact": "Run Get-Fake -Name x"}]}, ["Get-Fake"]),
+        ({"patterns": {"Get-Fake": 1}}, ["Get-Fake"]),
+        ({"transactions": "Non-compliant re-Index"}, []),
+    ],
+    ids=["actions-key", "actions-key-case", "name-in-text", "name-as-key", "clean"],
+)
+def test_suggested_commands_controls(data: Any, expected: list[str]) -> None:
+    assert suggested_commands(data) == expected
+
+
+def test_analysis_patterns_name_no_command() -> None:
+    text = (REPO_ROOT / "src/config/analysis-patterns.json").read_text(encoding="utf-8")
+    assert suggested_commands(json.loads(text)) == []
