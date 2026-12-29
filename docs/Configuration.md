@@ -202,8 +202,7 @@ Configures the `ArcRemediationLearner` class (`src/Python/predictive/ArcRemediat
 *   **Iterative Tuning**: Finding optimal configurations, especially for model hyperparameters, feature lists, and thresholds, is an iterative process that typically involves experimentation and validation against your specific data.
 *   **Validation and drift samples**: Example validation rules and drift baselines live under `tests/Powershell/fixtures` (see `docs/Validation-Fixtures.md` for structure and authoring tips). Use these as templates when defining environment-specific rules outside the repo.
 
-## Operational Notes: Certificates and Backups
+## Operational Notes: Backups
 
-* **Certificates**: The certificate installers default to the LocalMachine store and will fail without administrative privileges. Use `-SkipIfExists` to avoid re-importing present thumbprints and `-ForceImport` to bypass existence checks when you intentionally want to overwrite. Expect warnings/failures in non-admin contexts.
 * **Backups**: `Backup-OperationState.ps1` supports `-Compress` and `-KeepUncompressed`; the summary reports `BackupArchive` when compression succeeds. Plan retention with `-MaxBackupVersions` and choose a backup root on a volume with sufficient space; keep uncompressed copies only when you must inspect raw files.
 * **Remediation backups**: with `-BackupStateBeforeExecution $true`, `Start-RemediationAction.ps1` backs up only the items the caller passes in `-BackupItems`, using `Backup-OperationState`, after checking that the backup folder can be written. It passes `-BackupCompress`/`-BackupKeepUncompressed` through. If no items are given, the folder cannot be written, or the backup does not report `Success`, the action does not run and the result is `Failed` with a `PolicyRefusal` code.

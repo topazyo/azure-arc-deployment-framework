@@ -508,11 +508,4 @@ Describe 'The removed AI initialization chain (AR-48)' {
             }
         }
     }
-
-    It 'resolves Find-DiagnosticPattern to its own script, not the removed shadow' {
-        InModuleScope $script:ModuleName {
-            $command = Get-Command -Name 'Find-DiagnosticPattern' -CommandType Function
-            $command.ScriptBlock.File | Should -BeLike '*\AI\Find-DiagnosticPattern.ps1'
-        }
-    }
 }

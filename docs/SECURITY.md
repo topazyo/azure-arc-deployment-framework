@@ -31,7 +31,7 @@ Changing one of these needs the owner's approval and a test that fails without i
 | The onboarding command is returned, never run. The secret stays a `SecureString`, and the command holds a placeholder. | `src/Powershell/core/New-ArcDeployment.ps1` |
 | A remediation action runs only if the allowlist names it, with the listed arguments. `Script` and `Function` actions are refused. | `src/Powershell/remediation/Start-RemediationAction.ps1` |
 | Known sensitive keys and values are redacted in logs, diagnostics and configuration output. A new output path needs the same step. | `src/Python/common/security.py`, `Get-ArcAgentConfig`, `Start-ArcDiagnostics`, `Get-AMAConfig` |
-| Functions with side effects support `-WhatIf` and `-Confirm`. The wrappers in `Invoke-NetFirewallRule.ps1` do not. Nothing calls them today, and a new caller must ask first. | `src/Powershell`, as `CLAUDE.md` requires |
+| Functions with side effects support `-WhatIf` and `-Confirm`. `Install-AMAExtension` does not. | `src/Powershell`, as `CLAUDE.md` requires |
 | Workflows have a read-only token and use actions pinned by commit. Secrets are scanned on every push. | `.github/workflows` |
 
 On Windows the model check is in the PowerShell wrappers. Start the engine through them, not directly.

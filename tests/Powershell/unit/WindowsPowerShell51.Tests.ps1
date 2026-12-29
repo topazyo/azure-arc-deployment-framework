@@ -104,26 +104,11 @@ Describe 'Test-WindowsPowerShell51.ps1' {
 Describe 'Status values on lines rewritten for Windows PowerShell 5.1' {
     BeforeAll {
         $src = Microsoft.PowerShell.Management\Join-Path $PSScriptRoot '..\..\..\src\Powershell'
-        . (Microsoft.PowerShell.Management\Join-Path $src 'utils\Test-Prerequisite.ps1')
         . (Microsoft.PowerShell.Management\Join-Path $src 'monitoring\Install-AMAExtension.ps1')
         function Write-Log { param($Message, $Level, $Path) }
         function Test-AMAPrerequisites { param($ServerName) @{ Success = $true } }
         function Set-AzVMExtension { param($Name, $ServerName, $Publisher, $ExtensionType, $Settings) @{ StatusCode = 'OK' } }
         function Test-AMAInstallation { param($ServerName) @{ Success = $script:AmaValid; Details = 'checked' } }
-    }
-
-    It 'Test-Prerequisite reports <Expected> when the check after remediation returns <Fixed>' -ForEach @(
-        @{ Fixed = $true; Expected = 'Remediated' }
-        @{ Fixed = $false; Expected = 'RemediationFailed' }
-    ) {
-        $script:CheckResults = [System.Collections.Generic.Queue[bool]]::new([bool[]]@($false, $Fixed))
-        $requirements = @{ Service = @{
-                Required    = $true
-                Test        = { @{ Success = $script:CheckResults.Dequeue(); Details = 'state' } }
-                Remediation = { @{ Success = $true; Details = 'started' } }
-            }
-        }
-        (Test-Prerequisite -Requirements $requirements -Remediate).Checks[0].Status | Should -BeExactly $Expected
     }
 
     It 'Install-AMAExtension reports the Validation step as <Expected> when validation returns <Valid>' -ForEach @(

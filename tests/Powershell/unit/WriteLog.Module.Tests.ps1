@@ -89,17 +89,30 @@ Write-Log -Message 'entry with explicit settings' -LogPath $explicit -Level Debu
     }
 
     It 'leaves no parameter of a dot-sourced script as a module variable' {
-        # Find-DiagnosticPattern.ps1 and Add-ExceptionToLearningData.ps1 have top-level
-        # param() blocks; dot-sourcing them at import used to leave these behind, and
-        # Write-Log's caller-scope fallback then wrote to the leaked $LogPath default.
+        # Dot-sourcing a script with a top-level param() block leaves its parameters behind, and
+        # Write-Log's caller-scope fallback would then write to a leaked $LogPath default. No script
+        # of the module has such a block, so the case adds one to a copy of the module.
         $case = Invoke-WriteLogCase -Name 'leaks' -ScriptText @'
+$source = (Get-Module -Name AzureArcFramework).ModuleBase
+Remove-Module -Name AzureArcFramework
+$copy = Join-Path (Get-Location).Path 'src'
+$null = New-Item -ItemType Directory -Path $copy
+Copy-Item -LiteralPath $source -Destination $copy -Recurse
+Copy-Item -LiteralPath (Join-Path $source '..\config') -Destination $copy -Recurse
+Set-Content -LiteralPath (Join-Path $copy 'Powershell\AI\Planted.ps1') -Value @(
+    'param([string]$LogPath = "leaked", [string]$PlantedName = "leaked")'
+    '$script:PlantedRan = "$LogPath $PlantedName"'
+)
+Import-Module -Name (Join-Path $copy 'Powershell\AzureArcFramework.psd1')
 $module = Get-Module -Name AzureArcFramework
-$names = 'LogPath', 'InputData', 'PatternDefinitionPath', 'MaxPatternsToReturn', 'ExceptionObject', 'AssociatedData', 'LearningDataPath'
-$leaked = @($names | Where-Object { & $module { param($Name) [bool](Get-Variable -Name $Name -Scope Script -ErrorAction SilentlyContinue) } $_ })
-[pscustomobject]@{ ModuleFound = $null -ne $module; Leaked = $leaked -join ', ' }
+$value = { param($Name) Get-Variable -Name $Name -Scope Script -ValueOnly -ErrorAction SilentlyContinue }
+[pscustomobject]@{
+    PlantedRan = & $module $value 'PlantedRan'
+    Leaked = @('LogPath', 'PlantedName' | Where-Object { & $module $value $_ }) -join ', '
+}
 '@
         $case.Result.Outcome | Should -Be 'Returned' -Because "$($case.Result.Message)"
-        $case.Object.ModuleFound | Should -BeTrue
+        $case.Object.PlantedRan | Should -Be 'leaked leaked'
         $case.Object.Leaked | Should -Be ''
     }
 }
