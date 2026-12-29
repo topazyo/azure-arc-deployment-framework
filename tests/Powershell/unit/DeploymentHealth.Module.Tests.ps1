@@ -7,11 +7,9 @@ BeforeAll {
     $script:ModuleName = 'AzureArcFramework'
     Import-Module (Join-Path $PSScriptRoot '..\..\..\src\Powershell\AzureArcFramework.psd1') -Force
 
-    # The module does not load Test-LogIngestion and nothing defines
-    # Get-DataCollectionRuleAssociation. Give the module throwing stubs that accept the
-    # -ServerName call Test-DeploymentHealth makes, so the -ValidateAMA rows can mock them;
-    # AfterAll removes them. (The real monitoring/Test-LogIngestion.ps1 also requires
-    # -WorkspaceId, which Test-DeploymentHealth does not pass.)
+    # Nothing defines Test-LogIngestion or Get-DataCollectionRuleAssociation. Give the module
+    # throwing stubs that accept the -ServerName call Test-DeploymentHealth makes, so the
+    # -ValidateAMA rows can mock them; AfterAll removes them.
     InModuleScope $script:ModuleName {
         function script:Test-LogIngestion {
             param([string]$ServerName)

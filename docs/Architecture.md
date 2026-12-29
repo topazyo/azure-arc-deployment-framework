@@ -40,7 +40,7 @@ graph TD
 #### Monitoring Engine
 - `Start-ArcDiagnostics` collects diagnostics for one server. Its system state is incomplete, because some of the commands that it calls do not exist. Log collection is not implemented.
 - `Test-DeploymentHealth` cannot pass yet, because the agent status check that it calls is not implemented
-- The module loads only `Install-AMAExtension.ps1` and `Set-DataCollectionRules.ps1` from `src/Powershell/monitoring`. It does not load the other files there. Some are scripts, and some only define functions.
+- The module loads `Install-AMAExtension.ps1` and `Set-DataCollectionRules.ps1` from `src/Powershell/monitoring`
 
 #### Management Engine
 - Configuration updates

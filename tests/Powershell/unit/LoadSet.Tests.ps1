@@ -14,7 +14,6 @@ BeforeAll {
 
     # Scripts that neither the import nor the workflow loads, by the card of the remediation plan
     # that deletes them. That card removes its entries. Add no file here: load it, or delete it.
-    # PR-109 deletes helpers in utils/, core/ and AI/. The psm1 loads those, so they have no entry.
     $script:StillToDelete = @(
         # PR-104, the Validation folder
         'Validation/Get-ConfigurationDrifts.ps1'
@@ -27,22 +26,6 @@ BeforeAll {
         'Validation/Test-ResourceProviderStatus.ps1'
         'Validation/Test-SecurityValidation.ps1'
         'Validation/ValidationMatrix.ps1'
-        # PR-105, the monitoring files that the psm1 does not load
-        'monitoring/Get-AMAHealthStatus.ps1'
-        'monitoring/Get-AMAPerformanceMetrics.ps1'
-        'monitoring/Get-ArcHealthStatus.ps1'
-        'monitoring/Get-ConnectionDropHistory.ps1'
-        'monitoring/Get-DataCollectionRules.ps1'
-        'monitoring/Get-DiskPressureEvents.ps1'
-        'monitoring/Get-EventLogErrors.ps1'
-        'monitoring/Get-EventLogWarnings.ps1'
-        'monitoring/Get-HighCPUEvents.ps1'
-        'monitoring/Get-MemoryPressureEvents.ps1'
-        'monitoring/Get-ServiceFailureHistory.ps1'
-        'monitoring/Set-MonitoringRules.ps1'
-        'monitoring/Test-AMAHealth.ps1'
-        'monitoring/Test-DataFlow.ps1'
-        'monitoring/Test-LogIngestion.ps1'
         # PR-106, the security folder
         'security/Get-SecurityAudit.ps1'
         'security/Test-SecurityCompliance.ps1'
