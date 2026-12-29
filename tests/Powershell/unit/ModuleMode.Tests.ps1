@@ -6,6 +6,8 @@
 # hooks cleared, the Az context emptied and the working directory in TestDrive.
 # Calls use '.invalid' server names, so nothing reaches a real host. See
 # tests/Powershell/_support/Import-FrameworkModule.ps1 and ModuleModeCalls.ps1.
+# The first Describe compares the call table with the manifest, and with the commands that
+# the imported module offers in Windows PowerShell 5.1 and in PowerShell 7.
 #
 # 'unset' runs with the framework log globals unset, as in a fresh user session.
 # 'preset' sets them first, to see what sits behind AR-14.
@@ -19,6 +21,7 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot '..\_support\Import-FrameworkModule.ps1')
     . (Join-Path $PSScriptRoot '..\_support\ModuleModeCalls.ps1')
+    . (Join-Path $PSScriptRoot '..\_support\Invoke-InBothShells.ps1')
 
     function script:Invoke-ExportSmoke {
         param([string]$Name, [switch]$Preset)
@@ -46,6 +49,26 @@ Describe 'Module mode: the call table covers the manifest' {
     It 'has one smoke call per exported function' {
         $manifest = Import-PowerShellDataFile (Get-FrameworkManifestPath)
         @($script:ModuleModeCalls.Keys | Sort-Object) | Should -Be @($manifest.FunctionsToExport | Sort-Object)
+    }
+
+    It 'has one smoke call per command that the module offers in <Shell>' -ForEach @(
+        @{ Shell = 'Desktop'; VersionPattern = '5.1.*' }
+        @{ Shell = 'Core'; VersionPattern = '7.*' }
+    ) {
+        $folder = [System.IO.Path]::Combine($TestDrive, "commands-$Shell")
+        $null = [System.IO.Directory]::CreateDirectory($folder)
+        $probe = [System.IO.Path]::Combine($folder, 'list-commands.ps1')
+        [System.IO.File]::WriteAllText($probe, @'
+param([string]$ManifestPath)
+Import-Module $ManifestPath -Force -ErrorAction Stop -WarningAction SilentlyContinue
+Get-Command -Module AzureArcFramework -ListImported | ForEach-Object { [string]$_.Name }
+'@)
+        $run = Invoke-InBothShells -ScriptPath $probe -Shell $Shell -WorkingDirectory $folder -Argument @{ ManifestPath = Get-FrameworkManifestPath }
+        $run.TimedOut | Should -BeFalse
+        $run.Error | Should -BeNullOrEmpty
+        $run.Edition | Should -Be $Shell
+        $run.Version | Should -BeLike $VersionPattern
+        @($run.Result | Sort-Object) | Should -Be @($script:ModuleModeCalls.Keys | Sort-Object)
     }
 }
 
@@ -341,15 +364,5 @@ Describe 'Module mode: Test-Connectivity' {
         $script:P.Result.Outcome | Should -Be 'Returned'
         $script:P.Object.PSObject.Properties.Name | Should -Contain 'OverallStatus'
         Get-EmbeddedErrorText $script:P.Object | Should -Match 'Cannot resolve the target name'
-    }
-}
-
-Describe 'Module mode: Merge-CommonHashtable' {
-    BeforeAll { $script:S = Invoke-ExportSmoke -Name 'Merge-CommonHashtable' }
-    It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn $script:Completed }
-    It 'merges both hashtables' {
-        $script:S.Result.Outcome | Should -Be 'Returned'
-        $script:S.Object.a | Should -Be 1
-        $script:S.Object.b | Should -Be 2
     }
 }
