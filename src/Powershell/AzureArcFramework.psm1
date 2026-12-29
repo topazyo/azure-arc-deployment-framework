@@ -91,7 +91,7 @@ Get-ChildItem -Path $aiPath -Filter '*.ps1' -ErrorAction SilentlyContinue | ForE
     }
 }
 
-# Import specific monitoring functions used by core cmdlets (avoid dot-sourcing monitoring scripts with param blocks)
+# Import the monitoring functions that the core cmdlets use
 foreach ($relative in @('Install-AMAExtension.ps1', 'Set-DataCollectionRules.ps1')) {
     $candidate = Join-Path (Join-Path $script:ModuleRoot 'monitoring') $relative
     if (Test-Path -LiteralPath $candidate) {

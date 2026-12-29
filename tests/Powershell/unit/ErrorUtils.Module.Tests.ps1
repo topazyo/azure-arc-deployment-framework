@@ -9,8 +9,8 @@
 #   - Merge-CommonHashtable is an advanced function with a mandatory -Original.
 # "Fails itself" means the catch in Invoke-ErrorHandler logged with Component
 # 'Invoke-ErrorHandler'; the throwing-step row is the positive control for that filter.
-# Exports are called module-qualified: other suites install a global Convert-ErrorToObject
-# stub when the command is absent (Monitoring.Coverage.Tests.ps1, Utils.Coverage.Tests.ps1).
+# Exports are called module-qualified: Utils.Coverage.Tests.ps1 installs a global
+# Convert-ErrorToObject stub when the command is absent.
 BeforeAll {
     $script:ModuleName = 'AzureArcFramework'
     $script:SrcRoot = Join-Path $PSScriptRoot '..\..\..\src\Powershell'
