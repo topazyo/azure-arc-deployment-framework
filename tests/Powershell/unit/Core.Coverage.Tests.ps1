@@ -294,10 +294,13 @@ Describe 'Get-LastHeartbeat.ps1 Coverage' {
         Set-Item 'Function:global:Get-AzConnectedMachineExtension' -Value { param() @() } -Force
         Set-Item 'Function:global:Invoke-AzOperationalInsightsQuery' -Value { param() [PSCustomObject]@{ Results = @() } } -Force
         . (Join-Path $script:SrcRoot 'core\Get-LastHeartbeat.ps1')
+        . (Join-Path $script:SrcRoot 'utils\Get-RemoteServiceStatus.ps1')
     }
 
     BeforeEach {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
+        # A call no Mock below matches must not reach a real WinRM query.
+        Mock Get-RemoteServiceStatus { throw 'unmocked service read' }
     }
 
     It 'returns heartbeat info with Arc only when AgentType is Arc' {
@@ -337,29 +340,40 @@ Describe 'Get-LastHeartbeat.ps1 Coverage' {
         $result.Error | Should -Not -BeNullOrEmpty
     }
 
-    It 'Get-ArcAgentHeartbeat returns heartbeat with Get-Service mocked' {
-        Mock Get-Service {
+    It 'Get-ArcAgentHeartbeat reads the service on the named server' {
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name='himds'; Status='Running'; StartType='Automatic' }
-        } -ParameterFilter { $Name -eq 'himds' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'himds' }
+
+        Mock Test-Path { $false }
 
         $result = Get-ArcAgentHeartbeat -ServerName 'TEST-SRV'
-        $result | Should -Not -BeNullOrEmpty
+        $result.Status | Should -Be 'ConfigNotFound'
+        Should -Invoke Get-RemoteServiceStatus -Times 1 -Exactly -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'himds' }
     }
 
     It 'Get-AMAHeartbeat calls query functions with mocked dependencies' {
+        Mock Get-RemoteServiceStatus {
+            [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Running' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'AzureMonitorAgent' }
         Mock Invoke-AzOperationalInsightsQuery {
-            [PSCustomObject]@{ Results = @([PSCustomObject]@{ TimeGenerated = (Get-Date).AddMinutes(-5) }) }
+            [PSCustomObject]@{ Results = @([PSCustomObject]@{ LastHeartbeat = (Get-Date).AddMinutes(-3) }) }
         }
 
         $result = Get-AMAHeartbeat -ServerName 'TEST-SRV' -WorkspaceId 'ws-123'
-        $result | Should -Not -BeNullOrEmpty
+        $result.Status | Should -Be 'Healthy'
+        Should -Invoke Invoke-AzOperationalInsightsQuery -Times 1 -Exactly
     }
 
     It 'Get-AMAHeartbeat handles query failure gracefully' {
+        Mock Get-RemoteServiceStatus {
+            [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Running' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'AzureMonitorAgent' }
         Mock Invoke-AzOperationalInsightsQuery { throw 'Query failed' }
 
         $result = Get-AMAHeartbeat -ServerName 'TEST-SRV' -WorkspaceId 'ws-123'
-        $result | Should -Not -BeNullOrEmpty
+        $result.Status | Should -Be 'Error'
+        Should -Invoke Invoke-AzOperationalInsightsQuery -Times 1 -Exactly
     }
 
     It 'Get-CombinedHeartbeatStatus returns Healthy when both are Healthy' {
@@ -373,32 +387,32 @@ Describe 'Get-LastHeartbeat.ps1 Coverage' {
     }
 
     It 'Get-ArcAgentHeartbeat returns NotInstalled when service not found' {
-        Mock Get-Service { $null } -ParameterFilter { $Name -eq 'himds' }
+        Mock Get-RemoteServiceStatus { $null } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'himds' }
         $result = Get-ArcAgentHeartbeat -ServerName 'TEST-SRV'
         $result.Status | Should -Be 'NotInstalled'
     }
 
     It 'Get-ArcAgentHeartbeat returns NotRunning when service is stopped' {
-        Mock Get-Service {
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name='himds'; Status='Stopped'; StartType='Automatic' }
-        } -ParameterFilter { $Name -eq 'himds' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'himds' }
         $result = Get-ArcAgentHeartbeat -ServerName 'TEST-SRV'
         $result.Status | Should -Be 'NotRunning'
     }
 
     It 'Get-ArcAgentHeartbeat returns ConfigNotFound when agentconfig.json absent' {
-        Mock Get-Service {
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name='himds'; Status='Running'; StartType='Automatic' }
-        } -ParameterFilter { $Name -eq 'himds' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'himds' }
         Mock Test-Path { $false }
         $result = Get-ArcAgentHeartbeat -ServerName 'TEST-SRV'
         $result.Status | Should -Be 'ConfigNotFound'
     }
 
     It 'Get-ArcAgentHeartbeat returns Healthy when state.json shows recent heartbeat' {
-        Mock Get-Service {
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name='himds'; Status='Running'; StartType='Automatic' }
-        } -ParameterFilter { $Name -eq 'himds' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'himds' }
         # agentconfig.json exists, state.json exists with recent heartbeat
         Mock Test-Path { $true }
         $recentHB = (Get-Date).AddMinutes(-2).ToString('o')
@@ -410,9 +424,9 @@ Describe 'Get-LastHeartbeat.ps1 Coverage' {
     }
 
     It 'Get-ArcAgentHeartbeat returns NoHeartbeat when state.json has no lastHeartbeat' {
-        Mock Get-Service {
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name='himds'; Status='Running'; StartType='Automatic' }
-        } -ParameterFilter { $Name -eq 'himds' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'himds' }
         Mock Test-Path { $true }
         Mock Get-Content { '{}' } -ParameterFilter { $Path -like '*state.json*' }
         Mock ConvertFrom-Json { [PSCustomObject]@{} }
@@ -422,21 +436,21 @@ Describe 'Get-LastHeartbeat.ps1 Coverage' {
     }
 
     It 'Get-ArcAgentHeartbeat handles exception gracefully' {
-        Mock Get-Service { throw 'Cannot reach server' }
+        Mock Get-RemoteServiceStatus { throw 'Cannot reach server' }
         $result = Get-ArcAgentHeartbeat -ServerName 'TEST-SRV'
         $result.Status | Should -Be 'Error'
     }
 
     It 'Get-AMAHeartbeat returns NotInstalled when service not found' {
-        Mock Get-Service { $null } -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
+        Mock Get-RemoteServiceStatus { $null } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'AzureMonitorAgent' }
         $result = Get-AMAHeartbeat -ServerName 'TEST-SRV' -WorkspaceId 'ws-123'
         $result.Status | Should -Be 'NotInstalled'
     }
 
     It 'Get-AMAHeartbeat returns NotRunning when AMA service is stopped' {
-        Mock Get-Service {
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Stopped' }
-        } -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'AzureMonitorAgent' }
         $result = Get-AMAHeartbeat -ServerName 'TEST-SRV' -WorkspaceId 'ws-123'
         $result.Status | Should -Be 'NotRunning'
     }
@@ -445,9 +459,9 @@ Describe 'Get-LastHeartbeat.ps1 Coverage' {
         if (-not (Get-Command Invoke-AzOperationalInsightsQuery -ErrorAction SilentlyContinue)) {
             Set-Item 'Function:global:Invoke-AzOperationalInsightsQuery' -Value { param() [PSCustomObject]@{ Results = @() } }
         }
-        Mock Get-Service {
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Running' }
-        } -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'AzureMonitorAgent' }
         $recentTime = (Get-Date).AddMinutes(-3)
         Mock Invoke-AzOperationalInsightsQuery {
             [PSCustomObject]@{
@@ -529,18 +543,18 @@ Describe 'Get-LastHeartbeat.ps1 Coverage' {
     }
 
     It 'Get-AMAHeartbeat returns LogsNotAccessible when no WorkspaceId and log path missing' {
-        Mock Get-Service {
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Running' }
-        } -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'AzureMonitorAgent' }
         Mock Test-Path { $false }
         $result = Get-AMAHeartbeat -ServerName 'TEST-SRV'
         $result.Status | Should -Be 'LogsNotAccessible'
     }
 
     It 'Get-AMAHeartbeat returns status when no WorkspaceId but log files exist' {
-        Mock Get-Service {
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Running' }
-        } -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'AzureMonitorAgent' }
         Mock Test-Path { $true }
         $recentFile = [PSCustomObject]@{ LastWriteTime = (Get-Date).AddMinutes(-2) }
         Mock Get-ChildItem { @($recentFile) }
@@ -550,9 +564,9 @@ Describe 'Get-LastHeartbeat.ps1 Coverage' {
     }
 
     It 'Get-AMAHeartbeat returns NoRecentActivity when no WorkspaceId and no recent log files' {
-        Mock Get-Service {
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name = 'AzureMonitorAgent'; Status = 'Running' }
-        } -ParameterFilter { $Name -eq 'AzureMonitorAgent' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'AzureMonitorAgent' }
         Mock Test-Path { $true }
         Mock Get-ChildItem { @() }
         $result = Get-AMAHeartbeat -ServerName 'TEST-SRV'
@@ -560,9 +574,9 @@ Describe 'Get-LastHeartbeat.ps1 Coverage' {
     }
 
     It 'Get-ArcAgentHeartbeat falls back to Azure API when no state heartbeat' {
-        Mock Get-Service {
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name = 'himds'; Status = 'Running'; StartType = 'Automatic' }
-        } -ParameterFilter { $Name -eq 'himds' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'himds' }
         # state.json exists but has no lastHeartbeat
         Mock Test-Path { $true }
         Mock Get-Content { '{}' } -ParameterFilter { $Path -like '*state.json*' }
@@ -675,18 +689,17 @@ Describe 'Invoke-TroubleshootingAnalysis.ps1 Coverage' {
 # ---------------------------------------------------------------------------
 Describe 'Get-SystemState.ps1 Coverage' {
     BeforeAll {
-        foreach ($fn in @('Get-ProxyConfiguration','Get-TLSConfiguration','Get-FirewallStatus','Get-CertificateStatus','Get-WindowsUpdateStatus','Test-NetworkConnectivity','Get-ArcAgentConfig','Get-ArcAgentVersion','Get-ArcLastConnected','Get-AMAAgentConfig','Get-AMAVersion','Get-AMADataCollectionStatus','Get-DCRAssociationStatus','Get-CPUMetrics','Get-MemoryMetrics','Get-DiskMetrics','Get-NetworkMetrics','Get-InstalledSoftware','Get-ServiceDependencies','Get-RelevantScheduledTasks','Get-RelevantEventLogs')) {
+        foreach ($fn in @('Get-ProxyConfiguration','Get-TLSConfiguration','Get-FirewallStatus','Get-CertificateStatus','Get-WindowsUpdateStatus','Get-ArcAgentConfig','Get-DCRAssociationStatus')) {
             if (-not (Get-Command $fn -ErrorAction SilentlyContinue)) {
                 Set-Item "Function:global:$fn" -Value { param() @{} }
             }
         }
-        # Shadow Get-WmiObject as a function to handle positional Class arg + ConvertToDateTime method
+        # Shadow Get-WmiObject as a function to handle the positional Class arg
         $wmiMockOS = [PSCustomObject]@{
             Version='10.0.17763'; BuildNumber='17763'; ServicePackMajorVersion=0
             OSArchitecture='64-bit'; FreePhysicalMemory=4194304
             LastBootUpTime='20240101000000.000000+000'; InstallDate='20230101000000.000000+000'
         }
-        $wmiMockOS | Add-Member -MemberType ScriptMethod -Name 'ConvertToDateTime' -Value { param($s) [datetime]::UtcNow }
         $script:WmiMockOS = $wmiMockOS
         Set-Item 'Function:global:Get-WmiObject' -Value {
             param(
@@ -709,116 +722,69 @@ Describe 'Get-SystemState.ps1 Coverage' {
             }
         }
         . (Join-Path $script:SrcRoot 'core\Get-SystemState.ps1')
+        . (Join-Path $script:SrcRoot 'utils\Get-RemoteServiceStatus.ps1')
     }
 
     BeforeEach {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
+        # A call no Mock below matches must not reach a real WinRM query.
+        Mock Get-RemoteServiceStatus { throw 'unmocked service read' }
     }
 
     It 'returns a system state object with OS, Hardware, Network, Security' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
-            if ($Name -eq 'himds') {
-                return [PSCustomObject]@{ Name='himds'; Status='Running'; StartType='Automatic' }
-            }
-            return $null
-        }
-        try {
-            Mock Get-ProxyConfiguration     { @{ Configured=$false } }
-            Mock Test-NetworkConnectivity   { @{ Success=$true } }
-            Mock Get-TLSConfiguration       { @{ TLS12=$true } }
-            Mock Get-FirewallStatus         { @{ Enabled=$true } }
-            Mock Get-CertificateStatus      { @{ Valid=$true; ExpiringCount=0 } }
-            Mock Get-WindowsUpdateStatus    { @{ PendingUpdates=0 } }
-            Mock Get-ArcAgentConfig         { @{ Installed=$true; Version='1.0' } }
-            Mock Get-ArcAgentVersion        { '1.0.0' }
-            Mock Get-ArcLastConnected       { (Get-Date).AddHours(-1) }
-            Mock Get-CPUMetrics             { @{ Average = 25 } }
-            Mock Get-MemoryMetrics          { @{ Average = 40 } }
-            Mock Get-DiskMetrics            { @{ FreePercent = 50 } }
-            Mock Get-NetworkMetrics         { @{ LatencyMs = 10 } }
+        Mock Get-RemoteServiceStatus {
+            [PSCustomObject]@{ Name='himds'; Status='Running'; StartType='Automatic' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'himds' }
+        Mock Get-ProxyConfiguration { @{ Configured=$false } }
+        Mock Get-TLSConfiguration { @{ TLS12=$true } }
+        Mock Get-FirewallStatus { @{ Enabled=$true } }
+        Mock Get-CertificateStatus { @{ Valid=$true } }
+        Mock Get-WindowsUpdateStatus { @{ InstalledHotfixes=2 } }
+        Mock Get-ArcAgentConfig { @{ Installed=$true; Version='1.0' } }
 
-            $result = Get-SystemState -ServerName 'TEST-SRV'
-            $result | Should -Not -BeNullOrEmpty
-            $result.OS | Should -Not -BeNullOrEmpty
-            $result.Hardware | Should -Not -BeNullOrEmpty
-            $result.Performance.CPU.Average | Should -Be 25
-            $result.Agents.Arc.Installed | Should -Be $true
-        }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        $result = Get-SystemState -ServerName 'TEST-SRV'
+        $result.Error | Should -BeNullOrEmpty
+        $result.OS | Should -Not -BeNullOrEmpty
+        $result.Hardware | Should -Not -BeNullOrEmpty
+        $result.Security.WindowsUpdate.InstalledHotfixes | Should -Be 2
+        $result.Agents.Arc.Installed | Should -Be $true
     }
 
     It 'includes AMA state when -IncludeAMA is specified' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
-            switch ($Name) {
-                'himds' { [PSCustomObject]@{ Name='himds'; Status='Running'; StartType='Automatic' } ; break }
-                'AzureMonitorAgent' { [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Running'; StartType='Automatic' } ; break }
-                default { $null }
-            }
-        }
-        try {
-            Mock Get-ProxyConfiguration      { @{ Configured=$false } }
-            Mock Test-NetworkConnectivity    { @{ Success=$true } }
-            Mock Get-TLSConfiguration        { @{ TLS12=$true } }
-            Mock Get-FirewallStatus          { @{ Enabled=$true } }
-            Mock Get-CertificateStatus       { @{ Valid=$true } }
-            Mock Get-WindowsUpdateStatus     { @{ PendingUpdates=0 } }
-            Mock Get-ArcAgentConfig          { @{ Installed=$true; Version='1.0' } }
-            Mock Get-ArcAgentVersion         { '1.0.0' }
-            Mock Get-ArcLastConnected        { (Get-Date).AddHours(-1) }
-            Mock Get-AMAAgentConfig          { @{ Installed=$true; WorkspaceId='ws-123' } }
-            Mock Get-AMAVersion              { '1.2.0' }
-            Mock Get-AMADataCollectionStatus { @{ Status='Active'; DCRCount=2 } }
-            Mock Get-DCRAssociationStatus    { @{ Associated=$true; Count=2 } }
-            Mock Get-CPUMetrics              { @{ Average = 25 } }
-            Mock Get-MemoryMetrics           { @{ Average = 40 } }
-            Mock Get-DiskMetrics             { @{ FreePercent = 50 } }
-            Mock Get-NetworkMetrics          { @{ LatencyMs = 10 } }
+        Mock Get-RemoteServiceStatus {
+            [PSCustomObject]@{ Name='himds'; Status='Running'; StartType='Automatic' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'himds' }
+        Mock Get-RemoteServiceStatus {
+            [PSCustomObject]@{ Name='AzureMonitorAgent'; Status='Running'; StartType='Automatic' }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'AzureMonitorAgent' }
+        Mock Get-ProxyConfiguration { @{ Configured=$false } }
+        Mock Get-TLSConfiguration { @{ TLS12=$true } }
+        Mock Get-FirewallStatus { @{ Enabled=$true } }
+        Mock Get-CertificateStatus { @{ Valid=$true } }
+        Mock Get-WindowsUpdateStatus { @{ InstalledHotfixes=2 } }
+        Mock Get-ArcAgentConfig { @{ Installed=$true; Version='1.0' } }
 
-            $result = Get-SystemState -ServerName 'TEST-SRV' -IncludeAMA
-            $result | Should -Not -BeNullOrEmpty
-            $result.Agents.AMA.Installed | Should -Be $true
-            $result.Agents.AMA.Version | Should -Be '1.2.0'
-        }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        $result = Get-SystemState -ServerName 'TEST-SRV' -IncludeAMA
+        $result.Error | Should -BeNullOrEmpty
+        $result.Agents.AMA.Installed | Should -Be $true
+        $result.Agents.AMA.Status | Should -Be 'Running'
     }
 
-    It 'includes DetailedInfo when -DetailedScan is specified' {
-        function Global:Get-Service {
-            param([string]$Name, [string]$ComputerName, $ErrorAction)
+    It 'warns that -DetailedScan adds nothing' {
+        Mock Get-RemoteServiceStatus {
             [PSCustomObject]@{ Name='himds'; Status='Running'; StartType='Automatic' }
-        }
-        try {
-            Mock Get-ProxyConfiguration      { @{ Configured=$false } }
-            Mock Test-NetworkConnectivity    { @{ Success=$true } }
-            Mock Get-TLSConfiguration        { @{ TLS12=$true } }
-            Mock Get-FirewallStatus          { @{ Enabled=$true } }
-            Mock Get-CertificateStatus       { @{ Valid=$true } }
-            Mock Get-WindowsUpdateStatus     { @{ PendingUpdates=0 } }
-            Mock Get-ArcAgentConfig          { @{ Installed=$true; Version='1.0' } }
-            Mock Get-ArcAgentVersion         { '1.0.0' }
-            Mock Get-ArcLastConnected        { (Get-Date).AddHours(-1) }
-            Mock Get-CPUMetrics              { @{ Average = 25 } }
-            Mock Get-MemoryMetrics           { @{ Average = 40 } }
-            Mock Get-DiskMetrics             { @{ FreePercent = 50 } }
-            Mock Get-NetworkMetrics          { @{ LatencyMs = 10 } }
-            Mock Get-InstalledSoftware       { @('AMA','Arc Agent') }
-            Mock Get-ServiceDependencies     { @('himds','gcad') }
-            Mock Get-RelevantScheduledTasks  { @('TaskA') }
-            Mock Get-RelevantEventLogs       { @('EventA') }
+        } -ParameterFilter { $ServerName -eq 'TEST-SRV' -and $Name -eq 'himds' }
+        Mock Get-ProxyConfiguration { @{ Configured=$false } }
+        Mock Get-TLSConfiguration { @{ TLS12=$true } }
+        Mock Get-FirewallStatus { @{ Enabled=$true } }
+        Mock Get-CertificateStatus { @{ Valid=$true } }
+        Mock Get-WindowsUpdateStatus { @{ InstalledHotfixes=2 } }
+        Mock Get-ArcAgentConfig { @{ Installed=$true; Version='1.0' } }
 
-            $result = Get-SystemState -ServerName 'TEST-SRV' -DetailedScan
-            $result.DetailedInfo.InstalledSoftware.Count | Should -Be 2
-            $result.DetailedInfo.Services.Count | Should -Be 2
-        }
-        finally {
-            Remove-Item Function:\global:Get-Service -ErrorAction SilentlyContinue
-        }
+        $result = Get-SystemState -ServerName 'TEST-SRV' -DetailedScan -WarningVariable warnings -WarningAction SilentlyContinue
+        $result.Error | Should -BeNullOrEmpty
+        @($warnings).Count | Should -Be 1
+        $result.PSObject.Properties.Name | Should -Not -Contain 'DetailedInfo'
     }
 
     It 'returns Error status when Get-WmiObject throws' {
@@ -920,7 +886,7 @@ Describe 'Get-SystemState.ps1 Coverage' {
 
         $result = Get-WindowsUpdateStatus -ServerName 'TEST-SRV'
         $result | Should -Not -BeNullOrEmpty
-        $result.PendingUpdates | Should -Be 2
+        $result.InstalledHotfixes | Should -Be 2
         $result.LastUpdateCheck | Should -Not -BeNullOrEmpty
     }
 }
@@ -2208,10 +2174,12 @@ Describe 'Get-LastHeartbeat.ps1 additional branch coverage' {
             }
         }
         . (Join-Path $script:SrcRoot 'core\Get-LastHeartbeat.ps1')
+        . (Join-Path $script:SrcRoot 'utils\Get-RemoteServiceStatus.ps1')
     }
 
     BeforeEach {
         Set-Item -Path Function:global:Write-Log -Value { param([string]$Message,[string]$Level='INFO',[string]$Path) }
+        Mock Get-RemoteServiceStatus { $null }
     }
 
     It 'retrieves Arc-only heartbeat with AgentType=Arc' {

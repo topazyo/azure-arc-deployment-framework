@@ -55,12 +55,13 @@ $importedScriptPaths = [System.Collections.Generic.List[string]]::new()
 # Import utilities first (logging, retry helpers, etc.)
 $utilsPath = Join-Path $script:ModuleRoot 'utils'
 Get-ChildItem -Path $utilsPath -Filter '*.ps1' -ErrorAction SilentlyContinue | ForEach-Object {
+    $file = $_ # in the catch block, $_ is the error
     try {
         $importedScriptPaths.Add($_.FullName)
         . $_.FullName
     }
     catch {
-        Write-Error "Failed to import script '$($_.FullName)': $($_.Exception.Message)"
+        Write-Error "Failed to import script '$($file.FullName)': $($_.Exception.Message)"
         throw
     }
 }
@@ -68,12 +69,13 @@ Get-ChildItem -Path $utilsPath -Filter '*.ps1' -ErrorAction SilentlyContinue | F
 # Import core cmdlets
 $corePath = Join-Path $script:ModuleRoot 'core'
 Get-ChildItem -Path $corePath -Filter '*.ps1' -ErrorAction SilentlyContinue | ForEach-Object {
+    $file = $_ # in the catch block, $_ is the error
     try {
         $importedScriptPaths.Add($_.FullName)
         . $_.FullName
     }
     catch {
-        Write-Error "Failed to import script '$($_.FullName)': $($_.Exception.Message)"
+        Write-Error "Failed to import script '$($file.FullName)': $($_.Exception.Message)"
         throw
     }
 }
@@ -81,12 +83,13 @@ Get-ChildItem -Path $corePath -Filter '*.ps1' -ErrorAction SilentlyContinue | Fo
 # Import AI cmdlets (if present)
 $aiPath = Join-Path $script:ModuleRoot 'AI'
 Get-ChildItem -Path $aiPath -Filter '*.ps1' -ErrorAction SilentlyContinue | ForEach-Object {
+    $file = $_ # in the catch block, $_ is the error
     try {
         $importedScriptPaths.Add($_.FullName)
         . $_.FullName
     }
     catch {
-        Write-Error "Failed to import script '$($_.FullName)': $($_.Exception.Message)"
+        Write-Error "Failed to import script '$($file.FullName)': $($_.Exception.Message)"
         throw
     }
 }

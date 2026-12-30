@@ -85,11 +85,17 @@ function Test-ArcConnectivity {
         try {
             # Test server reachability first
             Write-Verbose "Testing basic connectivity to $ServerName"
+            # Windows PowerShell 5.1 returns ResponseTime and throws when no reply comes. PowerShell 7
+            # returns Latency, and for a missing reply it returns another Status and does not throw.
             $pingTest = Test-Connection -ComputerName $ServerName -Count 1 -ErrorAction Stop
+            $pingProperties = $pingTest.PSObject.Properties
+            if ($pingProperties['Status'] -and "$($pingTest.Status)" -ne 'Success') {
+                throw "Testing connection to computer '$ServerName' failed: $($pingTest.Status)"
+            }
             $connectivityResults.NetworkDetails.Ping = @{
                 Success = $true
-                ResponseTime = $pingTest.ResponseTime
-                Address = $pingTest.Address
+                ResponseTime = if ($pingProperties['ResponseTime']) { $pingTest.ResponseTime } elseif ($pingProperties['Latency']) { $pingTest.Latency } else { $null }
+                Address = "$($pingTest.Address)"
             }
 
             # Get proxy configuration
@@ -151,7 +157,7 @@ function Test-ArcConnectivity {
                     DNS = $dnsStatus
                     TCP = @{
                         Success = $tcpTest.Result.TcpTestSucceeded
-                        ResponseTime = $tcpTest.Result.PingReplyDetails.RoundtripTime
+                        ResponseTime = if ($null -ne $tcpTest.Result.PingReplyDetails) { $tcpTest.Result.PingReplyDetails.RoundtripTime } else { $null }
                         Error = if (-not $tcpTest.Result.TcpTestSucceeded) { $tcpTest.LastError } else { $null }
                     }
                     SSL = $sslTest
@@ -173,8 +179,8 @@ function Test-ArcConnectivity {
             $requiredEndpoints = $connectivityResults.Endpoints.GetEnumerator() |
                 Where-Object { $_.Value.Required }
 
-            $failedRequired = $requiredEndpoints |
-                Where-Object { -not $_.Value.TCP.Success }
+            $failedRequired = @($requiredEndpoints |
+                Where-Object { -not $_.Value.TCP.Success })
 
             $connectivityResults.Success = $failedRequired.Count -eq 0
             $connectivityResults.Status = if ($connectivityResults.Success) { "Success" } else { "Failed" }
@@ -354,8 +360,8 @@ function Get-ConnectivityRecommendations {
     $recommendations = @()
 
     # Check for DNS issues
-    $dnsIssues = $Results.Endpoints.GetEnumerator() |
-        Where-Object { -not $_.Value.DNS.Success }
+    $dnsIssues = @($Results.Endpoints.GetEnumerator() |
+        Where-Object { -not $_.Value.DNS.Success })
 
     if ($dnsIssues.Count -gt 0) {
         $recommendations += @{
@@ -368,8 +374,8 @@ function Get-ConnectivityRecommendations {
     }
 
     # Check for TCP connectivity issues
-    $tcpIssues = $Results.Endpoints.GetEnumerator() |
-        Where-Object { -not $_.Value.TCP.Success }
+    $tcpIssues = @($Results.Endpoints.GetEnumerator() |
+        Where-Object { -not $_.Value.TCP.Success })
 
     if ($tcpIssues.Count -gt 0) {
         $recommendations += @{
@@ -382,8 +388,8 @@ function Get-ConnectivityRecommendations {
     }
 
     # Check for SSL/TLS issues
-    $sslIssues = $Results.Endpoints.GetEnumerator() |
-        Where-Object { $_.Value.TCP.Success -and $_.Value.SSL -and -not $_.Value.SSL.Success }
+    $sslIssues = @($Results.Endpoints.GetEnumerator() |
+        Where-Object { $_.Value.TCP.Success -and $_.Value.SSL -and -not $_.Value.SSL.Success })
 
     if ($sslIssues.Count -gt 0) {
         $recommendations += @{
@@ -395,10 +401,10 @@ function Get-ConnectivityRecommendations {
         }
     }
 
-    # Check for proxy issues
-    if ($Results.ProxyConfiguration.ProxyEnabled) {
-        $proxyIssues = $Results.Endpoints.GetEnumerator() |
-            Where-Object { -not $_.Value.TCP.Success }
+    # Check for proxy issues. The proxy and TLS reads return $null when they fail.
+    if ($Results.ProxyConfiguration -and $Results.ProxyConfiguration.ProxyEnabled) {
+        $proxyIssues = @($Results.Endpoints.GetEnumerator() |
+            Where-Object { -not $_.Value.TCP.Success })
 
         if ($proxyIssues.Count -gt 0) {
             $recommendations += @{
@@ -412,7 +418,7 @@ function Get-ConnectivityRecommendations {
 
     # Check for TLS configuration issues
     $tlsIssues = $Results.TLSConfiguration |
-        Where-Object { $_.Protocol -eq "TLS 1.2" -and -not $_.Enabled }
+        Where-Object { $null -ne $_ -and $_.Protocol -eq "TLS 1.2" -and -not $_.Enabled }
 
     if ($tlsIssues) {
         $recommendations += @{

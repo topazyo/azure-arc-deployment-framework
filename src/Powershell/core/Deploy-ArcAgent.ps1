@@ -71,6 +71,9 @@ function Deploy-ArcAgent {
     )
 
     begin {
+        # Windows PowerShell 5.1 cannot use Ignore as a preference: Write-Error would throw NotSupportedException.
+        if ("$ErrorActionPreference" -eq 'Ignore') { $ErrorActionPreference = 'SilentlyContinue' }
+
         # Ensure a log path exists so Write-Log calls used by this function do not throw during tests or minimal setups.
         if (-not (Get-Variable -Name 'AzureArcFramework_LogPath' -Scope Global -ErrorAction SilentlyContinue) -or [string]::IsNullOrWhiteSpace($global:AzureArcFramework_LogPath)) {
             $global:AzureArcFramework_LogPath = Join-Path $env:TEMP 'AzureArcFramework.log'

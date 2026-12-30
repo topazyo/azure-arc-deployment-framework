@@ -39,6 +39,9 @@ function Start-ArcDiagnostics {
     )
 
     begin {
+        # Windows PowerShell 5.1 cannot use Ignore as a preference: Write-Error would throw NotSupportedException.
+        if ("$ErrorActionPreference" -eq 'Ignore') { $ErrorActionPreference = 'SilentlyContinue' }
+
         # Ensure logging path exists for Write-Log consumers; default to OutputPath if not preset
         $existingLogPath = $null
         try { $existingLogPath = Get-Variable -Name AzureArcFramework_LogPath -Scope Global -ValueOnly -ErrorAction Stop } catch { Write-Verbose 'Global log path is not preset; defaulting to the diagnostics output path.' }
@@ -336,7 +339,7 @@ function Test-NetworkPaths {
             Target = $endpoint.Host
             Port = $endpoint.Port
             Success = $test.TcpTestSucceeded
-            LatencyMS = $test.PingReplyDetails.RoundtripTime
+            LatencyMS = if ($null -ne $test.PingReplyDetails) { $test.PingReplyDetails.RoundtripTime } else { $null }
             Error = if (-not $test.TcpTestSucceeded) { $test.TcpTestSucceeded } else { $null }
         }
     }
