@@ -266,8 +266,11 @@ Function Get-RemediationAction {
             $lookupId = $item.MatchedIssueId
         } elseif ($item.PSObject.Properties['IssueId']) {
             $lookupId = $item.IssueId
-        } else {
-            Write-ActivityLog "Could not determine a suitable LookupID from input item: $($item | Out-String -Depth 1)" -Level "WARNING"
+        }
+        if ($null -eq $lookupId) { # null would match a rule that has no ID
+            # The values can be raw event text, so only the type and the field names are logged. PSBase, because Keys can be an entry.
+            $fieldNames = if ($item -is [System.Collections.IDictionary]) { @($item.PSBase.Keys) } else { @($item.PSObject.Properties | ForEach-Object { $_.Name }) }
+            Write-ActivityLog "Could not determine a suitable LookupID from an input item of type '$($item.GetType().FullName)' with the fields: $(($fieldNames -join ', ') -replace '[\p{C}\p{Zl}\p{Zp}]', ' ')" -Level "WARNING"
             continue
         }
 
@@ -280,7 +283,7 @@ Function Get-RemediationAction {
         foreach ($rule in $matchingRules) {
             if ($actionsForThisItem.Count -ge $MaxActionsPerInput) { break }
 
-            Write-ActivityLog "Rule '$($rule.RemediationActionId)' matches LookupID '$lookupId'." -Level "DEBUG"
+            Write-ActivityLog "Rule '$(& $ruleField $rule 'RemediationActionId')' matches LookupID '$lookupId'." -Level "DEBUG"
             $resolvedParameters = @{}
             $parameterBag = @{}
             if ($rule.PSObject.Properties['Parameters']) {
