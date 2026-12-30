@@ -585,7 +585,8 @@ Function Start-AIRemediationWorkflow {
 
         # --- Step 4: Get AI Recommendations ---
         # Input for recommendations could be $features, $predictions, or even $InputData if its items have a PatternName
-        $inputForRecommendations = if ($features.Count -gt 0) { $features } else { $InputData } # Simplified choice
+        # @() keeps one item an array: .Count on a single object throws on Windows PowerShell 5.1 under StrictMode.
+        $inputForRecommendations = @(if ($features.Count -gt 0) { $features } else { $InputData }) # Simplified choice
 
         if ($inputForRecommendations.Count -gt 0) {
             Write-ActivityLog "Step 4: Getting AI Recommendations. Using $($inputForRecommendations.Count) items as input for recommendations."

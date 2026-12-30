@@ -110,10 +110,11 @@ Function ConvertTo-AIFeatures {
                 $features.Add("Feature_EventId", [int]$item.EventId)
             }
 
-            # Default: Include Value if it exists and is numeric (example for performance counters)
-            if ($item.PSObject.Properties['Value'] -and ($item.Value -is [double] -or $item.Value -is [int] -or $item.Value -is [long])) {
+            # Default: Include Value if it exists and is numeric (example for performance counters).
+            # Windows PowerShell 5.1 reads a JSON fraction as [decimal], PowerShell 7 as [double].
+            if ($item.PSObject.Properties['Value'] -and ($item.Value -is [double] -or $item.Value -is [int] -or $item.Value -is [long] -or $item.Value -is [decimal])) {
                  $features.Add("Feature_Value", $item.Value)
-            } elseif ($item.PSObject.Properties['Count'] -and $item.Count -is [double] -or $item.Count -is [int] -or $item.Count -is [long]) { # Common for grouped events
+            } elseif ($item.PSObject.Properties['Count'] -and ($item.Count -is [double] -or $item.Count -is [int] -or $item.Count -is [long] -or $item.Count -is [decimal])) { # Common for grouped events
                   $features.Add("Feature_Count", $item.Count)
             }
 
@@ -151,7 +152,7 @@ Function ConvertTo-AIFeatures {
             if ($loadedFeatureDef.numericalProperties) {
                 foreach ($numPropDef in $loadedFeatureDef.numericalProperties) {
                     $propName = $numPropDef.propertyName
-                    if ($item.PSObject.Properties[$propName] -and ($item.$propName -is [double] -or $item.$propName -is [int] -or $item.$propName -is [long])) {
+                    if ($item.PSObject.Properties[$propName] -and ($item.$propName -is [double] -or $item.$propName -is [int] -or $item.$propName -is [long] -or $item.$propName -is [decimal])) {
                         if ($numPropDef.normalization -eq "None" -or -not $numPropDef.normalization) {
                             $features.Add("Feature_$(($propName -replace '\s','_'))", $item.$propName)
                         } else {
@@ -166,8 +167,15 @@ Function ConvertTo-AIFeatures {
             if ($loadedFeatureDef.dateTimeProperties) {
                 foreach ($dtPropDef in $loadedFeatureDef.dateTimeProperties) {
                     $propName = $dtPropDef.propertyName
-                    if ($item.PSObject.Properties[$propName] -and $item.$propName -is [datetime]) {
-                        $dtValue = $item.$propName
+                    $dtValue = $null
+                    if ($item.PSObject.Properties[$propName]) { $dtValue = $item.$propName }
+                    # Windows PowerShell 5.1 leaves a JSON date as text. Only text that starts with yyyy-MM-dd is parsed:
+                    # TryParse alone also takes '10:30' and '1.5' and fills in the rest from today's date.
+                    if ($dtValue -is [string] -and $dtValue -match '^[0-9]{4}-[0-9]{2}-[0-9]{2}') {
+                        $dtParsed = [datetime]::MinValue
+                        if ([datetime]::TryParse($dtValue, [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$dtParsed)) { $dtValue = $dtParsed }
+                    }
+                    if ($dtValue -is [datetime]) {
                         if ($dtPropDef.extract -contains "DayOfWeek") {
                             $features.Add("Feature_$(($propName -replace '\s','_'))_DayOfWeek", [int]$dtValue.DayOfWeek)
                         }
@@ -175,7 +183,7 @@ Function ConvertTo-AIFeatures {
                             $features.Add("Feature_$(($propName -replace '\s','_'))_HourOfDay", $dtValue.Hour)
                         }
                         # Add more extractions like Month, Year, Minute etc. if needed
-                    } else { Write-ActivityLog "FeatureDefinition: DateTime property '$propName' not found or not a DateTime object in input item." -Level "DEBUG" }
+                    } else { Write-ActivityLog "FeatureDefinition: DateTime property '$propName' not found or not a date in input item." -Level "DEBUG" }
                 }
             }
             $engineeredData.Add([PSCustomObject]$features) | Out-Null
