@@ -120,6 +120,9 @@ function New-ArcDeployment {
     )
 
     begin {
+        # Windows PowerShell 5.1 cannot use Ignore as a preference: Write-Error would throw NotSupportedException.
+        if ("$ErrorActionPreference" -eq 'Ignore') { $ErrorActionPreference = 'SilentlyContinue' }
+
         Write-Verbose "Starting New Arc Deployment process for server '$ServerName'."
 
         if (-not (Get-Module -Name Az.Accounts -ListAvailable)) {

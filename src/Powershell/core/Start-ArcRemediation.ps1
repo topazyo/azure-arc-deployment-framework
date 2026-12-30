@@ -58,6 +58,9 @@ function Start-ArcRemediation {
     )
 
     begin {
+        # Windows PowerShell 5.1 cannot use Ignore as a preference: Write-Error would throw NotSupportedException.
+        if ("$ErrorActionPreference" -eq 'Ignore') { $ErrorActionPreference = 'SilentlyContinue' }
+
         # The confirmation is asked by Repair-ArcService and Repair-AMAService, which inherit this
         # scope's $ConfirmPreference and $WhatIfPreference: -WhatIf still skips every restart, and
         # an explicit -Confirm still asks.
@@ -79,7 +82,8 @@ function Start-ArcRemediation {
 
         # Start logging. The cmdlet's status line would be a second output object (AR-55).
         $logFile = Join-Path $LogPath "Remediation_$(Get-Date -Format 'yyyyMMdd_HHmmss').log"
-        Start-Transcript -Path $logFile | Out-Null
+        # Under -WhatIf, Start-Transcript starts and returns nothing: the flag is $false.
+        $transcriptStarted = [bool](Start-Transcript -Path $logFile)
     }
 
     process {
@@ -149,7 +153,7 @@ function Start-ArcRemediation {
 
     end {
         $remediationState.EndTime = Get-Date
-        Stop-Transcript | Out-Null
+        if ($transcriptStarted) { Stop-Transcript | Out-Null }
 
         # Export remediation report
         $reportPath = Join-Path $LogPath "RemediationReport_$(Get-Date -Format 'yyyyMMdd_HHmmss').json"

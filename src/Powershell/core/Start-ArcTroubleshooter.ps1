@@ -3,7 +3,7 @@
 Runs an end-to-end troubleshooting session for an Azure Arc managed server.
 
 .DESCRIPTION
-Collects system state, Arc diagnostics, optional drift and AMA diagnostics,
+Collects system state, Arc diagnostics, configuration drift and optional AMA diagnostics,
 performs troubleshooting analysis, optionally runs remediation, and finishes with
 deployment-health validation. The cmdlet also creates a transcript and JSON report
 under the selected output path.
@@ -50,6 +50,9 @@ function Start-ArcTroubleshooter {
     )
 
     begin {
+        # Windows PowerShell 5.1 cannot use Ignore as a preference: Write-Error would throw NotSupportedException.
+        if ("$ErrorActionPreference" -eq 'Ignore') { $ErrorActionPreference = 'SilentlyContinue' }
+
         $troubleshootingSession = @{
             SessionId = [guid]::NewGuid().ToString()
             ServerName = $ServerName
@@ -61,7 +64,8 @@ function Start-ArcTroubleshooter {
 
         # Start logging. The cmdlet's status line would be a second output object (AR-55).
         $logPath = Join-Path $OutputPath "ArcTroubleshooting_$(Get-Date -Format 'yyyyMMdd_HHmmss').log"
-        Start-Transcript -Path $logPath | Out-Null
+        # Under -WhatIf, Start-Transcript starts and returns nothing: the flag is $false.
+        $transcriptStarted = [bool](Start-Transcript -Path $logPath)
         Write-Verbose "Starting troubleshooting session $($troubleshootingSession.SessionId)"
     }
 
@@ -85,7 +89,7 @@ function Start-ArcTroubleshooter {
                 Timestamp = Get-Date
             }
 
-            # 2b. Configuration Drift (optional baseline)
+            # 2b. Configuration Drift (the baseline file is optional)
             Write-Progress -Activity "Arc Troubleshooter" -Status "Configuration Drift" -PercentComplete 40
             $driftParams = @{ ServerName = $ServerName }
             if (-not [string]::IsNullOrWhiteSpace($DriftBaselinePath)) { $driftParams.BaselinePath = $DriftBaselinePath }
@@ -155,7 +159,7 @@ function Start-ArcTroubleshooter {
         $reportPath = Join-Path $OutputPath "TroubleshootingReport_$(Get-Date -Format 'yyyyMMdd_HHmmss').json"
         $report | ConvertTo-Json -Depth 10 | Out-File $reportPath
 
-        Stop-Transcript | Out-Null
+        if ($transcriptStarted) { Stop-Transcript | Out-Null }
         return [PSCustomObject]$troubleshootingSession
     }
 }

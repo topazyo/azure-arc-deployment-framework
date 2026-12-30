@@ -39,6 +39,9 @@ function Test-Connectivity {
     )
 
     begin {
+        # Windows PowerShell 5.1 cannot use Ignore as a preference: Write-Error would throw NotSupportedException.
+        if ("$ErrorActionPreference" -eq 'Ignore') { $ErrorActionPreference = 'SilentlyContinue' }
+
         if (-not $Endpoints) {
             $Endpoints = @{
                 'Arc Management' = @{
@@ -76,11 +79,17 @@ function Test-Connectivity {
     process {
         try {
             # Test server reachability first
+            # Windows PowerShell 5.1 returns ResponseTime and throws when no reply comes. PowerShell 7
+            # returns Latency, and for a missing reply it returns another Status and does not throw.
             $pingTest = Test-Connection -ComputerName $ServerName -Count 1 -ErrorAction Stop
+            $pingProperties = $pingTest.PSObject.Properties
+            if ($pingProperties['Status'] -and "$($pingTest.Status)" -ne 'Success') {
+                throw "Testing connection to computer '$ServerName' failed: $($pingTest.Status)"
+            }
             $results.NetworkDetails.Ping = @{
                 Success = $true
-                ResponseTime = $pingTest.ResponseTime
-                Address = $pingTest.Address
+                ResponseTime = if ($pingProperties['ResponseTime']) { $pingTest.ResponseTime } elseif ($pingProperties['Latency']) { $pingTest.Latency } else { $null }
+                Address = "$($pingTest.Address)"
             }
 
             # Test each endpoint
@@ -99,7 +108,7 @@ function Test-Connectivity {
                 $testResult.TestResults += @{
                     Type = 'TCP'
                     Success = $tcpTest.Result.TcpTestSucceeded
-                    ResponseTime = $tcpTest.Result.PingReplyDetails.RoundtripTime
+                    ResponseTime = if ($null -ne $tcpTest.Result.PingReplyDetails) { $tcpTest.Result.PingReplyDetails.RoundtripTime } else { $null }
                     Error = $tcpTest.LastError
                 }
 
@@ -109,9 +118,9 @@ function Test-Connectivity {
                     $testResult.TestResults += @{
                         Type = 'SSL'
                         Success = $sslTest.Success
-                        Protocol = $sslTest.Protocol
-                        Certificate = $sslTest.Certificate
-                        Error = $sslTest.Error
+                        Protocol = $sslTest['Protocol']
+                        Certificate = $sslTest['Certificate']
+                        Error = $sslTest['Error']
                     }
                 }
 

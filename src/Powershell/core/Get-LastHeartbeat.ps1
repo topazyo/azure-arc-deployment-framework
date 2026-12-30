@@ -102,23 +102,6 @@ function Get-LastHeartbeat {
     }
 }
 
-function Get-HeartbeatService {
-    [CmdletBinding()]
-    param (
-        [Parameter(Mandatory)]
-        [string]$Name,
-        [Parameter(Mandatory)]
-        [string]$ServerName
-    )
-
-    $getServiceCommand = Get-Command Get-Service -ErrorAction SilentlyContinue
-    if ($getServiceCommand -and $getServiceCommand.Parameters.ContainsKey('ComputerName')) {
-        return Get-Service -Name $Name -ComputerName $ServerName -ErrorAction SilentlyContinue
-    }
-
-    return Get-Service -Name $Name -ErrorAction SilentlyContinue
-}
-
 function Get-ArcMachineRecord {
     [CmdletBinding()]
     param (
@@ -204,7 +187,7 @@ function Get-ArcAgentHeartbeat {
 
     try {
         # Check if Arc agent is installed
-        $service = Get-HeartbeatService -Name "himds" -ServerName $ServerName
+        $service = Get-RemoteServiceStatus -Name "himds" -ServerName $ServerName
         if (-not $service) {
             $result.Status = "NotInstalled"
             return $result
@@ -231,7 +214,7 @@ function Get-ArcAgentHeartbeat {
                 $result.LastHeartbeat = [datetime]$state.lastHeartbeat
 
                 # Calculate heartbeat age
-                $heartbeatAge = (Get-Date) - $result.LastHeartbeat
+                $heartbeatAge = (Get-Date).ToUniversalTime() - $result.LastHeartbeat.ToUniversalTime()
 
                 # Determine status based on heartbeat age
                 if ($heartbeatAge.TotalMinutes -le 5) {
@@ -259,7 +242,7 @@ function Get-ArcAgentHeartbeat {
                 $result.LastHeartbeat = $arcMachine.LastStatusChange
 
                 # Calculate heartbeat age
-                $heartbeatAge = (Get-Date) - $result.LastHeartbeat
+                $heartbeatAge = (Get-Date).ToUniversalTime() - ([datetime]$result.LastHeartbeat).ToUniversalTime()
 
                 # Determine status based on heartbeat age
                 if ($heartbeatAge.TotalMinutes -le 5) {
@@ -370,7 +353,7 @@ function Get-AMAHeartbeat {
 
     try {
         # Check if AMA is installed
-        $service = Get-HeartbeatService -Name "AzureMonitorAgent" -ServerName $ServerName
+        $service = Get-RemoteServiceStatus -Name "AzureMonitorAgent" -ServerName $ServerName
         if (-not $service) {
             $result.Status = "NotInstalled"
             return $result

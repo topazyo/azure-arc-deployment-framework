@@ -87,7 +87,7 @@ function Invoke-AIPatternAnalysis {
         $analysisResults.Statistics = @{
             TotalErrors = if ($records) { $records.Count } else { 0 }
             UniquePatterns = if ($records -and $records.Count -gt 0) { ($records | Select-Object -ExpandProperty Pattern -Unique).Count } else { 0 }
-            MostCommonCategory = if ($records -and $records.Count -gt 0) { ($analysisResults.Patterns | Sort-Object Count -Descending | Select-Object -First 1).Category } else { $null }
+            MostCommonCategory = if ($records -and $records.Count -gt 0) { ($analysisResults.Patterns | Sort-Object @{Expression={ $_['Count'] };Descending=$true}, @{Expression={ $_['Category'] }} | Select-Object -First 1).Category } else { $null }
             TimeBasedDistribution = if ($records -and $records.Count -gt 0) { Get-ErrorTimeDistribution -Errors @($records) } else { @() }
             SeverityDistribution = if ($records -and $records.Count -gt 0) { Get-ErrorSeverityDistribution -Errors @($records) } else { @() }
             AnomalyScore = Get-LocalAnomalyScore -Patterns $analysisResults.Patterns

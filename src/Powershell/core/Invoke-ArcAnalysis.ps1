@@ -39,6 +39,9 @@ function Invoke-ArcAnalysis {
     )
 
     begin {
+        # Windows PowerShell 5.1 cannot use Ignore as a preference: Write-Error would throw NotSupportedException.
+        if ("$ErrorActionPreference" -eq 'Ignore') { $ErrorActionPreference = 'SilentlyContinue' }
+
         # Any other input (report text not converted from JSON, an array of results) would
         # read as no data and score as healthy, so it is refused. Checked here, not with
         # ValidateScript, which validates an array's elements one by one.

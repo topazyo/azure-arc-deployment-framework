@@ -3,18 +3,17 @@
 Collects consolidated system state for troubleshooting and validation flows.
 
 .DESCRIPTION
-Builds a structured snapshot of operating system, hardware, network, security,
-agent, and performance state for a target server. Optional switches extend the
- snapshot with AMA-specific details and broader inventory data.
+Builds a structured snapshot of operating system, hardware, network, security and
+agent state for a target server. -IncludeAMA adds the Azure Monitor Agent service.
 
 .PARAMETER ServerName
 Target server to inspect.
 
 .PARAMETER IncludeAMA
-Includes Azure Monitor Agent state when present.
+Includes the state of the Azure Monitor Agent service.
 
 .PARAMETER DetailedScan
-Adds installed software, services, scheduled tasks, and event log context.
+Adds nothing yet: the function warns and returns the same snapshot.
 
 .OUTPUTS
 PSCustomObject
@@ -42,7 +41,10 @@ function Get-SystemState {
                 Arc = @{}
                 AMA = @{}
             }
-            Performance = @{}
+        }
+
+        if ($DetailedScan) {
+            Write-Warning 'Get-SystemState has no detailed data to collect yet; -DetailedScan adds nothing.'
         }
     }
 
@@ -54,9 +56,9 @@ function Get-SystemState {
                 Version = $os.Version
                 BuildNumber = $os.BuildNumber
                 ServicePack = $os.ServicePackMajorVersion
-                LastBoot = $os.ConvertToDateTime($os.LastBootUpTime)
+                LastBoot = [Management.ManagementDateTimeConverter]::ToDateTime($os.LastBootUpTime)
                 Architecture = $os.OSArchitecture
-                InstallDate = $os.ConvertToDateTime($os.InstallDate)
+                InstallDate = [Management.ManagementDateTimeConverter]::ToDateTime($os.InstallDate)
             }
 
             # Hardware Resources
@@ -95,7 +97,6 @@ function Get-SystemState {
                     }
                 }
                 Proxy = Get-ProxyConfiguration -ServerName $ServerName
-                Connectivity = Test-NetworkConnectivity -ServerName $ServerName
             }
 
             # Security Settings
@@ -107,45 +108,21 @@ function Get-SystemState {
             }
 
             # Arc Agent State
-            $arcService = Get-Service -Name "himds" -ComputerName $ServerName -ErrorAction SilentlyContinue
+            $arcService = Get-RemoteServiceStatus -Name "himds" -ServerName $ServerName
             $systemState.Agents.Arc = @{
                 Installed = $null -ne $arcService
-                Status = $arcService.Status
-                StartType = $arcService.StartType
+                Status = if ($null -ne $arcService) { $arcService.Status } else { $null }
+                StartType = if ($null -ne $arcService) { $arcService.StartType } else { $null }
                 Configuration = Get-ArcAgentConfig -ServerName $ServerName
-                Version = Get-ArcAgentVersion -ServerName $ServerName
-                LastConnected = Get-ArcLastConnected -ServerName $ServerName
             }
 
             # AMA State (if requested)
             if ($IncludeAMA) {
-                $amaService = Get-Service -Name "AzureMonitorAgent" -ComputerName $ServerName -ErrorAction SilentlyContinue
+                $amaService = Get-RemoteServiceStatus -Name "AzureMonitorAgent" -ServerName $ServerName
                 $systemState.Agents.AMA = @{
                     Installed = $null -ne $amaService
-                    Status = $amaService.Status
-                    StartType = $amaService.StartType
-                    Configuration = Get-AMAAgentConfig -ServerName $ServerName
-                    Version = Get-AMAVersion -ServerName $ServerName
-                    DataCollection = Get-AMADataCollectionStatus -ServerName $ServerName
-                    DCRStatus = Get-DCRAssociationStatus -ServerName $ServerName
-                }
-            }
-
-            # Performance Metrics
-            $systemState.Performance = @{
-                CPU = Get-CPUMetrics -ServerName $ServerName
-                Memory = Get-MemoryMetrics -ServerName $ServerName
-                Disk = Get-DiskMetrics -ServerName $ServerName
-                Network = Get-NetworkMetrics -ServerName $ServerName
-            }
-
-            # Detailed Scan if requested
-            if ($DetailedScan) {
-                $systemState.DetailedInfo = @{
-                    InstalledSoftware = Get-InstalledSoftware -ServerName $ServerName
-                    Services = Get-ServiceDependencies -ServerName $ServerName
-                    ScheduledTasks = Get-RelevantScheduledTasks -ServerName $ServerName
-                    EventLogs = Get-RelevantEventLogs -ServerName $ServerName
+                    Status = if ($null -ne $amaService) { $amaService.Status } else { $null }
+                    StartType = if ($null -ne $amaService) { $amaService.StartType } else { $null }
                 }
             }
         }
@@ -221,7 +198,7 @@ function Get-FirewallStatus {
                     $_.DisplayName -like "*Azure*" -or
                     $_.DisplayName -like "*Arc*" -or
                     $_.DisplayName -like "*Monitor*"
-                }
+                } | Select-Object -Property DisplayName, Direction, Action, Enabled
             }
         }
         return $firewallStatus
@@ -285,7 +262,7 @@ function Get-WindowsUpdateStatus {
 
             @{
                 LastUpdateCheck = $(if ($searcher.GetTotalHistoryCount() -gt 0) { $history[0].Date } else { $null })
-                PendingUpdates = @(Get-WmiObject -Class Win32_QuickFixEngineering).Count
+                InstalledHotfixes = @(Get-WmiObject -Class Win32_QuickFixEngineering).Count
                 LastInstalledUpdate = $history | Where-Object { $_.Operation -eq 1 } |
                     Select-Object -First 1 | ForEach-Object { $_.Date }
             }
