@@ -197,6 +197,7 @@ Function Find-IssuePatterns {
                 $operator = $signature.Operator
 
                 $signatureMatched = $false
+                # The number operators accept [decimal] because Windows PowerShell 5.1 reads a JSON fraction as one.
                 switch ($operator) {
                     "Equals"             { $signatureMatched = ($itemValue -eq $conditionValue) }
                     "NotEquals"          { $signatureMatched = ($itemValue -ne $conditionValue) }
@@ -213,26 +214,26 @@ Function Find-IssuePatterns {
                         else { Write-ActivityLog "Operator 'EndsWith' used on non-string property '$($signature.Property)' for pattern '$($pattern.IssueId)'." -Level "DEBUG"; $signatureMatched = $false }
                     }
                     "GreaterThan"        {
-                        if (($itemValue -is [int] -or $itemValue -is [double] -or $itemValue -is [long]) -and `
-                            ($conditionValue -is [int] -or $conditionValue -is [double] -or $conditionValue -is [long])) {
+                        if (($itemValue -is [int] -or $itemValue -is [double] -or $itemValue -is [long] -or $itemValue -is [decimal]) -and `
+                            ($conditionValue -is [int] -or $conditionValue -is [double] -or $conditionValue -is [long] -or $conditionValue -is [decimal])) {
                                 $signatureMatched = ($itemValue -gt $conditionValue)
                         } else { $signatureMatched = $false }
                     }
                     "GreaterThanOrEqual" {
-                        if (($itemValue -is [int] -or $itemValue -is [double] -or $itemValue -is [long]) -and `
-                            ($conditionValue -is [int] -or $conditionValue -is [double] -or $conditionValue -is [long])) {
+                        if (($itemValue -is [int] -or $itemValue -is [double] -or $itemValue -is [long] -or $itemValue -is [decimal]) -and `
+                            ($conditionValue -is [int] -or $conditionValue -is [double] -or $conditionValue -is [long] -or $conditionValue -is [decimal])) {
                                 $signatureMatched = ($itemValue -ge $conditionValue)
                         } else { $signatureMatched = $false }
                     }
                     "LessThan"           {
-                        if (($itemValue -is [int] -or $itemValue -is [double] -or $itemValue -is [long]) -and `
-                            ($conditionValue -is [int] -or $conditionValue -is [double] -or $conditionValue -is [long])) {
+                        if (($itemValue -is [int] -or $itemValue -is [double] -or $itemValue -is [long] -or $itemValue -is [decimal]) -and `
+                            ($conditionValue -is [int] -or $conditionValue -is [double] -or $conditionValue -is [long] -or $conditionValue -is [decimal])) {
                                 $signatureMatched = ($itemValue -lt $conditionValue)
                         } else { $signatureMatched = $false }
                     }
                     "LessThanOrEqual"    {
-                        if (($itemValue -is [int] -or $itemValue -is [double] -or $itemValue -is [long]) -and `
-                            ($conditionValue -is [int] -or $conditionValue -is [double] -or $conditionValue -is [long])) {
+                        if (($itemValue -is [int] -or $itemValue -is [double] -or $itemValue -is [long] -or $itemValue -is [decimal]) -and `
+                            ($conditionValue -is [int] -or $conditionValue -is [double] -or $conditionValue -is [long] -or $conditionValue -is [decimal])) {
                                 $signatureMatched = ($itemValue -le $conditionValue)
                         } else { $signatureMatched = $false }
                     }

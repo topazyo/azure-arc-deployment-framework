@@ -68,7 +68,8 @@ Function Get-ValidationStep {
     }
 
     # Check for rule overrides and append/replace derived steps based on MergeBehavior
-    $overrideRules = $validationRules | Where-Object { $_.AppliesToRemediationActionId -eq $RemediationAction.RemediationActionId }
+    # @() keeps one matching rule an array: .Count on a single object throws on Windows PowerShell 5.1 under StrictMode.
+    $overrideRules = @($validationRules | Where-Object { $_.AppliesToRemediationActionId -eq $RemediationAction.RemediationActionId })
     $mergeBehavior = "Replace"
 
     if ($overrideRules -and $overrideRules.Count -gt 0) {
