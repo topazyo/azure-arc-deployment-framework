@@ -141,6 +141,10 @@ function New-ArcDeployment {
     }
 
     process {
+        # A caller that silences errors goes on after the throw in begin. Not ThrowTerminatingError: its record holds
+        # the line of the caller, where a secret can stand.
+        if ($hasServicePrincipalAppId -xor $hasServicePrincipalSecret) { return }
+
         Write-Verbose "Initiating Azure Arc onboarding for server: $ServerName"
         Write-Verbose "Target Resource Group: $ResourceGroupName, Subscription: $SubscriptionId, Location: $Location, Tenant: $TenantId"
 

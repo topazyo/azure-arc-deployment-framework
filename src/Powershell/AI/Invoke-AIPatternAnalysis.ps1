@@ -66,9 +66,9 @@ function Invoke-AIPatternAnalysis {
             $lines = Get-Content -Path $LogPath -ErrorAction Stop
         }
 
-        $records = Get-PatternRecords -LogLines $lines -DaysToAnalyze $DaysToAnalyze
+        $records = @(Get-PatternRecords -LogLines $lines -DaysToAnalyze $DaysToAnalyze)
         if ($records -and $records.Count -gt 0) {
-            $analysisResults.Patterns = $records | Group-Object -Property Category | ForEach-Object {
+            $analysisResults.Patterns = @($records | Group-Object -Property Category | ForEach-Object {
                 $groupErrors = @($_.Group)
                 $impact = Get-ErrorImpact -Errors $groupErrors
                 @{
@@ -79,14 +79,14 @@ function Invoke-AIPatternAnalysis {
                     TimeDistribution = Get-TimeDistribution -Errors $groupErrors
                     SeverityScore = Get-SeverityScore -Impact $impact
                 }
-            }
+            })
         } else {
             $analysisResults.Patterns = @()
         }
 
         $analysisResults.Statistics = @{
             TotalErrors = if ($records) { $records.Count } else { 0 }
-            UniquePatterns = if ($records -and $records.Count -gt 0) { ($records | Select-Object -ExpandProperty Pattern -Unique).Count } else { 0 }
+            UniquePatterns = if ($records -and $records.Count -gt 0) { @($records | Select-Object -ExpandProperty Pattern -Unique).Count } else { 0 }
             MostCommonCategory = if ($records -and $records.Count -gt 0) { ($analysisResults.Patterns | Sort-Object @{Expression={ $_['Count'] };Descending=$true}, @{Expression={ $_['Category'] }} | Select-Object -First 1).Category } else { $null }
             TimeBasedDistribution = if ($records -and $records.Count -gt 0) { Get-ErrorTimeDistribution -Errors @($records) } else { @() }
             SeverityDistribution = if ($records -and $records.Count -gt 0) { Get-ErrorSeverityDistribution -Errors @($records) } else { @() }
@@ -124,7 +124,10 @@ function Invoke-AIPatternAnalysis {
         }
     }
     catch {
-        Write-Log -Message "AI pattern analysis failed: $($_.Exception.Message)" -Level Error -Component 'Invoke-AIPatternAnalysis'
+        # Without a path, Write-Log can take this function's $LogPath, which is the log being analyzed.
+        $activityLogPath = Get-Variable -Scope Global -Name AzureArcFramework_LogPath -ValueOnly -ErrorAction SilentlyContinue
+        if ([string]::IsNullOrEmpty($activityLogPath)) { $activityLogPath = Join-Path $env:TEMP 'AzureArcFramework/Default.log' }
+        Write-Log -Message "AI pattern analysis failed: $($_.Exception.Message)" -Level Error -Component 'Invoke-AIPatternAnalysis' -LogPath $activityLogPath
         Write-Verbose "Invoke-AIPatternAnalysis caught error: $($_.Exception.Message)"
         $analysisResults.Error = $_.Exception.Message
     }
@@ -135,7 +138,7 @@ function Invoke-AIPatternAnalysis {
 function Get-PatternRecords {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)] [string[]]$LogLines,
+        [Parameter(Mandatory)] [AllowNull()] [AllowEmptyString()] [string[]]$LogLines, # an empty file gives null
         [Parameter(Mandatory)] [int]$DaysToAnalyze
     )
 
@@ -239,7 +242,7 @@ function Get-ErrorSeverityDistribution {
 function Get-LocalAnomalyScore {
     param([Parameter()] [object[]]$Patterns)
     if (-not $Patterns -or $Patterns.Count -eq 0) { return 0 }
-    $highImpact = ($Patterns | Where-Object { $_.SeverityScore -ge 0.5 }).Count
+    $highImpact = @($Patterns | Where-Object { $_.SeverityScore -ge 0.5 }).Count # one hashtable alone has its own Count key
     return [math]::Round($highImpact / $Patterns.Count, 2)
 }
 

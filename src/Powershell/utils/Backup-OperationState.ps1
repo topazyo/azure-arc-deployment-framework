@@ -87,6 +87,7 @@ Function Backup-OperationState {
     $targetOperationBackupDir = Join-Path -Path $BackupPathBase -ChildPath ($OperationId -replace '[^a-zA-Z0-9_-]', '_') # Sanitize OperationId for path
     $currentTimestampForDir = Get-Date -Format "yyyyMMdd_HHmmss"
     $currentVersionBackupDir = Join-Path -Path $targetOperationBackupDir -ChildPath $currentTimestampForDir
+    $backupArchivePath = $null # the finally block reads it, also when the try block fails early
 
     try {
         # --- Create Backup Directories ---
@@ -186,12 +187,10 @@ Function Backup-OperationState {
         # --- Manage Backup Versions ---
         if ($MaxBackupVersions -gt 0) {
             Write-ActivityLog "Managing backup versions for OperationId '$OperationId'. Max versions: $MaxBackupVersions."
-            $existingVersions = if (Test-Path -Path $targetOperationBackupDir -PathType Container) {
-                @(Get-ChildItem -Path $targetOperationBackupDir -Directory -ErrorAction SilentlyContinue) | Sort-Object Name
-            }
-            else {
-                @()
-            }
+            # @() is around the whole if: an if gives one folder, or none, as no array, and Count then fails under StrictMode.
+            $existingVersions = @(if (Test-Path -Path $targetOperationBackupDir -PathType Container) {
+                Get-ChildItem -Path $targetOperationBackupDir -Directory -ErrorAction SilentlyContinue | Sort-Object Name
+            })
             $versionsToDeleteCount = $existingVersions.Count - $MaxBackupVersions
 
             if ($versionsToDeleteCount -gt 0) {
@@ -219,7 +218,6 @@ Function Backup-OperationState {
         }
 
         # --- Optional compression ---
-        $backupArchivePath = $null
         if ($Compress) {
             $backupArchivePath = "$currentVersionBackupDir.zip"
             Write-ActivityLog "Compressing backup to '$backupArchivePath'." -Level "INFO"

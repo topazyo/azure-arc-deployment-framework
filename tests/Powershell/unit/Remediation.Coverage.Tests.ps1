@@ -235,7 +235,7 @@ Describe 'Get-RemediationAction.ps1 Coverage' {
 
     It 'skips item when no known ID property is found' {
         # Use an item whose MatchedIssueId is empty string; code resolves it but finds no matching rule.
-        # Avoids triggering Out-String -Depth (not available in PS < 6.2) for items with no recognized property.
+        # SmallInput.TwoShells.Tests.ps1 has the items with no recognized property.
         $item = [PSCustomObject]@{ MatchedIssueId = '' }
         $result = Get-RemediationAction -InputObject @($item) -LogPath "$TestDrive\ra.log"
         # No matching rule for empty LookupId → allSuggestedActions stays empty

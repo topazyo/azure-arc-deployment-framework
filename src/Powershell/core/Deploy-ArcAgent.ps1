@@ -117,6 +117,8 @@ function Deploy-ArcAgent {
 
             throw "WorkspaceId is required for AMA deployment"
         }
+        # A caller that silences errors goes on after the throw. The end block returns the failed result.
+        if ($DeployAMA -and -not $workspaceIdToUse) { return }
 
         # Assigned only by the backup step; the module runs under StrictMode, so the
         # failure path must find it defined even when it fails earlier (AR-07).
