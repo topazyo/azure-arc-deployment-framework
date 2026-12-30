@@ -191,7 +191,9 @@ Describe 'ConvertTo-AIFeatures.ps1 Coverage' {
         if (Get-Command ConvertTo-AIFeatures -ErrorAction SilentlyContinue) {
             $result = ConvertTo-AIFeatures -InputData $inputData `
                 -LogPath "$TestDrive\conv.log"
-            $result | Should -Not -BeNullOrEmpty
+            # One feature set without features: the default features read none of these properties.
+            @($result).Count | Should -Be 1
+            @(@($result)[0].PSObject.Properties).Count | Should -Be 0
         } else {
             Set-ItResult -Skipped -Because 'ConvertTo-AIFeatures function not defined (script-style file)'
         }
@@ -925,7 +927,9 @@ Describe 'ConvertTo-AIFeatures.ps1 additional branches' {
     It 'converts PSCustomObject input using property names' {
         $input = [PSCustomObject]@{ cpu_usage = 0.8; memory_usage = 0.6; network_latency = 120.0 }
         $result = ConvertTo-AIFeatures -InputData $input -LogPath "$TestDrive\cf.log"
-        $result | Should -Not -BeNullOrEmpty
+        # One feature set without features: the default features read none of these properties.
+        @($result).Count | Should -Be 1
+        @(@($result)[0].PSObject.Properties).Count | Should -Be 0
     }
 
     It 'uses FeatureDefinition hashtable with numericalProperties' {
@@ -1051,7 +1055,8 @@ Describe 'ConvertTo-AIFeatures.ps1 targeted branch coverage' {
     It 'returns empty feature sets for items missing all known default properties' {
         $items = @([PSCustomObject]@{ UnknownProp = 'value' })
         $result = ConvertTo-AIFeatures -InputData $items -LogPath "$TestDrive\cf.log"
-        $result | Should -Not -BeNullOrEmpty
+        @($result).Count | Should -Be 1
+        @(@($result)[0].PSObject.Properties).Count | Should -Be 0
     }
 
     It 'processes multiple input items producing one feature set each' {
