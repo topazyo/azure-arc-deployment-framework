@@ -83,7 +83,7 @@ function global:Test-NetConnection {
     [CmdletBinding()] param([string]$ComputerName, [int]$Port)
     # The cmdlet pings only when the TCP connection fails.
     $failed = $global:Stub.TcpFail -contains '*' -or $global:Stub.TcpFail -contains $ComputerName
-    [pscustomobject]@{ TcpTestSucceeded = -not $failed; PingReplyDetails = $(if ($failed) { [pscustomobject]@{ RoundtripTime = 7 } }) }
+    [pscustomobject]@{ TcpTestSucceeded = -not $failed; PingReplyDetails = $(if ($failed) { [pscustomobject]@{ Status = [System.Net.NetworkInformation.IPStatus]::Success; RoundtripTime = 7 } }) }
 }
 function global:Invoke-Command {
     [CmdletBinding()] param([string]$ComputerName, [scriptblock]$ScriptBlock, [object[]]$ArgumentList)
@@ -337,7 +337,7 @@ foreach ($folder in 'utils', 'core', 'AI') {
     }
 
     It 'C2 Test-Connectivity keeps the message of a TLS failure in <Edition>' -ForEach $shellCases {
-        Get-Text $Edition $Major 'C2' | Should -BeExactly 'Success;ping=12,10.0.0.1,String;TCP=True,,;SSL=False,,handshake refused'
+        Get-Text $Edition $Major 'C2' | Should -BeExactly 'Failed;ping=12,10.0.0.1,String;TCP=True,,;SSL=False,,handshake refused'
     }
 
     It 'C3 Test-Connectivity reports a failed endpoint with its ping time in <Edition>' -ForEach $shellCases {
@@ -368,9 +368,8 @@ foreach ($folder in 'utils', 'core', 'AI') {
         Get-Text $Edition $Major 'N5' | Should -BeExactly "Error;Testing connection to computer 'SRV1' failed: TimedOut;ping=;rtt=;"
     }
 
-    # The status rule is older than this file: only TCP decides it.
-    It 'N6 Test-ArcConnectivity succeeds when only the TLS tests fail in <Edition>' -ForEach $shellCases {
-        Get-Text $Edition $Major 'N6' | Should -BeExactly 'Success;;ssl=False;0'
+    It 'N6 Test-ArcConnectivity fails when only the TLS tests fail in <Edition>' -ForEach $shellCases {
+        Get-Text $Edition $Major 'N6' | Should -BeExactly 'Failed;;ssl=False;1'
     }
 
     It 'P1 Test-NetworkPaths reads a result without a ping reply in <Edition>' -ForEach $shellCases {

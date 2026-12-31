@@ -202,7 +202,7 @@ function Find-ArcAgentIssues {
 
     # Start-ArcDiagnostics' shape: ArcStatus.ServiceStatus (himds; $null when the service is
     # absent) and Connectivity.Arc (Test-ArcConnectivity: Success, Error and Endpoints, name ->
-    # @{ Url; TCP = @{ Success; Error }; DNS = @{ Success; Error } }). A section its collector could
+    # @{ Url; TCP, SSL and DNS = @{ Success; Error } }). A section its collector could
     # not fill (@{ Status; Message }) is reported as a Diagnostics issue, never as healthy.
     $issues = @()
     $arcStatus = Get-TroubleshootingValue $Diagnostics 'ArcStatus'
@@ -218,6 +218,7 @@ function Find-ArcAgentIssues {
     }
 
     # Check Connectivity: an endpoint counts as unreachable only when its TCP test reports failure.
+    # When TCP works and the TLS test reports failure, the issue names TLS.
     $arcConnectivity = Get-TroubleshootingValue (Get-TroubleshootingValue $Diagnostics 'Connectivity') 'Arc'
     $endpointIssues = 0
     $endpoints = Get-TroubleshootingValue $arcConnectivity 'Endpoints'
@@ -236,6 +237,16 @@ function Find-ArcAgentIssues {
                     Severity = "Critical"
                     Description = "Cannot reach $name ($(Get-TroubleshootingValue $endpoint 'Url'))"
                     Details = $errorText
+                }
+                $endpointIssues++
+            }
+            elseif ($false -eq (Get-TroubleshootingValue (Get-TroubleshootingValue $endpoint 'SSL') 'Success')) {
+                $issues += @{
+                    Type = "Connectivity"
+                    Component = "ArcAgent"
+                    Severity = "Critical"
+                    Description = "TLS connection failed to $name ($(Get-TroubleshootingValue $endpoint 'Url'))"
+                    Details = Get-TroubleshootingValue (Get-TroubleshootingValue $endpoint 'SSL') 'Error'
                 }
                 $endpointIssues++
             }

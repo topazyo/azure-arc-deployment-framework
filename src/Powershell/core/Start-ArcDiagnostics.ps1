@@ -295,9 +295,22 @@ function Get-DataCollectionStatus {
             | summarize LastHeartbeat = max(TimeGenerated)
 "@
         $result = Invoke-AzOperationalInsightsQuery -WorkspaceId $WorkspaceId -Query $query
+        $lastHeartbeat = $result.Results.LastHeartbeat
+
+        # Log Analytics stores UTC, so a time without a zone is UTC. A value that cannot be read stays at
+        # MinValue and is Inactive.
+        $heartbeatUtc = [datetime]::MinValue
+        if ($lastHeartbeat -is [datetime]) {
+            $heartbeatUtc = if ($lastHeartbeat.Kind -eq 'Unspecified') { [datetime]::SpecifyKind($lastHeartbeat, 'Utc') } else { $lastHeartbeat.ToUniversalTime() }
+        }
+        else {
+            $styles = [System.Globalization.DateTimeStyles]'AssumeUniversal, AdjustToUniversal'
+            $null = [datetime]::TryParse("$lastHeartbeat", [cultureinfo]::InvariantCulture, $styles, [ref]$heartbeatUtc)
+        }
+
         return @{
-            LastHeartbeat = $result.Results.LastHeartbeat
-            Status = if ($result.Results.LastHeartbeat -gt (Get-Date).AddMinutes(-10)) { "Active" } else { "Inactive" }
+            LastHeartbeat = $lastHeartbeat
+            Status = if ($heartbeatUtc -gt [datetime]::UtcNow.AddMinutes(-10)) { "Active" } else { "Inactive" }
         }
     }
     catch {
@@ -339,7 +352,7 @@ function Test-NetworkPaths {
             Target = $endpoint.Host
             Port = $endpoint.Port
             Success = $test.TcpTestSucceeded
-            LatencyMS = if ($null -ne $test.PingReplyDetails) { $test.PingReplyDetails.RoundtripTime } else { $null }
+            LatencyMS = if ($null -ne $test.PingReplyDetails -and "$($test.PingReplyDetails.Status)" -eq 'Success') { $test.PingReplyDetails.RoundtripTime } else { $null }
             Error = if (-not $test.TcpTestSucceeded) { $test.TcpTestSucceeded } else { $null }
         }
     }

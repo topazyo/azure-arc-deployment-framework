@@ -105,7 +105,7 @@ Describe 'Test-ArcConnectivity.ps1 Coverage' {
             @{
                 Result = [PSCustomObject]@{
                     TcpTestSucceeded = $false
-                    PingReplyDetails = [PSCustomObject]@{ RoundtripTime = $null }
+                    PingReplyDetails = [PSCustomObject]@{ Status = [System.Net.NetworkInformation.IPStatus]::Success; RoundtripTime = $null }
                 }
                 LastError = 'blocked by firewall'
             }
@@ -128,7 +128,7 @@ Describe 'Test-ArcConnectivity.ps1 Coverage' {
             @{
                 Result = [PSCustomObject]@{
                     TcpTestSucceeded = $true
-                    PingReplyDetails = [PSCustomObject]@{ RoundtripTime = 20 }
+                    PingReplyDetails = [PSCustomObject]@{ Status = [System.Net.NetworkInformation.IPStatus]::Success; RoundtripTime = 20 }
                 }
                 LastError = $null
             }
@@ -141,7 +141,7 @@ Describe 'Test-ArcConnectivity.ps1 Coverage' {
         Mock Stop-Transcript {}
 
         $result = Test-ArcConnectivity -ServerName 'TEST-SRV' -Detailed -LogPath 'C:\Temp'
-        $result.Status | Should -Be 'Success'
+        $result.Status | Should -Be 'Failed'
         $result.NetworkDetails.IPConfiguration | Should -Not -BeNullOrEmpty
         $result.NetworkDetails.FirewallRules | Should -Not -BeNullOrEmpty
         $result.NetworkDetails.RouteTable | Should -Not -BeNullOrEmpty

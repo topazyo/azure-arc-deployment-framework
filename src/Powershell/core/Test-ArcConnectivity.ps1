@@ -157,7 +157,7 @@ function Test-ArcConnectivity {
                     DNS = $dnsStatus
                     TCP = @{
                         Success = $tcpTest.Result.TcpTestSucceeded
-                        ResponseTime = if ($null -ne $tcpTest.Result.PingReplyDetails) { $tcpTest.Result.PingReplyDetails.RoundtripTime } else { $null }
+                        ResponseTime = if ($null -ne $tcpTest.Result.PingReplyDetails -and "$($tcpTest.Result.PingReplyDetails.Status)" -eq 'Success') { $tcpTest.Result.PingReplyDetails.RoundtripTime } else { $null }
                         Error = if (-not $tcpTest.Result.TcpTestSucceeded) { $tcpTest.LastError } else { $null }
                     }
                     SSL = $sslTest
@@ -175,12 +175,12 @@ function Test-ArcConnectivity {
                 }
             }
 
-            # Determine overall success
+            # Determine overall success. Every endpoint above is on port 443, so it passes only when TCP and TLS both work.
             $requiredEndpoints = $connectivityResults.Endpoints.GetEnumerator() |
                 Where-Object { $_.Value.Required }
 
             $failedRequired = @($requiredEndpoints |
-                Where-Object { -not $_.Value.TCP.Success })
+                Where-Object { -not ($_.Value.TCP.Success -and $_.Value.SSL.Success) })
 
             $connectivityResults.Success = $failedRequired.Count -eq 0
             $connectivityResults.Status = if ($connectivityResults.Success) { "Success" } else { "Failed" }
