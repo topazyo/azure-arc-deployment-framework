@@ -129,10 +129,11 @@ function Test-Connectivity {
             }
 
             # Calculate overall status. TLS counts on port 443 only: an endpoint on another port need not offer it.
+            # The number is on the left, so that a port given as text is compared as a number too.
             $requiredEndpoints = $results.EndPoints.Values | Where-Object { $_.Required }
             $failedRequired = $requiredEndpoints | Where-Object {
                 $passed = @($_.TestResults | Where-Object { $_.Success } | ForEach-Object { $_.Type })
-                $passed -notcontains 'TCP' -or ($Endpoints[$_.Name].Port -eq 443 -and $passed -notcontains 'SSL')
+                $passed -notcontains 'TCP' -or (443 -eq $Endpoints[$_.Name].Port -and $passed -notcontains 'SSL')
             }
 
             $results.OverallStatus = if ($failedRequired) {

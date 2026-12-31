@@ -6,7 +6,7 @@
 # runs in Windows PowerShell 5.1 and in PowerShell 7, in a child process with the
 # module imported. Network and Azure commands are stubs in the child.
 #
-# The heartbeat rows run twice. On a GitHub Actions runner the time zone is UTC+2
+# The rows for the forms of a heartbeat run twice. On a GitHub Actions runner the time zone is UTC+2
 # in the first run and UTC-7 in the second. No other machine's time zone is
 # changed: there both runs use the local one.
 
@@ -22,6 +22,7 @@ BeforeDiscovery {
         @{ Name = 'T3'; Expected = 'Success'; Case = 'TLS fails on no endpoint' }
         @{ Name = 'T4'; Expected = 'Success'; Case = 'a required endpoint on port 8080 has no TLS' }
         @{ Name = 'T5'; Expected = 'Failed'; Case = 'a required endpoint on port 8080 refuses TCP' }
+        @{ Name = 'T6'; Expected = 'Failed'; Case = 'TLS fails on a required endpoint whose port is the text " 443"' }
     )
     $pingCases = Join-ShellCase @(foreach ($command in 'Test-Connectivity', 'Test-ArcConnectivity', 'Test-NetworkPaths') {
             @{ Command = $command; Reply = 'Success'; Sent = 7; Time = '7' }
@@ -110,6 +111,7 @@ $endpoints = @{
     required = @{ Host = 'required.test'; Port = 443; Required = $true }
     optional = @{ Host = 'optional.test'; Port = 443; Required = $false }
     plain = @{ Host = 'plain.test'; Port = 8080; Required = $true }
+    text = @{ Host = 'text.test'; Port = ' 443'; Required = $true }
 }
 function Get-Connectivity { Test-Connectivity -ServerName 'SRV1' -Endpoints $endpoints -WarningAction SilentlyContinue }
 Reset-Stub; $global:Stub.SslFail = 'required.test'; Get-Case 'T1' { (Get-Connectivity).OverallStatus }
@@ -117,6 +119,7 @@ Reset-Stub; $global:Stub.SslFail = 'optional.test'; Get-Case 'T2' { (Get-Connect
 Reset-Stub; Get-Case 'T3' { (Get-Connectivity).OverallStatus }
 Reset-Stub; $global:Stub.SslFail = 'plain.test'; Get-Case 'T4' { (Get-Connectivity).OverallStatus }
 Reset-Stub; $global:Stub.TcpFail = 'plain.test'; Get-Case 'T5' { (Get-Connectivity).OverallStatus }
+Reset-Stub; $global:Stub.SslFail = 'text.test'; Get-Case 'T6' { (Get-Connectivity).OverallStatus }
 
 # A: Test-ArcConnectivity. I: the issues that the troubleshooter makes of its result.
 function Get-Arc { & $module { Test-ArcConnectivity -ServerName 'SRV1' } }
