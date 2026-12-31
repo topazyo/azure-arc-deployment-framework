@@ -184,7 +184,7 @@ Describe 'Test-Connectivity.ps1 Coverage' {
         Mock Test-Connection { [PSCustomObject]@{ ResponseTime = 4; Address = '1.2.3.4' } }
         Mock New-RetryBlock {
             [PSCustomObject]@{
-                Result = [PSCustomObject]@{ TcpTestSucceeded = $true; PingReplyDetails = [PSCustomObject]@{ RoundtripTime = 8 } }
+                Result = [PSCustomObject]@{ TcpTestSucceeded = $true; PingReplyDetails = [PSCustomObject]@{ Status = [System.Net.NetworkInformation.IPStatus]::Success; RoundtripTime = 8 } }
                 LastError = $null
             }
         }

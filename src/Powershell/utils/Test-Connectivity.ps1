@@ -5,7 +5,8 @@ Tests server reachability and required endpoint connectivity.
 .DESCRIPTION
 Checks whether the target server is reachable, tests connectivity to the configured
 Arc and monitoring endpoints, optionally gathers detailed network data, and
-returns an overall connectivity result.
+returns an overall connectivity result. The result is Failed when a required endpoint
+fails its TCP test or, on port 443, its TLS test.
 
 .PARAMETER ServerName
 Target server to test.
@@ -108,7 +109,7 @@ function Test-Connectivity {
                 $testResult.TestResults += @{
                     Type = 'TCP'
                     Success = $tcpTest.Result.TcpTestSucceeded
-                    ResponseTime = if ($null -ne $tcpTest.Result.PingReplyDetails) { $tcpTest.Result.PingReplyDetails.RoundtripTime } else { $null }
+                    ResponseTime = if ($null -ne $tcpTest.Result.PingReplyDetails -and "$($tcpTest.Result.PingReplyDetails.Status)" -eq 'Success') { $tcpTest.Result.PingReplyDetails.RoundtripTime } else { $null }
                     Error = $tcpTest.LastError
                 }
 
@@ -127,10 +128,13 @@ function Test-Connectivity {
                 $results.EndPoints[$endpoint.Key] = $testResult
             }
 
-            # Calculate overall status
+            # Calculate overall status. TLS counts on port 443 only: an endpoint on another port need not offer it.
+            # The number is on the left, so that a port given as text is compared as a number too.
             $requiredEndpoints = $results.EndPoints.Values | Where-Object { $_.Required }
-            $failedRequired = $requiredEndpoints |
-                Where-Object { -not ($_.TestResults | Where-Object { $_.Type -eq 'TCP' -and $_.Success }) }
+            $failedRequired = $requiredEndpoints | Where-Object {
+                $passed = @($_.TestResults | Where-Object { $_.Success } | ForEach-Object { $_.Type })
+                $passed -notcontains 'TCP' -or (443 -eq $Endpoints[$_.Name].Port -and $passed -notcontains 'SSL')
+            }
 
             $results.OverallStatus = if ($failedRequired) {
                 'Failed'
