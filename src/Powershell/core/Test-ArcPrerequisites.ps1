@@ -122,16 +122,6 @@ function Test-ArcPrerequisites {
                     Endpoint = "login.microsoftonline.com"
                     Service = "Authentication"
                     Required = $true
-                },
-                @{
-                    Endpoint = "ods.opinsights.azure.com"
-                    Service = "AMA"
-                    Required = $true
-                },
-                @{
-                    Endpoint = "oms.opinsights.azure.com"
-                    Service = "LogAnalytics"
-                    Required = $true
                 }
             )
 

@@ -12,12 +12,25 @@
 
 ### Network Requirements
 - Outbound connectivity to Azure services
-- Required endpoints:
-  - *.management.azure.com
-  - *.login.microsoftonline.com
-  - *.servicebus.windows.net
-  - *.ods.opinsights.azure.com
-  - *.oms.opinsights.azure.com
+- Endpoints for the Azure Connected Machine agent (Azure public cloud):
+  - `login.microsoftonline.com`
+  - `*.login.microsoft.com`
+  - `pas.windows.net`
+  - `*.his.arc.azure.com`
+  - `*.guestconfiguration.azure.com`
+  - `guestnotificationservice.azure.com`
+  - `*.guestnotificationservice.azure.com`
+  - `*.servicebus.windows.net`
+  - `management.azure.com`, to connect or disconnect a server
+  - `download.microsoft.com`, to install the agent on Windows and for its automatic updates
+- Endpoints for the Azure Monitor Agent:
+  - `global.handler.control.monitor.azure.com`
+  - `<region>.handler.control.monitor.azure.com`
+  - `global.prod.microsoftmetrics.com`
+  - `*.ods.opinsights.azure.com`, or only `<workspace-id>.ods.opinsights.azure.com`
+  - `<data-collection-endpoint>.<region>.ingest.monitor.azure.com`, if you use a data collection endpoint
+  - `management.azure.com` and `<region>.monitoring.azure.com`, only for custom metrics
+- Some features need more endpoints. Microsoft keeps the full lists: [Arc network requirements](https://learn.microsoft.com/azure/azure-arc/servers/network-requirements) and [Azure Monitor Agent network configuration](https://learn.microsoft.com/azure/azure-monitor/agents/azure-monitor-agent-network-configuration).
 
 ### Azure Requirements
 - Azure subscription

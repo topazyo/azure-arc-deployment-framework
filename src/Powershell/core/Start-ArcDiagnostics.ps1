@@ -187,7 +187,7 @@ function Start-ArcDiagnostics {
                 Arc = Invoke-DiagnosticCollector -Name 'Connectivity.Arc' -Collector { Test-ArcConnectivity -ServerName $ServerName }
                 AMA = $(if ($WorkspaceId) { Invoke-DiagnosticCollector -Name 'Connectivity.AMA' -Collector { Test-AMAConnectivity -ServerName $ServerName } })
                 Proxy = Invoke-DiagnosticCollector -Name 'Connectivity.Proxy' -Collector { Get-ProxyConfiguration -ServerName $ServerName }
-                NetworkPaths = Invoke-DiagnosticCollector -Name 'Connectivity.NetworkPaths' -Collector { Test-NetworkPaths -ServerName $ServerName }
+                NetworkPaths = Invoke-DiagnosticCollector -Name 'Connectivity.NetworkPaths' -Collector { Test-NetworkPaths -ServerName $ServerName -WorkspaceId $WorkspaceId }
             }
             Write-Progress -Activity "Arc Diagnostics" -Status "Testing Connectivity" -PercentComplete 70
 
@@ -320,7 +320,10 @@ function Get-DataCollectionStatus {
 }
 
 function Test-NetworkPaths {
-    param ([string]$ServerName)
+    param (
+        [string]$ServerName,
+        [string]$WorkspaceId
+    )
 
     $endpoints = @(
         @{
@@ -332,18 +335,27 @@ function Test-NetworkPaths {
             Name = "Arc Authentication"
             Host = "login.microsoftonline.com"
             Port = 443
-        },
-        @{
-            Name = "AMA Log Analytics"
-            Host = "ods.opinsights.azure.com"
-            Port = 443
-        },
-        @{
-            Name = "AMA Workspace"
-            Host = "oms.opinsights.azure.com"
-            Port = 443
         }
     )
+
+    # The Log Analytics host name starts with the workspace ID. Without an ID the host was not tested, so
+    # Success is null. A malformed ID fails, and nothing is sent.
+    $untested = $null
+    $workspace = if ($WorkspaceId) { Get-WorkspaceEndpoint -WorkspaceId $WorkspaceId } else { $null }
+    if ($workspace -and -not $workspace.Error) {
+        $endpoints += @{ Name = "AMA Log Analytics"; Host = $workspace.Host; Port = 443 }
+    }
+    else {
+        $untested = @{
+            Endpoint = "AMA Log Analytics"
+            Target = $null
+            Port = 443
+            Success = if ($workspace) { $false } else { $null }
+            LatencyMS = $null
+            Error = if ($workspace) { $workspace.Error } else { $null }
+            NotTested = if ($workspace) { $null } else { 'Log Analytics was not tested: its host name starts with the workspace ID, and no -WorkspaceId was given.' }
+        }
+    }
 
     $results = foreach ($endpoint in $endpoints) {
         $test = Test-NetConnection -ComputerName $endpoint.Host -Port $endpoint.Port -WarningAction SilentlyContinue
@@ -354,8 +366,10 @@ function Test-NetworkPaths {
             Success = $test.TcpTestSucceeded
             LatencyMS = if ($null -ne $test.PingReplyDetails -and "$($test.PingReplyDetails.Status)" -eq 'Success') { $test.PingReplyDetails.RoundtripTime } else { $null }
             Error = if (-not $test.TcpTestSucceeded) { $test.TcpTestSucceeded } else { $null }
+            NotTested = $null
         }
     }
 
+    if ($untested) { $results = @($results) + $untested }
     return $results
 }

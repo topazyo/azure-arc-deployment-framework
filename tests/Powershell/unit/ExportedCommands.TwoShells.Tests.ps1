@@ -181,9 +181,9 @@ Reset-Stub; $global:Stub.TcpFail = 'login.microsoftonline.com'; Get-Case 'N2' { 
 Reset-Stub; $global:Stub.TcpFail = '*'; $global:Stub.DnsFail = $true; $global:Stub.Tls12 = $null; Get-Case 'N3' { Get-ArcConnectivity }
 Reset-Stub; $global:Stub.TcpFail = 'login.microsoftonline.com'; $global:Stub.SslFail = 'management.azure.com'; $global:Stub.Tls12 = $false; $global:Stub.ProxyEnabled = 1; Get-Case 'N4' { Get-ArcConnectivity }
 Reset-Stub; $global:Stub.Ping = 'TimedOut'; Get-Case 'N5' { Get-ArcConnectivity }
-Reset-Stub; $global:Stub.SslFail = @('login.microsoftonline.com', 'management.azure.com', 'servicebus.windows.net')
+Reset-Stub; $global:Stub.SslFail = @('login.microsoftonline.com', 'management.azure.com', 'guestnotificationservice.azure.com', 'gbl.his.arc.azure.com', 'agentserviceapi.guestconfiguration.azure.com')
 Get-Case 'N6' { $r = & $module { Test-ArcConnectivity -ServerName 'SRV1' }; "$($r.Status);$(Get-Error $r);ssl=$(@($r.Endpoints.Values | ForEach-Object { "$($_.SSL.Success)" } | Sort-Object -Unique) -join ',');$(@($r.Recommendations | Where-Object { $_ }).Count)" }
-Reset-Stub; $global:Stub.TcpFail = 'ods.opinsights.azure.com'
+Reset-Stub; $global:Stub.TcpFail = 'login.microsoftonline.com'
 Get-Case 'P1' { @(& $module { Test-NetworkPaths -ServerName 'SRV1' } | ForEach-Object { "$($_.Success),$($_.LatencyMS)" }) -join ';' }
 
 # G: Get-SystemState.
@@ -357,7 +357,7 @@ foreach ($folder in 'utils', 'core', 'AI') {
     }
 
     It 'N3 Test-ArcConnectivity recommends when all endpoints and the proxy and TLS reads fail in <Edition>' -ForEach $shellCases {
-        Get-Text $Edition $Major 'N3' | Should -BeExactly 'Failed;;ping=12,10.0.0.1,String;rtt=7;DNS Resolution:3|TCP Connectivity:3'
+        Get-Text $Edition $Major 'N3' | Should -BeExactly 'Failed;;ping=12,10.0.0.1,String;rtt=7;DNS Resolution:5|TCP Connectivity:5'
     }
 
     It 'N4 Test-ArcConnectivity recommends for one TLS failure, the proxy and TLS 1.2 in <Edition>' -ForEach $shellCases {
@@ -373,7 +373,7 @@ foreach ($folder in 'utils', 'core', 'AI') {
     }
 
     It 'P1 Test-NetworkPaths reads a result without a ping reply in <Edition>' -ForEach $shellCases {
-        Get-Text $Edition $Major 'P1' | Should -BeExactly 'True,;True,;False,7;True,'
+        Get-Text $Edition $Major 'P1' | Should -BeExactly 'True,;False,7;,'
     }
 
     It 'G1 Get-SystemState fills every section in <Edition>' -ForEach $shellCases {

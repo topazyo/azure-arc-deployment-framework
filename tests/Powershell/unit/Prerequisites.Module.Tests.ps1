@@ -200,12 +200,12 @@ Describe 'Test-ArcPrerequisites in module mode' {
 
         $result.Success | Should -BeTrue
         $result.PSObject.Properties.Name | Should -Not -Contain 'Error'
-        @($result.Checks).Count | Should -Be 8
+        @($result.Checks).Count | Should -Be 6
         @($result.Checks | Where-Object { $_.Status -ne $true }).Count | Should -Be 0
         Should -Invoke Invoke-Command -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter $script:TlsCall
-        Should -Invoke Test-NetConnection -ModuleName $script:ModuleName -Times 4 -Exactly
+        Should -Invoke Test-NetConnection -ModuleName $script:ModuleName -Times 2 -Exactly
         Should -Invoke Test-NetConnection -ModuleName $script:ModuleName -Times 0 -Exactly -ParameterFilter {
-            $ComputerName -like '*-*-*-*-*.ods.opinsights.azure.com'
+            $ComputerName -like '*.opinsights.azure.com'
         }
     }
 
@@ -214,7 +214,7 @@ Describe 'Test-ArcPrerequisites in module mode' {
 
         $result.Success | Should -BeTrue
         $result.PSObject.Properties.Name | Should -Not -Contain 'Error'
-        @($result.Checks).Count | Should -Be 9
+        @($result.Checks).Count | Should -Be 7
         @($result.Checks | Where-Object { $_.Status -ne $true }).Count | Should -Be 0
         $la = @($result.Checks | Where-Object { $_.Component -eq 'LogAnalytics' })
         $la.Count | Should -Be 1
@@ -236,7 +236,7 @@ Describe 'Test-ArcPrerequisites in module mode' {
         $tls.Count | Should -Be 1
         $tls[0].Status | Should -BeFalse
         $tls[0].Details | Should -Match 'SchUseStrongCrypto: 0 \(DWord\), expected the DWORD 1'
-        @($result.Checks).Count | Should -Be 8
+        @($result.Checks).Count | Should -Be 6
         $result.Error | Should -BeExactly 'Required prerequisite checks failed: TLS'
         Should -Invoke Invoke-Command -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter $script:TlsCall
     }
@@ -261,7 +261,7 @@ Describe 'Test-ArcPrerequisites in module mode' {
         $result.Success | Should -BeFalse
         $result.Error | Should -BeExactly 'Required prerequisite checks failed: LogAnalytics'
         Should -Invoke Test-NetConnection -ModuleName $script:ModuleName -Times 0 -Exactly -ParameterFilter {
-            $ComputerName -like '*.ods.opinsights.azure.com' -and $ComputerName -ne 'ods.opinsights.azure.com'
+            $ComputerName -like '*.opinsights.azure.com'
         }
     }
 
@@ -406,7 +406,7 @@ Describe 'Test-ArcPrerequisites ignores the removed ARC_PREREQ_* test hooks (AR-
 
         $result = Test-ArcPrerequisites -ServerName $script:Server
 
-        @($result.Checks).Count | Should -Be 8
+        @($result.Checks).Count | Should -Be 6
         $result.Success | Should -BeFalse
         $result.Error | Should -BeExactly 'Required prerequisite checks failed: OperatingSystem, DiskSpace'
         Should -Invoke Get-WmiObject -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter { $Class -eq 'Win32_OperatingSystem' }
@@ -427,7 +427,7 @@ Describe 'Test-ArcPrerequisites ignores the removed ARC_PREREQ_* test hooks (AR-
             $env:TEMP = $savedTemp
         }
 
-        @($result.Checks).Count | Should -Be 8
+        @($result.Checks).Count | Should -Be 6
         Test-Path -LiteralPath (Join-Path $dumpDir 'arc_prereq_checks.json') | Should -BeFalse
         Should -Invoke Get-WmiObject -ModuleName $script:ModuleName -Times 2 -Exactly
     }
