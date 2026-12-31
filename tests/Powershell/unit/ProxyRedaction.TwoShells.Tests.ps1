@@ -108,6 +108,8 @@ Get-Case 'P4' {
     })
 }
 Get-Case 'P6' { Reset-Stub; Get-Verdict @(foreach ($u in $urls) { $global:Stub.Registry.AutoConfigURL = $u.In; @{ Got = (& $module { Get-NetworkConfiguration -ServerName 'S' }).ProxySettings.WinINet.AutoConfigURL; Want = $u.Out } }) }
+# Without the atomic group in the pattern this takes more than 5 seconds; with it, some milliseconds.
+Get-Case 'P7' { $watch = [System.Diagnostics.Stopwatch]::StartNew(); $long = ' ' * 32000 + 'http://proxy.test:8080'; $got = & $module { param($v) ConvertTo-RedactedArcConfig -InputObject $v } $long; "same=$($got -ceq $long);slow=$($watch.Elapsed.TotalSeconds -gt 3)" }
 Get-Case 'P5' { Reset-Stub; $r = & $module { Get-ProxyConfiguration -ServerName 'S' }; "env=$($null -eq $r.EnvironmentProxy)" }
 
 $proxy = 'http://fakeuser:fakeone@faketwo@proxy.test:8080'
@@ -194,6 +196,10 @@ Get-Case 'D1' {
 
     It 'P6 AutoConfigURL keeps only scheme, host and port in <Edition>' -ForEach $shellCases {
         Get-Text $Edition $Major 'P6' | Should -BeExactly 'checked=72 wrong=0'
+    }
+
+    It 'P7 a long run of spaces before a URL does not stall the redaction in <Edition>' -ForEach $shellCases {
+        Get-Text $Edition $Major 'P7' | Should -BeExactly 'same=True;slow=False'
     }
 
     It 'P5 an HTTP_PROXY that is not set stays null in <Edition>' -ForEach $shellCases {

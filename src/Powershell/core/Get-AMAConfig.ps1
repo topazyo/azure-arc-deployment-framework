@@ -9,6 +9,7 @@ and log-collection details for a target server. Unless -IncludeSecrets is
 passed, every value whose name matches ConvertTo-RedactedArcConfig's
 secret-name pattern is replaced with '*** REDACTED ***' at any depth in the
 returned settings, agent and monitoring files, the DCR data sources included.
+URLs and proxy values in them are redacted by that function too.
 
 .PARAMETER ServerName
 Target server to inspect.

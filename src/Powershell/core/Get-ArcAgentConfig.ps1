@@ -16,7 +16,8 @@ Controls whether the result includes basic, detailed, or full supporting data.
 .PARAMETER IncludeSecrets
 Returns the raw configuration file text in ConfigFiles and parsed values
 without redaction. Without it, ConfigFiles holds only each file's path and
-text length, and parsed values whose names look secret-bearing are redacted.
+text length, and parsed values whose names look secret-bearing, URLs and proxy
+values are redacted (ConvertTo-RedactedArcConfig).
 The proxy values in NetworkConfig (DetailLevel Full) are redacted either way.
 No in-module caller passes it; never log its output.
 
@@ -254,8 +255,8 @@ Walks the objects and arrays that ConvertFrom-Json returns, at any depth. A
 property whose name matches the secret-name pattern has its whole value,
 including any subtree, replaced with '*** REDACTED ***'. Dictionaries
 (ConvertFrom-Json -AsHashtable) are not supported. In a string that holds '://', and
-in any string under a name that contains 'proxy', the text before the last '@' is
-replaced (Get-ProxyCredentialPattern). Any other secret stored under a name the
+in any string under a name that contains 'proxy', the text between the scheme, if
+there is one, and the last '@' is replaced (Get-ProxyCredentialPattern). Any other secret stored under a name the
 pattern does not match is not redacted.
 
 .PARAMETER InputObject
@@ -315,12 +316,13 @@ host and port stay readable. Not for a list of proxies: it would hide only the t
 before the last '@' and leave the entries after it.
 #>
 function Get-ProxyCredentialPattern {
-    '(?s)^(\s*(?:[A-Za-z][A-Za-z0-9+.-]*://)?).*@'
+    # (?>...) does not try shorter runs of leading spaces: that would be slow on a long run.
+    '(?s)^((?>\s*)(?:[A-Za-z][A-Za-z0-9+.-]*://)?).*@'
 }
 
 <#
 .SYNOPSIS
-Reads a server's proxy settings, without the user names and passwords in them.
+Reads a server's proxy settings and redacts the proxy values on the target.
 
 .DESCRIPTION
 Returns WinHTTP (the netsh lines), WinINet (ProxyServer, ProxyOverride, ProxyEnable

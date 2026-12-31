@@ -23,7 +23,7 @@ function Get-ProxyConfiguration {
     param ([string]$ServerName)
 
     try {
-        # Without the user names and passwords; core\Get-ArcAgentConfig.ps1 defines it.
+        # Redacts on the target; defined in core\Get-ArcAgentConfig.ps1.
         $proxyConfig = Get-RemoteProxySetting -ServerName $ServerName
 
         return @{
