@@ -1093,7 +1093,7 @@ Describe 'Get-ArcAgentConfig.ps1 Coverage' {
     }
 
     It 'Get-NetworkConfiguration executes local scriptblock and returns firewall connectivity and proxy data' {
-        Mock Invoke-Command { & $ScriptBlock }
+        Mock Invoke-Command { & $ScriptBlock @ArgumentList }
         Mock Get-ItemProperty { [PSCustomObject]@{ ProxyEnable = 1; ProxyServer = 'proxy:8080' } }
         Mock Get-NetIPConfiguration {
             @([PSCustomObject]@{ InterfaceAlias='Ethernet0'; IPv4Address='10.0.0.4'; IPv4DefaultGateway='10.0.0.1'; DNSServer=@('8.8.8.8') })

@@ -16,7 +16,9 @@ Controls whether the result includes basic, detailed, or full supporting data.
 .PARAMETER IncludeSecrets
 Returns the raw configuration file text in ConfigFiles and parsed values
 without redaction. Without it, ConfigFiles holds only each file's path and
-text length, and parsed values whose names look secret-bearing are redacted.
+text length, and parsed values whose names look secret-bearing, URLs and proxy
+values are redacted (ConvertTo-RedactedArcConfig).
+The proxy values in NetworkConfig (DetailLevel Full) are redacted either way.
 No in-module caller passes it; never log its output.
 
 .PARAMETER AsObject
@@ -252,30 +254,44 @@ Redacts secret-bearing values in a parsed agent configuration object.
 Walks the objects and arrays that ConvertFrom-Json returns, at any depth. A
 property whose name matches the secret-name pattern has its whole value,
 including any subtree, replaced with '*** REDACTED ***'. Dictionaries
-(ConvertFrom-Json -AsHashtable) are not supported. A secret stored under a name the
+(ConvertFrom-Json -AsHashtable) are not supported. In a string that holds '://', and
+in any string under a name that contains 'proxy', the text between the scheme, if
+there is one, and the last '@' is replaced (Get-ProxyCredentialPattern). Any other secret stored under a name the
 pattern does not match is not redacted.
 
 .PARAMETER InputObject
 Parsed configuration (ConvertFrom-Json output). Objects are changed in place.
+
+.PARAMETER UnderProxyName
+The value is under a name that contains 'proxy'. Set by the recursion.
 #>
 function ConvertTo-RedactedArcConfig {
     [CmdletBinding()]
     param (
         [Parameter()]
         [AllowNull()]
-        $InputObject
+        $InputObject,
+        [Parameter()]
+        [switch]$UnderProxyName
     )
 
     # No bare 'pass': it would match proxy 'bypass' lists.
     $secretNamePattern = 'key|secret|password|passphrase|pwd|credential|creds|token|bearer|authorization|assertion|connectionstring|certificate|signature|protectedsettings|sasuri|sasurl'
 
-    if ($null -eq $InputObject -or $InputObject -is [string] -or $InputObject -is [System.ValueType]) {
+    if ($null -eq $InputObject -or $InputObject -is [System.ValueType]) {
+        return $InputObject
+    }
+
+    if ($InputObject -is [string]) {
+        if ($UnderProxyName -or $InputObject.Contains('://')) {
+            return $InputObject -replace (Get-ProxyCredentialPattern), '$1<redacted>@'
+        }
         return $InputObject
     }
 
     if ($InputObject -is [System.Collections.IEnumerable]) {
         # The leading comma keeps a one-element or empty array an array.
-        return , @(foreach ($item in $InputObject) { ConvertTo-RedactedArcConfig -InputObject $item })
+        return , @(foreach ($item in $InputObject) { ConvertTo-RedactedArcConfig -InputObject $item -UnderProxyName:$UnderProxyName })
     }
 
     foreach ($property in @($InputObject.PSObject.Properties)) {
@@ -283,10 +299,71 @@ function ConvertTo-RedactedArcConfig {
             $property.Value = '*** REDACTED ***'
         }
         else {
-            $property.Value = ConvertTo-RedactedArcConfig -InputObject $property.Value
+            $property.Value = ConvertTo-RedactedArcConfig -InputObject $property.Value -UnderProxyName:($UnderProxyName -or $property.Name -match 'proxy')
         }
     }
     return $InputObject
+}
+
+<#
+.SYNOPSIS
+Returns the pattern that finds the user name and password in one proxy URL.
+
+.DESCRIPTION
+Replace a match with '$1<redacted>@'. It covers everything between the scheme, which
+is optional, and the last '@', because a password can hold any character. The scheme,
+host and port stay readable. Not for a list of proxies: it would hide only the text
+before the last '@' and leave the entries after it.
+#>
+function Get-ProxyCredentialPattern {
+    # (?>...) does not try shorter runs of leading spaces: that would be slow on a long run.
+    '(?s)^((?>\s*)(?:[A-Za-z][A-Za-z0-9+.-]*://)?).*@'
+}
+
+<#
+.SYNOPSIS
+Reads a server's proxy settings and redacts the proxy values on the target.
+
+.DESCRIPTION
+Returns WinHTTP (the netsh lines), WinINet (ProxyServer, ProxyOverride, ProxyEnable
+and AutoConfigURL, each only when the registry has it) and Environment (HTTP_PROXY).
+The redaction runs on the target, before the values are returned.
+
+.PARAMETER ServerName
+Target server to inspect.
+#>
+function Get-RemoteProxySetting {
+    [CmdletBinding()]
+    param ([string]$ServerName)
+
+    Invoke-Command -ComputerName $ServerName -ArgumentList (Get-ProxyCredentialPattern) -ScriptBlock {
+        param ([string]$UserInfoPattern)
+
+        $registry = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+        $settings = @{}
+        foreach ($name in 'ProxyServer', 'ProxyOverride', 'ProxyEnable', 'AutoConfigURL') {
+            $property = $registry.PSObject.Properties[$name]
+            if ($property) { $settings[$name] = $property.Value }
+        }
+        # ProxyServer and a netsh line can list several proxies. A ';' or a space can stand in a
+        # password or between two entries, so an '@' anywhere hides the whole value.
+        if ("$($settings['ProxyServer'])".Contains('@')) { $settings['ProxyServer'] = '<redacted>' }
+        if ($settings['AutoConfigURL']) {
+            $settings['AutoConfigURL'] = $settings['AutoConfigURL'] -replace $UserInfoPattern, '$1<redacted>@'
+        }
+
+        $environment = [System.Environment]::GetEnvironmentVariable('HTTP_PROXY')
+        if ($environment) { $environment = $environment -replace $UserInfoPattern, '$1<redacted>@' }
+
+        @{
+            # No pipeline: module logging can write its input to the target's event log.
+            WinHTTP = foreach ($line in netsh winhttp show proxy) {
+                if ("$line".Contains('@')) { '<redacted>' } else { $line }
+            }
+            WinINet = if ($registry) { [pscustomobject]$settings } else { $null }
+            Environment = $environment
+        }
+    }
 }
 
 <#
@@ -301,15 +378,11 @@ function Get-NetworkConfiguration {
     param ([string]$ServerName)
 
     try {
+        $proxySettings = Get-RemoteProxySetting -ServerName $ServerName
         $networkConfig = Invoke-Command -ComputerName $ServerName -ScriptBlock {
             $azureManagementEndpoint = 'management.azure.com'
             $azureIdentityEndpoint = 'login.microsoftonline.com'
             @{
-                ProxySettings = @{
-                    WinHTTP = netsh winhttp show proxy
-                    WinINet = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
-                    Environment = [System.Environment]::GetEnvironmentVariable('HTTP_PROXY')
-                }
                 IPConfiguration = Get-NetIPConfiguration | Select-Object InterfaceAlias, IPv4Address, IPv4DefaultGateway, DNSServer
                 Connectivity = @{
                     AzureManagement = Test-NetConnection -ComputerName $azureManagementEndpoint -Port 443 -WarningAction SilentlyContinue
@@ -322,6 +395,7 @@ function Get-NetworkConfiguration {
             }
         }
 
+        $networkConfig['ProxySettings'] = $proxySettings
         return $networkConfig
     }
     catch {
