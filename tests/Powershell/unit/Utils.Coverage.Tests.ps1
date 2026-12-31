@@ -87,6 +87,7 @@ Describe 'Backup-OperationState.ps1 Coverage' {
 Describe 'Network-Helpers.ps1 Coverage' {
     BeforeAll {
         . (Join-Path $script:SrcRoot 'utils\Network-Helpers.ps1')
+        . (Join-Path $script:SrcRoot 'core\Get-ArcAgentConfig.ps1')  # Get-RemoteProxySetting
     }
 
     It 'Get-ProxyConfiguration returns proxy info with Invoke-Command mocked' {

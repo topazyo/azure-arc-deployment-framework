@@ -23,14 +23,8 @@ function Get-ProxyConfiguration {
     param ([string]$ServerName)
 
     try {
-        $proxyConfig = Invoke-Command -ComputerName $ServerName -ScriptBlock {
-            $config = @{
-                WinHTTP = netsh winhttp show proxy
-                WinINet = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
-                Environment = [System.Environment]::GetEnvironmentVariable('HTTP_PROXY')
-            }
-            return $config
-        }
+        # Without the user names and passwords; core\Get-ArcAgentConfig.ps1 defines it.
+        $proxyConfig = Get-RemoteProxySetting -ServerName $ServerName
 
         return @{
             WinHTTPProxy = $proxyConfig.WinHTTP
