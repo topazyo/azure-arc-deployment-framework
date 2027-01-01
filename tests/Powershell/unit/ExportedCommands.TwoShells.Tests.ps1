@@ -21,6 +21,7 @@ BeforeDiscovery {
         @{ Reply = 'Latency'; Time = '34' }
         @{ Reply = 'Neither'; Time = '' }
     )
+    $firewallCases = Join-ShellCase @(@{ Active = 'One'; Sets = '3' }, @{ Active = 'Two'; Sets = '3' }, @{ Active = 'Three'; Sets = '1' })
     $folderCases = Join-ShellCase @(@{ Folder = 'utils' }, @{ Folder = 'core' }, @{ Folder = 'AI' })
     $ignoreCases = Join-ShellCase @(
         @{ Command = 'New-ArcDeployment'; Expected = 'CommandGenerated' }
@@ -65,7 +66,7 @@ function Test-Transcribing { try { $null = Stop-Transcript; $true } catch { $fal
 
 # State that the stubs read. Reset-Stub gives a healthy server.
 function Reset-Stub {
-    $global:Stub = @{ Ping = 'ResponseTime'; DnsFail = $false; TcpFail = @(); TcpReply = $false; SslFail = @(); ProxyEnabled = $null; Tls12 = $true
+    $global:Stub = @{ Ping = 'ResponseTime'; DnsFail = $false; TcpFail = @(); TcpReply = $false; SslFail = @(); ProxyEnabled = $null; ProxyFail = $false; Tls12 = $true
         Remote = $true; Service = 'Running'; RunFirewall = $false; RunUpdates = $false; Calls = [System.Collections.ArrayList]::new(); Heartbeat = $null; Machine = $null }
 }
 function global:Test-Connection {
@@ -91,6 +92,7 @@ function global:Invoke-Command {
     $null = $global:Stub.Calls.Add("remote:$ComputerName$(if ($text -match 'Restart-Service') { ':restart' })")
     if (-not $global:Stub.Remote) { throw 'remote boom' }
     if ($text -match 'netsh') {
+        if ($global:Stub.ProxyFail) { throw 'proxy boom' }
         $settings = [pscustomobject]@{ ProxyEnable = 0 }
         if ($null -ne $global:Stub.ProxyEnabled) { $settings = [pscustomobject]@{ ProxyEnable = [int]$global:Stub.ProxyEnabled; ProxyServer = 'p'; ProxyOverride = '' } }
         return @{ WinHTTP = 'direct'; WinINet = $settings; Environment = $null }
@@ -178,7 +180,7 @@ function Get-ArcConnectivity {
 }
 foreach ($reply in 'ResponseTime', 'Latency', 'Neither') { Reset-Stub; $global:Stub.Ping = $reply; Get-Case "N1$reply" { Get-ArcConnectivity } }
 Reset-Stub; $global:Stub.TcpFail = 'login.microsoftonline.com'; Get-Case 'N2' { Get-ArcConnectivity }
-Reset-Stub; $global:Stub.TcpFail = '*'; $global:Stub.DnsFail = $true; $global:Stub.Tls12 = $null; Get-Case 'N3' { Get-ArcConnectivity }
+Reset-Stub; $global:Stub.TcpFail = '*'; $global:Stub.DnsFail = $true; $global:Stub.Tls12 = $null; $global:Stub.ProxyFail = $true; Get-Case 'N3' { Get-ArcConnectivity }
 Reset-Stub; $global:Stub.TcpFail = 'login.microsoftonline.com'; $global:Stub.SslFail = 'management.azure.com'; $global:Stub.Tls12 = $false; $global:Stub.ProxyEnabled = 1; Get-Case 'N4' { Get-ArcConnectivity }
 Reset-Stub; $global:Stub.Ping = 'TimedOut'; Get-Case 'N5' { Get-ArcConnectivity }
 Reset-Stub; $global:Stub.SslFail = @('login.microsoftonline.com', 'management.azure.com', 'guestnotificationservice.azure.com', 'gbl.his.arc.azure.com', 'agentserviceapi.guestconfiguration.azure.com')
@@ -211,6 +213,22 @@ function global:Get-NetFirewallRule { foreach ($name in 'Azure Arc', 'Other') { 
 function global:New-Object { param([string]$ComObject) $fw = [pscustomobject]@{ CurrentProfileTypes = 7 }; Add-Member -InputObject $fw -MemberType ScriptMethod -Name FirewallEnabled -Value { $true } -PassThru }
 Reset-Stub; $global:Stub.RunFirewall = $true
 Get-Case 'G7' { $rules = @((& $module { Get-FirewallStatus -ServerName 'SRV1' }).Rules); "$($rules.Count):$(@($rules[0].PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ',')" }
+# G9 reads the three states for each set of active profiles, with one profile on at a time. As on Windows, the object refuses 0.
+function global:New-Object {
+    param([string]$ComObject)
+    $fw = [pscustomobject]@{ CurrentProfileTypes = $global:Active; On = $global:On }
+    Add-Member -InputObject $fw -MemberType ScriptMethod -Name FirewallEnabled -PassThru -Value { param($type) if ($type -notin 1, 2, 4) { throw 'Value does not fall within the expected range.' }; $type -eq $this.On }
+}
+function Get-Firewall {
+    param([int[]]$Types)
+    $sets = foreach ($global:Active in $Types) {
+        @(foreach ($global:On in 1, 2, 4) { $f = & $module { Get-FirewallStatus -ServerName 'SRV1' } 3>$null; if ($f) { "$($f.DomainProfile),$($f.PrivateProfile),$($f.PublicProfile)" } else { 'null' } }) -join '|'
+    }
+    "$(@($sets).Count):$(@($sets | Select-Object -Unique) -join ';')"
+}
+Get-Case 'G9One' { Get-Firewall 1, 2, 4 }
+Get-Case 'G9Two' { Get-Firewall 3, 5, 6 }
+Get-Case 'G9Three' { Get-Firewall 7 }
 function global:New-Object {
     param([string]$ComObject)
     $searcher = [pscustomobject]@{}; Add-Member -InputObject $searcher -MemberType ScriptMethod -Name GetTotalHistoryCount -Value { 1 }
@@ -284,6 +302,7 @@ Get-Case 'IStart-ArcRemediation' { $r = Start-ArcRemediation -AnalysisResults $i
 $null = Test-Transcribing
 $global:HealthFails = $false
 function Get-Null { param($Value) if ($null -eq $Value) { 'null' } elseif ($Value -is [System.Collections.IDictionary]) { "$($Value['Message'])" } else { "$Value" } }
+$global:Stub.ProxyFail = $true
 Get-Case 'IStart-ArcDiagnostics' { $r = Start-ArcDiagnostics -ServerName 'SRV1' -OutputPath (Get-Folder 'di') -ErrorAction Ignore -WarningAction SilentlyContinue; "proxy=$(Get-Null $r.Connectivity.Proxy)" }
 Get-Case 'IStart-ArcTroubleshooter' { $r = Start-ArcTroubleshooter -ServerName 'SRV1' -OutputPath (Get-Folder 'ti') -ErrorAction Ignore -WarningAction SilentlyContinue; $state = @($r.Components)[0].Data; "state error=$(Get-Error $state) proxy=$(Get-Null $state.Network['Proxy'])" }
 $null = Test-Transcribing
@@ -410,6 +429,10 @@ foreach ($folder in 'utils', 'core', 'AI') {
 
     It 'G8 Get-WindowsUpdateStatus counts installed hotfixes under that name in <Edition>' -ForEach $shellCases {
         Get-Text $Edition $Major 'G8' | Should -BeExactly 'InstalledHotfixes,LastInstalledUpdate,LastUpdateCheck;2'
+    }
+
+    It 'G9 Get-FirewallStatus reads each profile with <Active> active in <Edition>' -ForEach $firewallCases {
+        Get-Text $Edition $Major "G9$Active" | Should -BeExactly "${Sets}:True,False,False|False,True,False|False,False,True"
     }
 
     It 'H1 reads the age of a UTC heartbeat from the state file in <Edition>' -ForEach $shellCases {
