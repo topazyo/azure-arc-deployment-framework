@@ -42,12 +42,8 @@ function New-RetryBlock {
         [Parameter()]
         [int]$RetryDelaySeconds = 30,
         [Parameter()]
-        [string[]]$RetryableErrorPatterns = @(
-            "timeout",
-            "connection refused",
-            "network error",
-            "temporarily unavailable"
-        ),
+        # On one line: the documentation build (platyPS) cannot read a default that spans lines.
+        [string[]]$RetryableErrorPatterns = @("timeout", "connection refused", "network error", "temporarily unavailable"),
         [Parameter()]
         [scriptblock]$OnRetry,
         [Parameter()]
