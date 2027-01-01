@@ -369,7 +369,7 @@ function Get-AMAHeartbeat {
         if ($WorkspaceId) {
             $query = @"
                 Heartbeat
-                | where TimeGenerated > ago($LookbackHours h)
+                | where TimeGenerated > ago($($LookbackHours)h)
                 | where Computer == '$ServerName'
                 | summarize LastHeartbeat = max(TimeGenerated)
 "@

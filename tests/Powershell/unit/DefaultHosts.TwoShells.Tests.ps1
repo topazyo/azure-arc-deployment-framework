@@ -1,10 +1,11 @@
 # tests/Powershell/unit/DefaultHosts.TwoShells.Tests.ps1
 #
 # The hosts that the connectivity commands test by default, the workspace ID that
-# names the Log Analytics host, the DNS result, and the status of the last AMA
-# heartbeat. Each row runs in Windows PowerShell 5.1 and in PowerShell 7, in a
-# child process with the module imported. Network and Azure commands are stubs
-# in the child, and they record each host name they get.
+# names the Log Analytics host, the DNS result, the status of the last AMA
+# heartbeat, and the look-back time in its query. Each row runs in Windows
+# PowerShell 5.1 and in PowerShell 7, in a child process with the module imported.
+# Network and Azure commands are stubs in the child. They record each host name
+# they get, and the text of the last heartbeat query.
 #
 # The heartbeat rows run twice. On a GitHub Actions runner the time zone is UTC+2 in the first run and
 # UTC-7 in the second. No other machine's time zone is changed: there both runs use the local one.
@@ -62,9 +63,9 @@ $module = Get-Module AzureArcFramework
 function Get-Case { param([string]$Name, [scriptblock]$Body) $text = try { & $Body } catch { "threw: $($_.Exception.Message)" }; [pscustomobject]@{ Name = $Name; Text = [string]$text } }
 
 # H: AMA heartbeats, 3 and 60 minutes old.
-function global:Invoke-AzOperationalInsightsQuery { [CmdletBinding()] param([string]$WorkspaceId, [string]$Query) if ("$global:Beat" -eq 'refuse') { throw 'query refused' }; [pscustomobject]@{ Results = @([pscustomobject]@{ LastHeartbeat = $global:Beat }) } }
+function global:Invoke-AzOperationalInsightsQuery { [CmdletBinding()] param([string]$WorkspaceId, [string]$Query) $global:Query = $Query; if ("$global:Beat" -eq 'refuse') { throw 'query refused' }; [pscustomobject]@{ Results = @([pscustomobject]@{ LastHeartbeat = $global:Beat }) } }
 & $module { function script:Get-RemoteServiceStatus { param([string]$Name, [string]$ServerName) [pscustomobject]@{ Name = $Name; Status = 'Running'; StartType = 'Automatic' } } }
-function Get-Beat { param($Value) $global:Beat = $Value; (& $module { Get-LastHeartbeat -ServerName 'SRV1' -WorkspaceId 'ws' -AgentType 'AMA' }).AMA }
+function Get-Beat { param($Value, [hashtable]$With = @{}) $global:Beat = $Value; $global:Query = ''; (& $module { param($w) Get-LastHeartbeat -ServerName 'SRV1' -WorkspaceId 'ws' -AgentType 'AMA' @w } $With).AMA }
 $invariant = [cultureinfo]::InvariantCulture
 $forms = [ordered]@{
     'text with Z' = { param($t) $t.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", $invariant) }
@@ -87,6 +88,8 @@ foreach ($form in $forms.Keys) {
 Get-Case "$Zone kind" { @(foreach ($form in $forms.Keys) { (Get-Beat (& $forms[$form] ([datetime]::UtcNow))).LastHeartbeat.Kind }) -join ',' }
 if ($Zone -ne 'East') { return }
 foreach ($answer in 'not a date', '', 'refuse') { Get-Case "beat $answer" { $beat = Get-Beat $answer; "$($beat.Status);date=$($null -ne $beat.LastHeartbeat);error=$(-not [string]::IsNullOrEmpty($beat.Error))" } }
+# The look-back time in the text of the query, without and with -LookbackHours.
+Get-Case 'lookback' { @(foreach ($hours in @{}, @{ LookbackHours = 6 }) { $null = Get-Beat '' $hours; [regex]::Match($global:Query, 'TimeGenerated > [^\r\n]*').Value }) -join '|' }
 
 # The other stubs. Reset-Stub gives a healthy server.
 function Reset-Stub { $global:Stub = @{ Hosts = [System.Collections.ArrayList]::new(); Tls = [System.Collections.ArrayList]::new(); TcpFail = @(); SslFail = @(); Dns = 'address' } }
@@ -289,6 +292,10 @@ foreach ($answer in 'alias and addresses', 'alias only', 'no name') {
     It 'H4 a query without a heartbeat gives NoHeartbeat, and a refused query an error, in <Edition>' -ForEach $shellCases {
         Get-Text $Edition $Major 'beat ' | Should -BeExactly 'NoHeartbeat;date=False;error=False'
         Get-Text $Edition $Major 'beat refuse' | Should -BeExactly 'Error;date=False;error=True'
+    }
+
+    It 'H5 the AMA heartbeat query looks back 24 hours, or the hours of -LookbackHours, in <Edition>' -ForEach $shellCases {
+        Get-Text $Edition $Major 'lookback' | Should -BeExactly 'TimeGenerated > ago(24h)|TimeGenerated > ago(6h)'
     }
 
     It 'H0 the heartbeat rows ran <Zone> of UTC on the runner in <Edition>' -ForEach $zoneCases {
