@@ -464,6 +464,45 @@ Function Start-AIRemediationWorkflow {
         return $resolved
     }
 
+    # The text after the title in the question for a pattern action. A value can be raw event text: it is shown in
+    # quotes, on one line, cut, and without a character that could end the quotes. The action itself is not changed.
+    function Get-ActionParameterText {
+        param($Action)
+
+        $type = & $readField $Action 'ImplementationType'
+        if ($type -isnot [string]) { return '' }
+        # The executor takes the arguments from its allowlist, never from the rule.
+        if ($type -ceq 'Executable') { return ' (arguments come from the allowlist)' }
+        $parameters = & $readField $Action 'ResolvedParameters'
+        if ($type -cne 'Manual' -or $parameters -isnot [System.Collections.IDictionary]) { return '' }
+
+        # The secret names of ConvertTo-RedactedArcConfig without 'certificate': CertificateName holds a thumbprint.
+        $secretName = 'key|secret|password|passphrase|pwd|credential|creds|token|bearer|authorization|assertion|connectionstring|signature|protectedsettings|sasuri|sasurl'
+        $shownTypes = [string], [bool], [byte], [sbyte], [int16], [uint16], [int], [uint32], [long], [uint64], [single], [double], [decimal], [bigint]
+        $texts = foreach ($name in @($parameters.PSBase.Keys | Sort-Object)) { # PSBase, because Keys can be a parameter
+            $value = $parameters[$name]
+            $isShown = $true
+            $items = foreach ($item in $value) {
+                if ($null -eq $item) { '' }
+                elseif ($item -is [datetime]) { $item.ToString('yyyy-MM-dd HH:mm:ss', [cultureinfo]::InvariantCulture) }
+                elseif (@($shownTypes | Where-Object { $item -is $_ }).Count -gt 0) { [string]$item }
+                else { $isShown = $false }
+            }
+            $text = if ([regex]::IsMatch($name, $secretName, 'IgnoreCase, CultureInvariant')) { '[REDACTED]' }
+            elseif ($value -is [string] -and $value.StartsWith('$InputContext.', [System.StringComparison]::Ordinal)) { 'not found in the input' }
+            elseif (-not $isShown) { 'object, not shown' }
+            else {
+                $line = (@($items) -join ', ') -replace "[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}'\u2018-\u201B]", '?'
+                if ($line.Length -gt 128) { "'$($line.Substring(0, 128))'..." } else { "'$line'" }
+            }
+            $label = $name -replace '[^\w.-]', '?'
+            if ($label.Length -gt 64) { $label = $label.Substring(0, 64) }
+            "$label = $text"
+        }
+        if ($texts) { return " ($(@($texts) -join '; '))" }
+        return ''
+    }
+
     # --- Workflow Variables ---
     $loadedModel = $null
     $isModelLoaded = $false
@@ -749,7 +788,10 @@ Function Start-AIRemediationWorkflow {
         if ($patternDerivedActions.Count -gt 0) {
             foreach ($plan in $patternDerivedActions) {
                 $patternContext = $plan.InputContext
-                $sourceId = if ($patternContext.MatchedIssueId) { $patternContext.MatchedIssueId } elseif ($patternContext.IssueId) { $patternContext.IssueId } else { "Pattern" }
+                $sourceId = 'Pattern'
+                foreach ($contextId in (& $readField $patternContext 'MatchedIssueId'), (& $readField $patternContext 'IssueId')) {
+                    if (-not [string]::IsNullOrWhiteSpace($contextId)) { $sourceId = $contextId; break }
+                }
                 $planActions = & $readField $plan 'SuggestedActions'
                 foreach ($actionPlan in $planActions) {
                     if ($null -eq $actionPlan) { continue }
@@ -760,7 +802,7 @@ Function Start-AIRemediationWorkflow {
                         $attemptAction = $true
                     } elseif ($RemediationMode -eq 'Assisted') {
                         if ($PSCmdlet.ShouldProcess("User for approval of: $titleForLog", "Apply Remediation")) {
-                            $choice = Read-Host -Prompt "Apply remediation: '$titleForLog'? (y/n)"
+                            $choice = Read-Host -Prompt "Apply remediation: '$titleForLog'$(Get-ActionParameterText $actionPlan)? (y/n)"
                             if ($choice -eq 'y') { $attemptAction = $true }
                             else { $remediationsAttempted.Add([PSCustomObject]@{ RecommendationTitle = $titleForLog; RecommendationId = $sourceId; Status = "SkippedByUser" }) | Out-Null }
                         } else {

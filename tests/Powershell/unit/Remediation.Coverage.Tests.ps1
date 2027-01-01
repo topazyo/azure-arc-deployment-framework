@@ -234,11 +234,11 @@ Describe 'Get-RemediationAction.ps1 Coverage' {
     }
 
     It 'skips item when no known ID property is found' {
-        # Use an item whose MatchedIssueId is empty string; code resolves it but finds no matching rule.
+        # Use an item whose MatchedIssueId is empty string, which counts as no ID.
         # SmallInput.TwoShells.Tests.ps1 has the items with no recognized property.
         $item = [PSCustomObject]@{ MatchedIssueId = '' }
         $result = Get-RemediationAction -InputObject @($item) -LogPath "$TestDrive\ra.log"
-        # No matching rule for empty LookupId → allSuggestedActions stays empty
+        # Without an ID allSuggestedActions stays empty
         ($result | Measure-Object).Count | Should -Be 0
     }
 
@@ -293,8 +293,8 @@ Describe 'Get-RemediationAction.ps1 Coverage' {
         }
         $result = Get-RemediationAction -InputObject @($item) -LogPath "$TestDrive\ra.log"
         $result | Should -Not -BeNullOrEmpty
-        # ServiceRestartLoop rule should be found with at least one suggested action
-        $result[0].SuggestedActions.Count | Should -BeGreaterOrEqual 1
+        $result[0].SuggestedActions.Count | Should -Be 1
+        $result[0].SuggestedActions[0].ResolvedParameters['ServiceName'] | Should -BeExactly 'himds'
     }
 
     It 'processes multiple input items and returns multiple action plans' {
