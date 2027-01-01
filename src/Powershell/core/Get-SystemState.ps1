@@ -191,9 +191,10 @@ function Get-FirewallStatus {
         $firewallStatus = Invoke-Command -ComputerName $ServerName -ScriptBlock {
             $fw = New-Object -ComObject HNetCfg.FwPolicy2
             @{
-                DomainProfile = $fw.FirewallEnabled($fw.CurrentProfileTypes -band 1)
-                PrivateProfile = $fw.FirewallEnabled($fw.CurrentProfileTypes -band 2)
-                PublicProfile = $fw.FirewallEnabled($fw.CurrentProfileTypes -band 4)
+                # The argument names the profile, active or not.
+                DomainProfile = $fw.FirewallEnabled(1)
+                PrivateProfile = $fw.FirewallEnabled(2)
+                PublicProfile = $fw.FirewallEnabled(4)
                 Rules = Get-NetFirewallRule | Where-Object {
                     $_.DisplayName -like "*Azure*" -or
                     $_.DisplayName -like "*Arc*" -or
@@ -245,7 +246,7 @@ function Get-CertificateStatus {
 
 <#
 .SYNOPSIS
-Collects Windows Update history and pending-update context.
+Reads the Windows Update history and counts the installed hotfixes.
 
 .PARAMETER ServerName
 Target server to inspect.

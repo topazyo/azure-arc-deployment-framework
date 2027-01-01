@@ -12,6 +12,13 @@ BeforeDiscovery {
         @{ Edition = 'Desktop'; Major = '5' }
         @{ Edition = 'Core'; Major = '7' }
     )
+    $shapeCases = foreach ($shape in @(
+            @{ Shape = 'None'; Expected = 'null|null|False' }
+            @{ Shape = 'ProxyServer'; Expected = 'a.test:80|null|False' }
+            @{ Shape = 'ProxyOverride'; Expected = 'null|<local>|False' }
+            @{ Shape = 'ProxyEnable'; Expected = 'null|null|True' }
+            @{ Shape = 'All'; Expected = 'a.test:80|<local>|True' }
+        )) { foreach ($shell in $shellCases) { $shape + $shell } }
 }
 
 Describe 'Proxy credentials in both shells' {
@@ -40,7 +47,10 @@ function Reset-Stub { $global:Stub = @{ WinHttp = $direct; Registry = @{ ProxyEn
 function Set-HttpProxy { param([string]$Value) if ($Value) { $env:HTTP_PROXY = $Value } elseif (Microsoft.PowerShell.Management\Test-Path Env:\HTTP_PROXY) { Remove-Item Env:\HTTP_PROXY } }
 function global:Copy-Remote { param($Value) [System.Management.Automation.PSSerializer]::Deserialize([System.Management.Automation.PSSerializer]::Serialize($Value, 5)) }
 function global:netsh { $global:Stub.WinHttp }
-function global:Get-ItemProperty { [CmdletBinding()] param([string]$Path) if ($Path -like '*Internet Settings' -and $null -ne $global:Stub.Registry) { [pscustomobject]($global:Stub.Registry + @{ OtherSetting = 'kept on the target' }) } }
+function global:Get-ItemProperty { [CmdletBinding()] param([string]$Path) if ($Path -like '*Internet Settings') {
+        if ($null -eq $global:Stub.Registry) { Write-Error 'Cannot find path'; return }
+        [pscustomobject]($global:Stub.Registry + @{ OtherSetting = 'kept on the target' })
+    } }
 function global:Get-NetIPConfiguration { [pscustomobject]@{ InterfaceAlias = 'eth'; IPv4Address = '10.0.0.1'; IPv4DefaultGateway = $null; DNSServer = $null } }
 function global:Get-NetFirewallRule { [pscustomobject]@{ DisplayName = 'Azure rule'; Enabled = 'True'; Direction = 'Outbound'; Action = 'Allow' } }
 function global:Test-NetConnection { [CmdletBinding()] param([string]$ComputerName, [int]$Port) [pscustomobject]@{ TcpTestSucceeded = $true; PingReplyDetails = $null } }
@@ -112,6 +122,21 @@ Get-Case 'P6' { Reset-Stub; Get-Verdict @(foreach ($u in $urls) { $global:Stub.R
 Get-Case 'P7' { $watch = [System.Diagnostics.Stopwatch]::StartNew(); $long = ' ' * 32000 + 'http://proxy.test:8080'; $got = & $module { param($v) ConvertTo-RedactedArcConfig -InputObject $v } $long; "same=$($got -ceq $long);slow=$($watch.Elapsed.TotalSeconds -gt 3)" }
 Get-Case 'P5' { Reset-Stub; $r = & $module { Get-ProxyConfiguration -ServerName 'S' }; "env=$($null -eq $r.EnvironmentProxy)" }
 
+# N: the registry has only some of the proxy values, as on a server without a proxy.
+function Get-Section {
+    $all = @(& $module { Get-ProxyConfiguration -ServerName 'S' } 2>&1)
+    $failed = @($all | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] }); $section = @($all | Where-Object { $_ -is [hashtable] })
+    if ($section.Count -ne 1) { return "sections=$($section.Count);$($failed -join '~')" }
+    $values = foreach ($key in 'WinINetProxy', 'WinINetBypass', 'ProxyEnabled') { if ($null -eq $section[0][$key]) { 'null' } else { $section[0][$key] } }
+    "$($values -join '|');$(@($section[0].WinHTTPProxy)[-1].Trim());$($section[0].EnvironmentProxy);errors=$($failed.Count)"
+}
+$every = @{ ProxyServer = 'a.test:80'; ProxyOverride = '<local>'; ProxyEnable = 1 }
+foreach ($shape in @($every.Keys)) { Get-Case "N1$shape" { Reset-Stub; $global:Stub.Registry = @{ $shape = $every[$shape] }; Get-Section } }
+Get-Case 'N1None' { Reset-Stub; $global:Stub.Registry = @{}; Get-Section }
+Get-Case 'N1All' { Reset-Stub; $global:Stub.Registry = $every; Get-Section }
+Get-Case 'N2' { Reset-Stub; $global:Stub.Registry = $null; Get-Section }
+Get-Case 'N4' { Reset-Stub; $global:Stub.Silent = $true; Get-Section }
+
 $proxy = 'http://fakeuser:fakeone@faketwo@proxy.test:8080'
 $agent = [ordered]@{
     'proxy.url' = $proxy; proxyServer = 'fakeuser:fakeone@proxy.test:8080'; endpoint = 'https://fakeuser:fakeone@host.test/a'
@@ -125,6 +150,8 @@ function Set-Leaky {
     $global:Stub.Registry = @{ ProxyEnable = 1; ProxyServer = "http=$proxy;https=b.test:81"; ProxyOverride = '<local>'; AutoConfigURL = 'http://fakeuser:fakeone@pac.test/p.pac' }
     $global:Stub.WinHttp = 'x', "    Proxy Server(s) :  $proxy"
 }
+Get-Case 'N3' { Set-Leaky; $global:Stub.Registry = @{ ProxyEnable = 0 }; Get-Section }
+Get-Case 'N3Server' { Set-Leaky; $global:Stub.Registry = @{ ProxyServer = "http=$proxy;https=b.test:81" }; Get-Section }
 function Get-Network { param($Result) $p = $Result.NetworkConfig.ProxySettings; "$($p.WinHTTP -join '~')|$($p.WinINet.ProxyServer)|$($p.WinINet.ProxyOverride)|$($p.WinINet.ProxyEnable)|$($p.WinINet.AutoConfigURL)|$($p.Environment)" }
 Get-Case 'F1' { Set-Leaky; $r = Get-AgentConfig @{ DetailLevel = 'Full' }; "$(Get-Network $r);leak=$(Test-Leak ($r | ConvertTo-Json -Depth 12 -WarningAction SilentlyContinue))" }
 Get-Case 'F2' { Set-Leaky; Get-Network (Get-AgentConfig @{ DetailLevel = 'Full'; IncludeSecrets = $true }) }
@@ -204,6 +231,23 @@ Get-Case 'D1' {
 
     It 'P5 an HTTP_PROXY that is not set stays null in <Edition>' -ForEach $shellCases {
         Get-Text $Edition $Major 'P5' | Should -BeExactly 'env=True'
+    }
+
+    It 'N1 a registry with <Shape> of the proxy values gives the proxy section in <Edition>' -ForEach $shapeCases {
+        Get-Text $Edition $Major "N1$Shape" | Should -BeExactly "$Expected;Direct access (no proxy server).;;errors=0"
+    }
+
+    It 'N2 without the Internet Settings key there are two errors and no proxy section in <Edition>' -ForEach $shellCases {
+        Get-Text $Edition $Major 'N2' | Should -BeExactly 'sections=0;Cannot find path~Failed to get proxy configuration: The Internet Settings key could not be read.'
+    }
+
+    It 'N3 the proxy section of an incomplete registry holds no credentials in <Edition>' -ForEach $shellCases {
+        Get-Text $Edition $Major 'N3' | Should -BeExactly "null|null|False;<redacted>;$($script:Url);errors=0"
+        Get-Text $Edition $Major 'N3Server' | Should -BeExactly "<redacted>|null|False;<redacted>;$($script:Url);errors=0"
+    }
+
+    It 'N4 no answer from the target gives an error and no proxy section in <Edition>' -ForEach $shellCases {
+        Get-Text $Edition $Major 'N4' | Should -BeLike 'sections=0;Failed to get proxy configuration: *'
     }
 
     It 'F1 the network section and the parsed configuration of -DetailLevel Full hold no credentials in <Edition>' -ForEach $shellCases {
