@@ -6,6 +6,7 @@
 # (patterns) load one stage file in the module's scope and call it, because the
 # workflow's summary holds only counts of them. The expected values are written
 # in the rows; no row compares one shell with the other.
+# Q rows answer n to the question for a pattern action, and compare the whole question.
 
 BeforeDiscovery {
     $shellCases = @(
@@ -15,6 +16,48 @@ BeforeDiscovery {
     $operatorCases = foreach ($operator in 'GreaterThan', 'GreaterThanOrEqual', 'LessThan', 'LessThanOrEqual') {
         foreach ($shell in $shellCases) { $shell + @{ Operator = $operator } }
     }
+    # The text between the title and the question mark. Each case is built in the child script under the same name.
+    $secretNames = 'key', 'secret', 'password', 'passphrase', 'pwd', 'credential', 'creds', 'token', 'bearer', 'authorization', 'assertion', 'connectionstring', 'signature', 'protectedsettings', 'sasuri', 'sasurl'
+    $questions = [ordered]@{
+        'one value'              = " (ServiceName = 'himds')"
+        'no parameters'          = ''
+        'no type, no parameters' = ''
+        'no parameters field'    = ''
+        'a list'                 = " (Services = 'himds, AzureConnectedMachineAgent')"
+        'a whole number'         = " (SampleSeconds = '60')"
+        'each number type'       = " (S = '1, 2, 3, 4, 5, 6, 7, 8, 1.5, 2.5, 3.5, 9')"
+        'a boolean'              = " (S = 'True')"
+        'line break and escape'  = " (S = 'x??FORGED?[2K')"
+        'bidi and separators'    = " (S = 'a?b?c?d')"
+        'a tag character'        = " (S = 'a??b')"
+        'an imitated end'        = " (S = 'himds?)? (y/n)')"
+        'typographic quotes'     = " (S = 'h????)? (y/n)')"
+        'a long value'           = " (S = '$('y' * 128)'...)"
+        'a value of 128'         = " (S = '$('y' * 128)')"
+        'an unresolved one'      = ' (S = not found in the input)'
+        'an object'              = ' (S = object, not shown)'
+        'a field named GetType'  = ' (S = object, not shown)'
+        'an object in a list'    = ' (S = object, not shown)'
+        'a list in a list'       = ' (S = object, not shown)'
+        'a secret name'          = ' (ClientSecret = [REDACTED])'
+        'each secret name'       = " ($(@($secretNames | Sort-Object | ForEach-Object { "$_ = [REDACTED]" }) -join '; '))"
+        'secret names in Turkish' = ' (CREDENTIAL = [REDACTED]; SasURI = [REDACTED])'
+        'a certificate name'     = " (CertificateName = 'AB12')"
+        'null'                   = " (S = '')"
+        'null in a list'         = " (S = 'a, ')"
+        'two parameters'         = " (A = 'a, Other = b'; B = 'b')"
+        'a date'                 = " (D = '2026-12-26 10:00:00')"
+        'another culture'        = " (D = '2026-12-26 10:00:00'; N = '1.5')"
+        'a name that imitates'   = " (A????x?????y?n? = 'v')"
+        'a name with a dot and a hyphen' = " (a.b-c_1 = 'v')"
+        'a long name'            = " ($('n' * 64) = 'v')"
+        'a name Keys'            = " (Keys = [REDACTED]; ServiceName = 'himds')"
+        'type Executable'        = ' (arguments come from the allowlist)'
+        'type Script'            = ''
+        'type Function'          = ''
+        'a list as type'         = ''
+    }
+    $questionCases = foreach ($name in $questions.Keys) { foreach ($shell in $shellCases) { $shell + @{ Name = $name; Text = $questions[$name] } } }
 }
 
 Describe 'AI remediation workflow in both shells' {
@@ -84,6 +127,58 @@ function Get-Match {
     }
     [pscustomobject]@{ Name = $Name; Text = ($digits -join '') }
 }
+
+# Q: Read-Host notes the question. The stage returns one Manual action with the parameters of the case.
+$asked = [System.Collections.Generic.List[string]]::new()
+& (Get-Module AzureArcFramework) { param($List) $script:AskedList = $List; function script:Read-Host { param([string]$Prompt) $script:AskedList.Add($Prompt); 'n' } } $asked
+$planStage = [System.IO.Path]::Combine($Work, "plan-$($PSVersionTable.PSEdition).ps1")
+[System.IO.File]::WriteAllText($planStage, 'function Get-RemediationAction { param($InputObject, $RemediationRulesPath, $MaxActionsPerInput, $LogPath) [pscustomobject]@{ InputContext = $InputObject[0]; SuggestedActions = @($global:QuestionAction) } }')
+$matching = @{ IssuePatternDefinitionsPath = [System.IO.Path]::Combine($Work, 'patterns.json') }
+function Get-Question {
+    param([string]$Name, [hashtable]$Rules, [object[]]$Items = @([pscustomobject]@{ EventId = 1 }), [string]$Mode = 'Assisted')
+    $asked.Clear()
+    $summary = Start-AIRemediationWorkflow -InputData $Items -RemediationMode $Mode -LogPath $log -Confirm:$false -WarningAction SilentlyContinue @Rules 6>$null
+    [pscustomobject]@{ Name = "Q$Name"; Asked = ($asked -join '|'); Attempted = (@($summary.RemediationsAttempted | ForEach-Object { [string]$_.Status }) -join ','); Raw = '' }
+}
+$c = { param([int]$Code) [string][char]$Code }
+$bags = [ordered]@{
+    # First, because PowerShell keeps a -match pattern with the culture of its first use.
+    'secret names in Turkish' = @{ CREDENTIAL = 'p'; SasURI = 'p' }
+    'one value' = @{ ServiceName = 'himds' }; 'no parameters' = @{}; 'a list' = @{ Services = @('himds', 'AzureConnectedMachineAgent') }; 'a whole number' = @{ SampleSeconds = 60 }
+    'each number type' = @{ S = @([byte]1, [sbyte]2, [int16]3, [uint16]4, [int]5, [uint32]6, [long]7, [uint64]8, [single]1.5, [double]2.5, [decimal]3.5, [bigint]9) }; 'a boolean' = @{ S = $true }
+    'line break and escape' = @{ S = "x`r`nFORGED$(& $c 27)[2K" }; 'bidi and separators' = @{ S = "a$(& $c 0x202E)b$(& $c 0x2028)c$(& $c 0x2029)d" }; 'a tag character' = @{ S = "a$([char]::ConvertFromUtf32(0xE0041))b" }
+    'an imitated end' = @{ S = "himds')? (y/n)" }; 'typographic quotes' = @{ S = "h$(& $c 0x2018)$(& $c 0x2019)$(& $c 0x201A)$(& $c 0x201B))? (y/n)" }; 'a long value' = @{ S = 'y' * 300 }; 'a value of 128' = @{ S = 'y' * 128 }
+    'an unresolved one' = @{ S = '$InputContext.MatchedItem.X' }; 'an object' = @{ S = [pscustomobject]@{ password = 'p' } }; 'a field named GetType' = @{ S = [pscustomobject]@{ GetType = 'p'; ToString = 'p' } }
+    'an object in a list' = @{ S = @('a', @{ a = 1 }) }; 'a list in a list' = @{ S = @('a', @('b', 'c')) }; 'a secret name' = @{ ClientSecret = 'p' }; 'a certificate name' = @{ CertificateName = 'AB12' }; 'null' = @{ S = $null }; 'null in a list' = @{ S = @('a', $null) }
+    'two parameters' = [ordered]@{ B = 'b'; A = 'a, Other = b' }; 'another culture' = @{ D = [datetime]'2026-12-26T10:00:00'; N = 1.5 }; 'each secret name' = @{}; 'a date' = @{ D = [datetime]'2026-12-26T10:00:00' }; 'a name that imitates' = @{ "A = 'x')? (y/n)" = 'v' }; 'a long name' = @{ ('n' * 90) = 'v' }; 'a name with a dot and a hyphen' = @{ 'a.b-c_1' = 'v' }; 'a name Keys' = @{ Keys = 'k1'; ServiceName = 'himds' }
+}
+foreach ($word in 'key', 'secret', 'password', 'passphrase', 'pwd', 'credential', 'creds', 'token', 'bearer', 'authorization', 'assertion', 'connectionstring', 'signature', 'protectedsettings', 'sasuri', 'sasurl') { $bags['each secret name'][$word] = 'p' }
+$usual = [System.Threading.Thread]::CurrentThread.CurrentCulture
+$cultures = @{ 'another culture' = [cultureinfo]::new('th-TH'); 'secret names in Turkish' = [cultureinfo]'tr-TR' }
+$cultures['another culture'].NumberFormat.NumberDecimalSeparator = ','
+foreach ($name in $bags.Keys) {
+    $global:QuestionAction = [pscustomobject]@{ RemediationActionId = 'REM_T'; Title = 't'; ImplementationType = 'Manual'; ResolvedParameters = $bags[$name] }
+    if ($cultures[$name]) { [System.Threading.Thread]::CurrentThread.CurrentCulture = $cultures[$name] }
+    try { Get-Question $name ($matching + @{ GetRemediationActionPath = $planStage }) } finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $usual }
+}
+$global:QuestionAction = [pscustomobject]@{ RemediationActionId = 'REM_T'; Title = 't'; ImplementationType = 'Manual' }
+Get-Question 'no parameters field' ($matching + @{ GetRemediationActionPath = $planStage })
+foreach ($type in 'Executable', 'Script', 'Function', @('Manual')) {
+    $global:QuestionAction = [pscustomobject]@{ RemediationActionId = 'REM_T'; Title = 't'; ImplementationType = $type; ResolvedParameters = @{ Args = '/other' } }
+    Get-Question $(if ($type -is [array]) { 'a list as type' } else { "type $type" }) ($matching + @{ GetRemediationActionPath = $planStage })
+}
+$global:QuestionAction = [pscustomobject]@{ RemediationActionId = 'REM_T'; Title = 't' }
+Get-Question 'no type, no parameters' ($matching + @{ GetRemediationActionPath = $planStage })
+# The action keeps what the question does not show.
+$raw = "x`n$('y' * 300)"
+$global:QuestionAction = [pscustomobject]@{ RemediationActionId = 'REM_T'; Title = 't'; Description = 'd'; ImplementationType = 'Manual'; ResolvedParameters = @{ ServiceName = $raw; ClientSecret = 'p' } }
+$case = Get-Question 'Raw' ($matching + @{ GetRemediationActionPath = $planStage })
+$case.Raw = "same=$($global:QuestionAction.ResolvedParameters['ServiceName'] -ceq $raw);secret=$($global:QuestionAction.ResolvedParameters['ClientSecret'])"
+$case
+Get-Question 'Automatic' ($matching + @{ GetRemediationActionPath = $planStage }) -Mode 'Automatic'
+# The shipped stages and the built-in rules.
+[System.IO.File]::WriteAllText([System.IO.Path]::Combine($Work, 'crash.json'), '{"issuePatterns":[{"IssueId":"ServiceCrashUnexpected","DataSignatures":[{"Property":"EventId","Operator":"Equals","Value":7034}]},{"IssueId":"LowDiskSpaceSystemDrive","DataSignatures":[{"Property":"EventId","Operator":"Equals","Value":2013}]}]}')
+Get-Question 'BuiltIn' @{ IssuePatternDefinitionsPath = [System.IO.Path]::Combine($Work, 'crash.json') } -Items ([pscustomobject]@{ EventId = 7034; ServiceName = "himds`nx" }), ([pscustomobject]@{ EventId = 2013 })
 
 $documented = Read-Items ([System.IO.File]::ReadAllText([System.IO.Path]::Combine($Fixtures, 'diagnostics_pattern_sample.json')))
 $documentedRules = @{
@@ -203,6 +298,28 @@ foreach ($operator in $operators.Keys) {
     It 'W6 derives the step without a matching rule and uses both of two rules in <Edition>' -ForEach $shellCases {
         (Get-Case $Edition $Major 'W4none').Steps | Should -BeExactly 'VAL_ManualVerify_REM_T'
         (Get-Case $Edition $Major 'W4two').Steps | Should -BeExactly 'S1,S2'
+    }
+
+    It 'Q1 asks about a pattern action with <Name> in <Edition>' -ForEach $questionCases {
+        $case = Get-Case $Edition $Major "Q$Name"
+        $case.Asked | Should -BeExactly "Apply remediation: 't'${Text}? (y/n)"
+        $case.Attempted | Should -BeExactly 'SkippedByUser'
+    }
+
+    It 'Q2 leaves the action unchanged in <Edition>' -ForEach $shellCases {
+        $case = Get-Case $Edition $Major 'QRaw'
+        $case.Asked | Should -BeExactly "Apply remediation: 't' (ClientSecret = [REDACTED]; ServiceName = 'x?$('y' * 126)'...)? (y/n)"
+        $case.Raw | Should -BeExactly 'same=True;secret=p'
+    }
+
+    It 'Q3 asks nothing in Automatic mode in <Edition>' -ForEach $shellCases {
+        $case = Get-Case $Edition $Major 'QAutomatic'
+        $case.Asked | Should -BeExactly ''
+        $case.Attempted | Should -BeExactly 'ManualActionRequired'
+    }
+
+    It 'Q4 shows the parameters of the built-in rules in <Edition>' -ForEach $shellCases {
+        (Get-Case $Edition $Major 'QBuiltIn').Asked | Should -BeExactly "Apply remediation: 'Restart impacted service' (ServiceName = 'himds?x')? (y/n)|Apply remediation: 'Run System Disk Cleanup (Elevated)' (arguments come from the allowlist)? (y/n)"
     }
 
     It 'F1 takes Value and Count only as numbers, fractions included, in <Edition>' -ForEach $shellCases {

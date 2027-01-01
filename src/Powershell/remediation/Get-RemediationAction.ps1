@@ -257,24 +257,25 @@ Function Get-RemediationAction {
 
         if ($item -is [string]) {
             $lookupId = $item
-        } elseif ($item.PSObject.Properties['SuggestedRemediationId'] -and -not [string]::IsNullOrWhiteSpace($item.SuggestedRemediationId) ) {
-            $lookupId = $item.SuggestedRemediationId # This would typically be a RemediationActionId directly
-        } elseif ($item.PSObject.Properties['PotentialRootCauses'] -and $item.PotentialRootCauses -is [array] -and $item.PotentialRootCauses.Count -gt 0) {
-            # Use the ID of the top potential root cause
-            $lookupId = $item.PotentialRootCauses[0].RootCauseRuleId
-        } elseif ($item.PSObject.Properties['MatchedIssueId']) {
-            $lookupId = $item.MatchedIssueId
-        } elseif ($item.PSObject.Properties['IssueId']) {
-            $lookupId = $item.IssueId
+        } else {
+            # The first ID that is not null or blank counts: a suggested one (typically a RemediationActionId), that of
+            # the top potential root cause, then the issue's.
+            $rootCauseId = $null
+            $rootCauses = & $ruleField $item 'PotentialRootCauses'
+            if ($rootCauses -is [array] -and $rootCauses.Count -gt 0 -and $null -ne $rootCauses[0]) { $rootCauseId = & $ruleField $rootCauses[0] 'RootCauseRuleId' }
+            foreach ($candidateId in (& $ruleField $item 'SuggestedRemediationId'), $rootCauseId, (& $ruleField $item 'MatchedIssueId'), (& $ruleField $item 'IssueId')) {
+                if (-not [string]::IsNullOrWhiteSpace($candidateId)) { $lookupId = $candidateId; break }
+            }
         }
         if ($null -eq $lookupId) { # null would match a rule that has no ID
-            # The values can be raw event text, so only the type and the field names are logged. PSBase, because Keys can be an entry.
+            # The values can be raw event text, so only the type and the field names are logged. PSBase and BaseObject, because Keys and GetType can be a field.
             $fieldNames = if ($item -is [System.Collections.IDictionary]) { @($item.PSBase.Keys) } else { @($item.PSObject.Properties | ForEach-Object { $_.Name }) }
-            Write-ActivityLog "Could not determine a suitable LookupID from an input item of type '$($item.GetType().FullName)' with the fields: $(($fieldNames -join ', ') -replace '[\p{C}\p{Zl}\p{Zp}]', ' ')" -Level "WARNING"
+            Write-ActivityLog "Could not determine a suitable LookupID from an input item of type '$($item.PSObject.BaseObject.GetType().FullName)' with the fields: $(($fieldNames -join ', ') -replace '[\p{C}\p{Zl}\p{Zp}]', ' ')" -Level "WARNING"
             continue
         }
 
-        Write-ActivityLog "Processing input item with LookupID: '$lookupId'." -Level "DEBUG"
+        $lookupIdForLog = "$lookupId" -replace '[\p{C}\p{Zl}\p{Zp}]', ' ' # an ID can be input text; the rules are compared with it as it is
+        Write-ActivityLog "Processing input item with LookupID: '$lookupIdForLog'." -Level "DEBUG"
 
         $actionsForThisItem = [System.Collections.ArrayList]::new()
         $matchingRules = $remediationRules | Where-Object { (& $ruleField $_ 'AppliesToId') -eq $lookupId -or (& $ruleField $_ 'RemediationActionId') -eq $lookupId }
@@ -283,24 +284,23 @@ Function Get-RemediationAction {
         foreach ($rule in $matchingRules) {
             if ($actionsForThisItem.Count -ge $MaxActionsPerInput) { break }
 
-            Write-ActivityLog "Rule '$(& $ruleField $rule 'RemediationActionId')' matches LookupID '$lookupId'." -Level "DEBUG"
+            Write-ActivityLog "Rule '$(& $ruleField $rule 'RemediationActionId')' matches LookupID '$lookupIdForLog'." -Level "DEBUG"
             $resolvedParameters = @{}
             $parameterBag = @{}
-            if ($rule.PSObject.Properties['Parameters']) {
-                $rawParams = $rule.Parameters
-                if ($rawParams -is [hashtable]) {
-                    $parameterBag = $rawParams
-                } elseif ($rawParams -is [psobject]) {
-                    foreach ($p in $rawParams.PSObject.Properties) { $parameterBag[$p.Name] = $p.Value }
-                }
+            $rawParams = & $ruleField $rule 'Parameters'
+            if ($rawParams -is [hashtable]) {
+                $parameterBag = $rawParams
+            } elseif ($rawParams -is [psobject]) {
+                foreach ($p in $rawParams.PSObject.Properties) { $parameterBag[$p.Name] = $p.Value }
             }
 
-            foreach ($paramName in $parameterBag.Keys) {
+            foreach ($paramName in $parameterBag.PSBase.Keys) { # PSBase, because Keys can be a parameter
                 $paramValueOrPath = $parameterBag[$paramName]
                 if ($paramValueOrPath -is [string] -and $paramValueOrPath.StartsWith('$InputContext.')) {
                     try {
                         $resolvedParameters[$paramName] = Resolve-InputContextReference -InputContext $inputContextForParameterResolution -ReferencePath $paramValueOrPath
-                        Write-ActivityLog "Resolved parameter '$paramName' to '$($resolvedParameters[$paramName])' from reference '$paramValueOrPath'." -Level "DEBUG"
+                        # The value can be raw event text, so it is not logged.
+                        Write-ActivityLog "Resolved parameter '$paramName' from reference '$paramValueOrPath'." -Level "DEBUG"
                     } catch {
                         Write-ActivityLog "Failed to resolve parameter '$paramName' using reference '$paramValueOrPath'. Error: $($_.Exception.Message)" -Level "WARNING"
                         $resolvedParameters[$paramName] = $paramValueOrPath # Keep original path as value if resolution fails
@@ -310,6 +310,7 @@ Function Get-RemediationAction {
                 }
             }
 
+            $confirmationRequired = & $ruleField $rule 'ConfirmationRequired'
             $action = [PSCustomObject]@{
                 RemediationActionId = & $ruleField $rule 'RemediationActionId'
                 Title = & $ruleField $rule 'Title'
@@ -318,7 +319,7 @@ Function Get-RemediationAction {
                 TargetScriptPath = & $ruleField $rule 'TargetScriptPath'
                 TargetFunction = & $ruleField $rule 'TargetFunction'
                 ResolvedParameters = $resolvedParameters
-                ConfirmationRequired = if($rule.PSObject.Properties['ConfirmationRequired']) { $rule.ConfirmationRequired } else { $true }
+                ConfirmationRequired = if ($null -ne $confirmationRequired) { $confirmationRequired } else { $true }
                 Impact = & $ruleField $rule 'Impact'
                 SuccessCriteria = & $ruleField $rule 'SuccessCriteria'
                 RollbackScript = & $ruleField $rule 'RollbackScript' # May need parameter resolution too
@@ -333,9 +334,9 @@ Function Get-RemediationAction {
                 SuggestedActions = $actionsForThisItem # Already limited by MaxActionsPerInput if multiple rules matched one ID
                 Timestamp = (Get-Date -Format o)
             }) | Out-Null
-            Write-ActivityLog "Found $($actionsForThisItem.Count) actions for LookupID '$lookupId'."
+            Write-ActivityLog "Found $($actionsForThisItem.Count) actions for LookupID '$lookupIdForLog'."
         } else {
-            Write-ActivityLog "No matching remediation rules found for LookupID '$lookupId'." -Level "INFO"
+            Write-ActivityLog "No matching remediation rules found for LookupID '$lookupIdForLog'." -Level "INFO"
         }
     }
 
