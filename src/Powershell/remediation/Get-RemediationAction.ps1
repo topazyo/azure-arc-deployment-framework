@@ -268,9 +268,9 @@ Function Get-RemediationAction {
             }
         }
         if ($null -eq $lookupId) { # null would match a rule that has no ID
-            # The values can be raw event text, so only the type and the field names are logged. PSBase, because Keys can be an entry.
+            # The values can be raw event text, so only the type and the field names are logged. PSBase and BaseObject, because Keys and GetType can be a field.
             $fieldNames = if ($item -is [System.Collections.IDictionary]) { @($item.PSBase.Keys) } else { @($item.PSObject.Properties | ForEach-Object { $_.Name }) }
-            Write-ActivityLog "Could not determine a suitable LookupID from an input item of type '$($item.PSObject.TypeNames[0])' with the fields: $(($fieldNames -join ', ') -replace '[\p{C}\p{Zl}\p{Zp}]', ' ')" -Level "WARNING"
+            Write-ActivityLog "Could not determine a suitable LookupID from an input item of type '$($item.PSObject.BaseObject.GetType().FullName)' with the fields: $(($fieldNames -join ', ') -replace '[\p{C}\p{Zl}\p{Zp}]', ' ')" -Level "WARNING"
             continue
         }
 

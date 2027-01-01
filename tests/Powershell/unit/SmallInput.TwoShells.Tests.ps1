@@ -71,9 +71,10 @@ BeforeDiscovery {
         @{ Id = 'L14'; Title = 'without SuggestedRemediationId the first root cause counts'; Expected = 'REM_C,REM_NEXT;warnings=0;split=0' }
         @{ Id = 'L15'; Title = 'MatchedIssueId comes before IssueId'; Expected = 'REM_M,REM_NEXT;warnings=0;split=0' }
         @{ Id = 'L19'; Title = 'an item with a blank ID and a field GetType is skipped'; Expected = 'REM_NEXT;warnings=1;split=0' }
+        @{ Id = 'L20'; Title = 'a type name with a line break is not logged'; Expected = 'REM_NEXT;warnings=1;split=0' }
         @{ Id = 'L17'; Title = 'root causes that are one object are passed over'; Expected = 'REM_I,REM_NEXT;warnings=0;split=0' }
         @{ Id = 'L18'; Title = 'an empty list of root causes is passed over'; Expected = 'REM_I,REM_NEXT;warnings=0;split=0' }
-        @{ Id = 'L16'; Title = 'the workflow handles matches without MatchedIssueId, and names the ID that counted'; Expected = 'Completed;I=REM_I,Pattern=REM_S,I=REM_I,M=REM_M' }
+        @{ Id = 'L16'; Title = 'the workflow handles matches without MatchedIssueId, and names MatchedIssueId, IssueId or Pattern'; Expected = 'Completed;I=REM_I,Pattern=REM_S,I=REM_I,M=REM_M' }
 
         @{ Id = 'G1'; Title = 'ServiceCrashUnexpected has its service name'; Expected = 'REM_RestartService_Generic(ServiceName=himds)' }
         @{ Id = 'G2'; Title = 'ServiceRestartLoop has its service name'; Expected = 'REM_CheckServiceRecoveryOptions(ServiceName=himds)' }
@@ -340,6 +341,7 @@ Get-Case 'L13' { Get-Lookup ([pscustomobject]@{ IssueId = 'I'; MatchedIssueId = 
 Get-Case 'L14' { Get-Lookup ([pscustomobject]@{ IssueId = 'I'; MatchedIssueId = 'M'; PotentialRootCauses = @($cause) }) }
 Get-Case 'L15' { Get-Lookup ([pscustomobject]@{ IssueId = 'I'; MatchedIssueId = 'M' }) }
 Get-Case 'L19' { Get-Lookup ([pscustomobject]@{ MatchedIssueId = ' '; GetType = 'x' }) }
+Get-Case 'L20' { Get-Lookup ([pscustomobject]@{ PSTypeName = "T`nforged"; Text = 'x' }) }
 Get-Case 'L17' { Get-Lookup ([pscustomobject]@{ PotentialRootCauses = $cause; IssueId = 'I' }) }
 Get-Case 'L18' { Get-Lookup ([pscustomobject]@{ PotentialRootCauses = @(); IssueId = 'I' }) }
 Get-Case 'L16' {
