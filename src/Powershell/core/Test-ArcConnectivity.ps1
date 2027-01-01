@@ -10,7 +10,10 @@ function Test-ArcConnectivity {
         [Parameter()]
         [int]$TimeoutSeconds = 30,
         [Parameter()]
-        [string]$LogPath
+        [string]$LogPath,
+        # Used with -IncludeAMA: the Log Analytics host name starts with the workspace ID.
+        [Parameter()]
+        [string]$WorkspaceId
     )
 
     begin {
@@ -19,6 +22,7 @@ function Test-ArcConnectivity {
             StartTime = Get-Date
             Status = "Unknown"
             Endpoints = @{}
+            NotTested = @()
             NetworkDetails = @{}
             ProxyConfiguration = $null
             TLSConfiguration = $null
@@ -39,8 +43,20 @@ function Test-ArcConnectivity {
                 Required = $true
                 Service = 'Arc'
             }
-            'Azure Service Bus' = @{
-                Url = 'servicebus.windows.net'
+            'Azure Arc Notification Service' = @{
+                Url = 'guestnotificationservice.azure.com'
+                Port = 443
+                Required = $true
+                Service = 'Arc'
+            }
+            'Azure Arc Hybrid Identity' = @{
+                Url = 'gbl.his.arc.azure.com'
+                Port = 443
+                Required = $true
+                Service = 'Arc'
+            }
+            'Azure Arc Guest Configuration' = @{
+                Url = 'agentserviceapi.guestconfiguration.azure.com'
                 Port = 443
                 Required = $true
                 Service = 'Arc'
@@ -48,28 +64,29 @@ function Test-ArcConnectivity {
         }
 
         # Add AMA endpoints if requested
+        $workspaceError = $null
         if ($IncludeAMA) {
-            $amaEndpoints = @{
-                'Log Analytics' = @{
-                    Url = 'ods.opinsights.azure.com'
-                    Port = 443
-                    Required = $true
-                    Service = 'AMA'
-                }
-                'Log Analytics Gateway' = @{
-                    Url = 'oms.opinsights.azure.com'
-                    Port = 443
-                    Required = $true
-                    Service = 'AMA'
-                }
-                'Azure Monitor' = @{
-                    Url = 'global.handler.control.monitor.azure.com'
-                    Port = 443
-                    Required = $true
-                    Service = 'AMA'
+            $arcEndpoints['Azure Monitor'] = @{
+                Url = 'global.handler.control.monitor.azure.com'
+                Port = 443
+                Required = $true
+                Service = 'AMA'
+            }
+            if ($WorkspaceId) {
+                $workspace = Get-WorkspaceEndpoint -WorkspaceId $WorkspaceId
+                $workspaceError = $workspace.Error
+                if (-not $workspaceError) {
+                    $arcEndpoints['Log Analytics'] = @{
+                        Url = $workspace.Host
+                        Port = 443
+                        Required = $true
+                        Service = 'AMA'
+                    }
                 }
             }
-            $arcEndpoints += $amaEndpoints
+            else {
+                $connectivityResults.NotTested = @('Log Analytics was not tested: its host name starts with the workspace ID, and no -WorkspaceId was given.')
+            }
         }
 
         # Start logging if path provided
@@ -108,16 +125,36 @@ function Test-ArcConnectivity {
             $tlsConfig = Get-TLSConfiguration -ServerName $ServerName
             $connectivityResults.TLSConfiguration = $tlsConfig
 
+            # A malformed workspace ID fails its endpoint, and nothing is sent.
+            if ($workspaceError) {
+                $connectivityResults.Endpoints['Log Analytics'] = @{
+                    Url = $null
+                    Port = 443
+                    Required = $true
+                    Service = 'AMA'
+                    Error = $workspaceError
+                    DNS = @{ Success = $false; Error = $workspaceError }
+                    TCP = @{ Success = $false; ResponseTime = $null; Error = $workspaceError }
+                    SSL = $null
+                }
+            }
+
             # Test each endpoint
             foreach ($endpoint in $arcEndpoints.GetEnumerator()) {
                 Write-Verbose "Testing connectivity to $($endpoint.Key) ($($endpoint.Value.Url):$($endpoint.Value.Port))"
 
                 # Test DNS resolution
                 try {
-                    $dns = Resolve-DnsName -Name $endpoint.Value.Url -ErrorAction Stop
+                    # Alias (CNAME) and SOA records have no IPAddress.
+                    $addresses = @(Resolve-DnsName -Name $endpoint.Value.Url -ErrorAction Stop |
+                        Where-Object { $_.PSObject.Properties['IPAddress'] } |
+                        ForEach-Object { $_.IPAddress })
+                    if ($addresses.Count -eq 0) {
+                        throw "The name '$($endpoint.Value.Url)' has no address record."
+                    }
                     $dnsStatus = @{
                         Success = $true
-                        IPs = $dns.IPAddress
+                        IPs = $addresses
                     }
                 }
                 catch {
@@ -359,8 +396,22 @@ function Get-ConnectivityRecommendations {
 
     $recommendations = @()
 
+    # An endpoint with its own Error was not probed: advice on DNS, a firewall or a proxy does not apply to it.
+    $probed = @($Results.Endpoints.GetEnumerator() | Where-Object { -not $_.Value['Error'] })
+    $refused = @($Results.Endpoints.GetEnumerator() | Where-Object { $_.Value['Error'] })
+
+    if ($refused.Count -gt 0) {
+        $recommendations += @{
+            Issue = "Workspace ID"
+            Priority = "High"
+            Description = $refused[0].Value['Error']
+            Endpoints = $refused.Key -join ", "
+            Recommendation = "Give the ID of the Log Analytics workspace in the form of a GUID"
+        }
+    }
+
     # Check for DNS issues
-    $dnsIssues = @($Results.Endpoints.GetEnumerator() |
+    $dnsIssues = @($probed |
         Where-Object { -not $_.Value.DNS.Success })
 
     if ($dnsIssues.Count -gt 0) {
@@ -374,7 +425,7 @@ function Get-ConnectivityRecommendations {
     }
 
     # Check for TCP connectivity issues
-    $tcpIssues = @($Results.Endpoints.GetEnumerator() |
+    $tcpIssues = @($probed |
         Where-Object { -not $_.Value.TCP.Success })
 
     if ($tcpIssues.Count -gt 0) {
@@ -403,7 +454,7 @@ function Get-ConnectivityRecommendations {
 
     # Check for proxy issues. The proxy and TLS reads return $null when they fail.
     if ($Results.ProxyConfiguration -and $Results.ProxyConfiguration.ProxyEnabled) {
-        $proxyIssues = @($Results.Endpoints.GetEnumerator() |
+        $proxyIssues = @($probed |
             Where-Object { -not $_.Value.TCP.Success })
 
         if ($proxyIssues.Count -gt 0) {

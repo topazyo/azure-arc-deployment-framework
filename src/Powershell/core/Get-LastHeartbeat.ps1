@@ -377,10 +377,17 @@ function Get-AMAHeartbeat {
             $queryResults = Invoke-AzOperationalInsightsQuery -WorkspaceId $WorkspaceId -Query $query
 
             if ($queryResults.Results.LastHeartbeat) {
-                $result.LastHeartbeat = [datetime]$queryResults.Results.LastHeartbeat
+                # Log Analytics stores UTC, so a time without a zone is UTC. Text that is not a date throws.
+                $heartbeat = $queryResults.Results.LastHeartbeat
+                $result.LastHeartbeat = if ($heartbeat -isnot [datetime]) {
+                    $styles = [System.Globalization.DateTimeStyles]'AssumeUniversal, AdjustToUniversal'
+                    [datetime]::Parse("$heartbeat", [cultureinfo]::InvariantCulture, $styles)
+                }
+                elseif ($heartbeat.Kind -eq 'Unspecified') { [datetime]::SpecifyKind($heartbeat, 'Utc') }
+                else { $heartbeat.ToUniversalTime() }
 
                 # Calculate heartbeat age
-                $heartbeatAge = (Get-Date) - $result.LastHeartbeat
+                $heartbeatAge = [datetime]::UtcNow - $result.LastHeartbeat
 
                 # Determine status based on heartbeat age
                 if ($heartbeatAge.TotalMinutes -le 5) {

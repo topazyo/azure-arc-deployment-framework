@@ -6,13 +6,19 @@ Tests server reachability and required endpoint connectivity.
 Checks whether the target server is reachable, tests connectivity to the configured
 Arc and monitoring endpoints, optionally gathers detailed network data, and
 returns an overall connectivity result. The result is Failed when a required endpoint
-fails its TCP test or, on port 443, its TLS test.
+fails its TCP test or, on port 443, its TLS test. NotTested names a default endpoint that
+was left out; it does not affect the result.
 
 .PARAMETER ServerName
 Target server to test.
 
 .PARAMETER Endpoints
 Optional endpoint map to use instead of the built-in defaults.
+
+.PARAMETER WorkspaceId
+Log Analytics workspace ID in GUID form, used when -Endpoints is not given. The Log
+Analytics host name starts with this ID, so without it that endpoint is left out. An ID in
+another form fails the endpoint and is not sent anywhere.
 
 .PARAMETER TimeoutSeconds
 Timeout value used by downstream connectivity checks.
@@ -36,13 +42,17 @@ function Test-Connectivity {
         [Parameter()]
         [int]$TimeoutSeconds = 30,
         [Parameter()]
-        [switch]$DetailedOutput
+        [switch]$DetailedOutput,
+        [Parameter()]
+        [string]$WorkspaceId
     )
 
     begin {
         # Windows PowerShell 5.1 cannot use Ignore as a preference: Write-Error would throw NotSupportedException.
         if ("$ErrorActionPreference" -eq 'Ignore') { $ErrorActionPreference = 'SilentlyContinue' }
 
+        $notTested = @()
+        $workspaceError = $null
         if (-not $Endpoints) {
             $Endpoints = @{
                 'Arc Management' = @{
@@ -55,16 +65,25 @@ function Test-Connectivity {
                     Port = 443
                     Required = $true
                 }
-                'Log Analytics' = @{
-                    Host = 'ods.opinsights.azure.com'
-                    Port = 443
-                    Required = $true
-                }
                 'Monitor Gateway' = @{
                     Host = 'global.handler.control.monitor.azure.com'
                     Port = 443
                     Required = $true
                 }
+            }
+            if ($WorkspaceId) {
+                $workspace = Get-WorkspaceEndpoint -WorkspaceId $WorkspaceId
+                $workspaceError = $workspace.Error
+                if (-not $workspaceError) {
+                    $Endpoints['Log Analytics'] = @{
+                        Host = $workspace.Host
+                        Port = 443
+                        Required = $true
+                    }
+                }
+            }
+            else {
+                $notTested = @('Log Analytics was not tested: its host name starts with the workspace ID, and no -WorkspaceId was given.')
             }
         }
 
@@ -72,6 +91,7 @@ function Test-Connectivity {
             ServerName = $ServerName
             StartTime = Get-Date
             EndPoints = @{}
+            NotTested = $notTested
             OverallStatus = 'Unknown'
             NetworkDetails = @{}
         }
@@ -91,6 +111,15 @@ function Test-Connectivity {
                 Success = $true
                 ResponseTime = if ($pingProperties['ResponseTime']) { $pingTest.ResponseTime } elseif ($pingProperties['Latency']) { $pingTest.Latency } else { $null }
                 Address = "$($pingTest.Address)"
+            }
+
+            # A malformed workspace ID fails its endpoint, and nothing is sent.
+            if ($workspaceError) {
+                $results.EndPoints['Log Analytics'] = @{
+                    Name = 'Log Analytics'
+                    Required = $true
+                    TestResults = @(@{ Type = 'TCP'; Success = $false; ResponseTime = $null; Error = $workspaceError })
+                }
             }
 
             # Test each endpoint

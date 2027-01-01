@@ -121,7 +121,7 @@ Describe 'Module mode: Test-ArcPrerequisites' {
     # The call text shadows Test-NetConnection (ModuleModeCalls.ps1), so no Azure endpoint is reached.
     It 'runs its network checks without reaching Azure' {
         $network = @($script:P.Object.Checks | Where-Object { $_.Component -like 'Network-*' })
-        $network.Count | Should -Be 4
+        $network.Count | Should -Be 2
         @($network | Where-Object { $_.Status -ne $false }).Count | Should -Be 0
     }
     # AR-14 (Write-Log read unset framework globals under StrictMode), fixed by PR-30.

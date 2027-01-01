@@ -1456,7 +1456,7 @@ Describe 'Test-ArcPrerequisites.ps1 Coverage' {
         Mock Test-NetConnection { [PSCustomObject]@{ TcpTestSucceeded = $true } }
         Mock Get-WmiObject { [PSCustomObject]@{ Version = '10.0.20348'; Caption = 'Windows Server 2022'; FreeSpace = 50GB } }
         $result = Test-ArcPrerequisites -ServerName 'TEST-SRV'
-        @($result.Checks).Count | Should -Be 8
+        @($result.Checks).Count | Should -Be 6
         Should -Invoke Get-WmiObject -Times 2 -Exactly
         Should -Invoke Invoke-Command -Times 1 -Exactly
     }

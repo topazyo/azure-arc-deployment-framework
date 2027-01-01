@@ -99,10 +99,11 @@ Describe 'Test-ArcPrerequisites' {
                 Select-Object -ExpandProperty Status | Should -Be $true
         }
 
-        It 'Should validate AMA endpoint connectivity when workspace provided' {
+        It 'Should test the workspace only through its own check when workspace provided' {
             $result = Test-ArcPrerequisites -ServerName $testServer -WorkspaceId $testWorkspaceId
-            $result.Checks | Where-Object { $_.Component -eq 'Network-AMA' } | 
-                Select-Object -ExpandProperty Status | Should -Be $true
+            @($result.Checks | Where-Object { $_.Component -like 'Network-*' } | ForEach-Object { $_.Component }) -join ' ' |
+                Should -BeExactly 'Network-Arc Network-Authentication'
+            @($result.Checks | Where-Object { $_.Component -eq 'LogAnalytics' }).Count | Should -Be 1
         }
 
         It 'Should handle network connectivity failures' {

@@ -32,13 +32,13 @@ function Test-LAWorkspace {
         Details = ''
     }
 
-    # The ID becomes part of a host name, so accept nothing but the GUID form.
-    if ($WorkspaceId -cnotmatch '\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z') {
-        $result.Details = 'Workspace ID is not a GUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).'
+    $workspace = Get-WorkspaceEndpoint -WorkspaceId $WorkspaceId
+    if ($workspace.Error) {
+        $result.Details = $workspace.Error
         return $result
     }
 
-    $endpoint = "$WorkspaceId.ods.opinsights.azure.com"
+    $endpoint = $workspace.Host
     try {
         $connection = @(Test-NetConnection -ComputerName $endpoint -Port 443 -WarningAction SilentlyContinue -ErrorAction Stop)
         $reached = $connection.Count -eq 1 -and $null -ne $connection[0] -and
@@ -58,4 +58,20 @@ function Test-LAWorkspace {
         "Workspace endpoint $endpoint not reachable on port 443"
     }
     return $result
+}
+
+# The Log Analytics host of a workspace, or an Error for a malformed ID. The error does not repeat the ID.
+function Get-WorkspaceEndpoint {
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param (
+        [Parameter(Mandatory)]
+        [string]$WorkspaceId
+    )
+
+    # The ID becomes part of a host name, so accept nothing but the GUID form.
+    if ($WorkspaceId -cnotmatch '\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z') {
+        return @{ Host = $null; Error = 'Workspace ID is not a GUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).' }
+    }
+    return @{ Host = "$WorkspaceId.ods.opinsights.azure.com"; Error = $null }
 }
