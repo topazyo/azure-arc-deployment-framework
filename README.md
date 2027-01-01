@@ -113,7 +113,7 @@ Do not commit secrets (e.g., workspace keys) to repo; use secure storage or env 
 ## Usage
 
 ### Common Commands
-- **Build docs**: `pwsh -File scripts/Build-Documentation.ps1`
+- **Build docs**: `pwsh -File scripts/Build-Documentation.ps1` (writes to `build/docs`, which git ignores)
 - **Run Python tests**: `python -m pytest tests/Python`
 - **Run PowerShell tests** (CI or a disposable VM only; see the caution in Quickstart step 3): `pwsh -Command "Invoke-Pester -Path ./tests/Powershell -CI"`
 - **Lint Python**: `python -m flake8 src/Python`

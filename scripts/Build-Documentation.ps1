@@ -3,10 +3,16 @@ param (
     [Parameter()]
     [string]$SourcePath = "$PSScriptRoot\..\src",
     [Parameter()]
-    [string]$OutputPath = "$PSScriptRoot\..\docs",
+    [string]$OutputPath,
     [Parameter()]
     [switch]$GeneratePDF
 )
+
+# Not a param default: Windows PowerShell 5.1 leaves $PSScriptRoot empty there when it runs the script with -File.
+# build/ is ignored by git, so a default build changes no tracked file.
+if (-not $OutputPath) {
+    $OutputPath = "$PSScriptRoot\..\build\docs"
+}
 
 $script:SphinxVersion = '8.2.3'
 $script:SphinxThemeVersion = '3.0.2'
@@ -34,7 +40,7 @@ function Build-PowerShellDocs {
         Write-Information "Generated PowerShell markdown documentation"
 
         # Create external help
-        New-ExternalHelp -Path $docsPath -OutputPath (Join-Path $ModulePath "PowerShell\en-US") -Force
+        New-ExternalHelp -Path $docsPath -OutputPath (Join-Path $docsPath "en-US") -Force
         Write-Information "Generated PowerShell external help"
     }
     catch {
@@ -109,14 +115,11 @@ function Build-ReadmeDocs {
     try {
         Write-Information "Generating README documentation..."
 
-        # Copy main README
-        Copy-Item -Path "$SourcePath\..\README.md" -Destination $OutputPath -Force
-
         # Generate component READMEs
         $components = @(
-            @{Name = "PowerShell"; Path = "PowerShell"},
+            @{Name = "PowerShell"; Path = "Powershell"},
             @{Name = "Python"; Path = "Python"},
-            @{Name = "Configuration"; Path = "Config"}
+            @{Name = "Configuration"; Path = "config"}
         )
 
         foreach ($component in $components) {
