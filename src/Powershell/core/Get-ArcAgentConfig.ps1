@@ -248,19 +248,42 @@ function Get-ArcAgentConfig {
 
 <#
 .SYNOPSIS
+Tells whether a configuration name contains a secret word.
+
+.DESCRIPTION
+Ignores case in the same way in every culture: in a Turkish session -match does not
+find 'credential' in 'CREDENTIAL'. The Turkish letters U+0130 and U+0131 count as i,
+and the Kelvin sign U+212A as k. Start-AIRemediationWorkflow has a copy of this test,
+because that file also runs without the module.
+
+.PARAMETER Name
+Name of a property or a dictionary key.
+#>
+function Test-SecretConfigName {
+    [CmdletBinding()]
+    param ([string]$Name)
+
+    # No bare 'pass': it would match proxy 'bypass' lists.
+    $secretNamePattern = 'key|secret|password|passphrase|pwd|credential|creds|token|bearer|authorization|assertion|connectionstring|certificate|signature|protectedsettings|sasuri|sasurl'
+    $plainName = $Name -creplace '[\u0130\u0131]', 'i' -creplace '\u212A', 'k'
+    [regex]::IsMatch($plainName, $secretNamePattern, 'IgnoreCase, CultureInvariant')
+}
+
+<#
+.SYNOPSIS
 Redacts secret-bearing values in a parsed agent configuration object.
 
 .DESCRIPTION
-Walks the objects and arrays that ConvertFrom-Json returns, at any depth. A
-property whose name matches the secret-name pattern has its whole value,
-including any subtree, replaced with '*** REDACTED ***'. Dictionaries
-(ConvertFrom-Json -AsHashtable) are not supported. In a string that holds '://', and
+Walks the objects, dictionaries and arrays that ConvertFrom-Json returns, at any
+depth. A property or entry whose name contains a secret word (Test-SecretConfigName)
+has its whole value, including any subtree, replaced with '*** REDACTED ***'. A
+dictionary that cannot be changed is replaced whole. In a string that holds '://', and
 in any string under a name that contains 'proxy', the text between the scheme, if
 there is one, and the last '@' is replaced (Get-ProxyCredentialPattern). Any other secret stored under a name the
-pattern does not match is not redacted.
+test does not find is not redacted.
 
 .PARAMETER InputObject
-Parsed configuration (ConvertFrom-Json output). Objects are changed in place.
+Parsed configuration (ConvertFrom-Json output). Objects and dictionaries are changed in place.
 
 .PARAMETER UnderProxyName
 The value is under a name that contains 'proxy'. Set by the recursion.
@@ -275,9 +298,6 @@ function ConvertTo-RedactedArcConfig {
         [switch]$UnderProxyName
     )
 
-    # No bare 'pass': it would match proxy 'bypass' lists.
-    $secretNamePattern = 'key|secret|password|passphrase|pwd|credential|creds|token|bearer|authorization|assertion|connectionstring|certificate|signature|protectedsettings|sasuri|sasurl'
-
     if ($null -eq $InputObject -or $InputObject -is [System.ValueType]) {
         return $InputObject
     }
@@ -289,13 +309,34 @@ function ConvertTo-RedactedArcConfig {
         return $InputObject
     }
 
+    # Before the IEnumerable branch: foreach yields a dictionary itself, not its entries.
+    if ($InputObject -is [System.Collections.IDictionary]) {
+        try {
+            # PSBase, because Keys can be an entry. A copy of the keys, because the loop changes the dictionary.
+            # [object], because an ordered dictionary takes a number for a position.
+            foreach ($key in @($InputObject.PSBase.Keys)) {
+                if (Test-SecretConfigName -Name $key) {
+                    $InputObject[$key] = '*** REDACTED ***'
+                }
+                else {
+                    $InputObject[[object]$key] = ConvertTo-RedactedArcConfig -InputObject $InputObject[[object]$key] -UnderProxyName:($UnderProxyName -or $key -match 'proxy')
+                }
+            }
+        }
+        catch {
+            # A read-only dictionary, for example. Its secrets must not be returned.
+            return '*** REDACTED ***'
+        }
+        return $InputObject
+    }
+
     if ($InputObject -is [System.Collections.IEnumerable]) {
         # The leading comma keeps a one-element or empty array an array.
         return , @(foreach ($item in $InputObject) { ConvertTo-RedactedArcConfig -InputObject $item -UnderProxyName:$UnderProxyName })
     }
 
     foreach ($property in @($InputObject.PSObject.Properties)) {
-        if ($property.Name -match $secretNamePattern) {
+        if (Test-SecretConfigName -Name $property.Name) {
             $property.Value = '*** REDACTED ***'
         }
         else {

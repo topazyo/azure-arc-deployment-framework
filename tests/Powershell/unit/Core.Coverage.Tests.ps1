@@ -929,7 +929,7 @@ Describe 'Get-AMAConfig.ps1 Coverage' {
         $result = Get-AMAConfig -ServerName 'TEST-SRV'
         $result | Should -Not -BeNullOrEmpty
         $result.ServiceStatus | Should -Be 'Running'
-        # The files were parsed, not lost to an Error (a dictionary would overflow the redaction).
+        # The files were parsed, not lost to an Error (an Error would leave WorkspaceId empty).
         $result.WorkspaceId | Should -BeExactly 'ws-123'
     }
 
@@ -1896,8 +1896,7 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
     }
 
     It 'populates DCRs when MonitoringConfigJson has dataCollectionRules' {
-        # The parsed files are objects, as ConvertFrom-Json returns them: the redaction does not
-        # take a dictionary (PR-111).
+        # The parsed files are objects, as ConvertFrom-Json returns them.
         Mock Invoke-Command {
             @{
                 SettingsJson         = [PSCustomObject]@{ workspaceId = 'ws-dcr-test' }
@@ -2037,7 +2036,7 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
     }
 
     It 'Get-AMALogCollectionStatus aggregates logs events and buffer files when scriptblock runs locally' {
-        Mock Invoke-Command { & $ScriptBlock }
+        Mock Invoke-Command { & $ScriptBlock @ArgumentList }
         Mock Test-Path {
             $Path -in @(
                 'C:\Program Files\Azure Monitor Agent\Logs',
@@ -2075,6 +2074,9 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
         $result.BufferFileCount | Should -Be 2
         $result.BufferSize | Should -Be 60
         @($result.RecentErrors).Count | Should -Be 2
+        $result | ConvertTo-Json -Depth 5 | Should -Not -Match 'Error (one|two)'
+        $withText = Get-AMALogCollectionStatus -ServerName 'TEST-SRV' -IncludeSecrets
+        $withText.RecentErrors.Message -join ',' | Should -BeExactly 'Error one,Error two'
     }
 }
 

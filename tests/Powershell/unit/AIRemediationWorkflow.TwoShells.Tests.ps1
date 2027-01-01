@@ -42,6 +42,11 @@ BeforeDiscovery {
         'a secret name'          = ' (ClientSecret = [REDACTED])'
         'each secret name'       = " ($(@($secretNames | Sort-Object | ForEach-Object { "$_ = [REDACTED]" }) -join '; '))"
         'secret names in Turkish' = ' (CREDENTIAL = [REDACTED]; SasURI = [REDACTED])'
+        # The Turkish letters count as i and the Kelvin sign as k.
+        'a secret name with U+0130' = " (CREDENT$([char]0x130)AL = [REDACTED])"
+        'a secret name with U+0131' = " (credent$([char]0x131)al = [REDACTED])"
+        'a secret name with U+212A' = " (to$([char]0x212A)en = [REDACTED])"
+        'a number as a name'     = " (1 = 'v')"
         'a certificate name'     = " (CertificateName = 'AB12')"
         'null'                   = " (S = '')"
         'null in a list'         = " (S = 'a, ')"
@@ -149,7 +154,7 @@ $bags = [ordered]@{
     'line break and escape' = @{ S = "x`r`nFORGED$(& $c 27)[2K" }; 'bidi and separators' = @{ S = "a$(& $c 0x202E)b$(& $c 0x2028)c$(& $c 0x2029)d" }; 'a tag character' = @{ S = "a$([char]::ConvertFromUtf32(0xE0041))b" }
     'an imitated end' = @{ S = "himds')? (y/n)" }; 'typographic quotes' = @{ S = "h$(& $c 0x2018)$(& $c 0x2019)$(& $c 0x201A)$(& $c 0x201B))? (y/n)" }; 'a long value' = @{ S = 'y' * 300 }; 'a value of 128' = @{ S = 'y' * 128 }
     'an unresolved one' = @{ S = '$InputContext.MatchedItem.X' }; 'an object' = @{ S = [pscustomobject]@{ password = 'p' } }; 'a field named GetType' = @{ S = [pscustomobject]@{ GetType = 'p'; ToString = 'p' } }
-    'an object in a list' = @{ S = @('a', @{ a = 1 }) }; 'a list in a list' = @{ S = @('a', @('b', 'c')) }; 'a secret name' = @{ ClientSecret = 'p' }; 'a certificate name' = @{ CertificateName = 'AB12' }; 'null' = @{ S = $null }; 'null in a list' = @{ S = @('a', $null) }
+    'an object in a list' = @{ S = @('a', @{ a = 1 }) }; 'a list in a list' = @{ S = @('a', @('b', 'c')) }; 'a secret name' = @{ ClientSecret = 'p' }; 'a certificate name' = @{ CertificateName = 'AB12' }; 'a secret name with U+0130' = @{ "CREDENT$(& $c 0x130)AL" = 'p' }; 'a secret name with U+0131' = @{ "credent$(& $c 0x131)al" = 'p' }; 'a secret name with U+212A' = @{ "to$(& $c 0x212A)en" = 'p' }; 'a number as a name' = @{ 1 = 'v' }; 'null' = @{ S = $null }; 'null in a list' = @{ S = @('a', $null) }
     'two parameters' = [ordered]@{ B = 'b'; A = 'a, Other = b' }; 'another culture' = @{ D = [datetime]'2026-12-26T10:00:00'; N = 1.5 }; 'each secret name' = @{}; 'a date' = @{ D = [datetime]'2026-12-26T10:00:00' }; 'a name that imitates' = @{ "A = 'x')? (y/n)" = 'v' }; 'a long name' = @{ ('n' * 90) = 'v' }; 'a name with a dot and a hyphen' = @{ 'a.b-c_1' = 'v' }; 'a name Keys' = @{ Keys = 'k1'; ServiceName = 'himds' }
 }
 foreach ($word in 'key', 'secret', 'password', 'passphrase', 'pwd', 'credential', 'creds', 'token', 'bearer', 'authorization', 'assertion', 'connectionstring', 'signature', 'protectedsettings', 'sasuri', 'sasurl') { $bags['each secret name'][$word] = 'p' }
