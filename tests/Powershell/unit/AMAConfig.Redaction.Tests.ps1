@@ -49,10 +49,10 @@ BeforeAll {
     function script:New-Sentinel { 'AMASNTL' + [guid]::NewGuid().ToString('N') }
 
     function script:Invoke-AmaConfig {
-        param([switch]$IncludeSecrets)
-        InModuleScope $script:ModuleName -Parameters @{ Server = $script:Server; Raw = [bool]$IncludeSecrets } {
-            param($Server, $Raw)
-            Get-AMAConfig -ServerName $Server -IncludeSecrets:$Raw
+        param([switch]$IncludeSecrets, [switch]$Detailed)
+        InModuleScope $script:ModuleName -Parameters @{ Server = $script:Server; Raw = [bool]$IncludeSecrets; Full = [bool]$Detailed } {
+            param($Server, $Raw, $Full)
+            Get-AMAConfig -ServerName $Server -IncludeSecrets:$Raw -Detailed:$Full
         }
     }
 
@@ -253,5 +253,77 @@ Describe 'Get-AMAConfig secret redaction (PR-111)' {
         Get-ErrorText $r | Should -BeNullOrEmpty
         Should -Invoke Invoke-Command -ModuleName $script:ModuleName -Times 1 -Exactly
         Should -Invoke Get-RemoteServiceStatus -ModuleName $script:ModuleName -Times 1 -Exactly
+    }
+
+    Context 'the text of the error events (PR-132)' {
+        BeforeAll {
+            # The host can lack the Az modules, and with them the call would reach Azure.
+            InModuleScope $script:ModuleName { function script:Get-AzConnectedMachine { } }
+
+            function script:Invoke-LogStatus {
+                param([switch]$IncludeSecrets)
+                InModuleScope $script:ModuleName -Parameters @{ Server = $script:Server; Raw = [bool]$IncludeSecrets } {
+                    param($Server, $Raw)
+                    Get-AMALogCollectionStatus -ServerName $Server -IncludeSecrets:$Raw
+                }
+            }
+        }
+
+        AfterAll {
+            InModuleScope $script:ModuleName { Remove-Item -Path Function:script:Get-AzConnectedMachine }
+        }
+
+        BeforeEach {
+            $m = $script:ModuleName
+            $script:AmaFiles = New-AmaFile -Sentinel (New-Sentinel)
+            $script:EventText = New-Sentinel
+            $script:SentText = $null
+            Mock Invoke-Command -ModuleName $m -ParameterFilter { "$ScriptBlock" -match 'CurrentControlSet|AzureMonitorAgent\.exe' } { $null }
+            # The log read runs here as it runs on the target, with the arguments it was sent. What it
+            # returns is kept as text, because the caller can change the objects.
+            Mock Invoke-Command -ModuleName $m -ParameterFilter { "$ScriptBlock" -match 'Get-WinEvent' } {
+                $sent = & $ScriptBlock @ArgumentList
+                $script:SentText = $sent | ConvertTo-Json -Depth 5
+                $sent
+            }
+            # Two files, because one has no Count under the StrictMode of the module. The target has no StrictMode.
+            Mock Test-Path -ModuleName $m { $true }
+            Mock Get-ChildItem -ModuleName $m { [PSCustomObject]@{ Length = 1 }; [PSCustomObject]@{ Length = 2 } }
+            Mock Get-WinEvent -ModuleName $m {
+                foreach ($id in 101, 102) {
+                    [PSCustomObject]@{ LevelDisplayName = 'Error'; TimeCreated = [datetime]'2026-01-02'; Message = "$($script:EventText)-$id"; Id = $id }
+                    [PSCustomObject]@{ LevelDisplayName = 'Warning'; TimeCreated = [datetime]'2026-01-03'; Message = "$($script:EventText)-warning"; Id = 200 }
+                }
+            }
+        }
+
+        It 'stays on the target by default, through <Command>' -ForEach @(
+            @{ Command = 'Get-AMALogCollectionStatus'; Read = { Invoke-LogStatus } }
+            @{ Command = 'Get-AMAConfig -Detailed'; Read = { (Invoke-AmaConfig -Detailed).LogCollection } }
+        ) {
+            $status = & $Read
+
+            $status.RecentErrorCount | Should -Be 2
+            $status.RecentErrors.Id -join ',' | Should -BeExactly '101,102'
+            foreach ($entry in $status.RecentErrors) {
+                (@($entry.Keys | Sort-Object) -join ',') | Should -BeExactly 'Id,TimeCreated'
+                $entry.TimeCreated | Should -Be ([datetime]'2026-01-02')
+            }
+            $status | ConvertTo-Json -Depth 5 | Should -Not -Match $script:EventText
+            $script:SentText | Should -Match '101'
+            $script:SentText | Should -Not -Match $script:EventText
+            Should -Invoke Get-WinEvent -ModuleName $script:ModuleName -Times 1 -Exactly
+        }
+
+        It 'is returned with -IncludeSecrets, through <Command>' -ForEach @(
+            @{ Command = 'Get-AMALogCollectionStatus'; Read = { Invoke-LogStatus -IncludeSecrets } }
+            @{ Command = 'Get-AMAConfig -Detailed'; Read = { (Invoke-AmaConfig -Detailed -IncludeSecrets).LogCollection } }
+        ) {
+            $status = & $Read
+
+            $status.RecentErrors.Message -join ',' | Should -BeExactly "$($script:EventText)-101,$($script:EventText)-102"
+            $status.RecentErrors.Id -join ',' | Should -BeExactly '101,102'
+            Should -Invoke Get-WinEvent -ModuleName $script:ModuleName -Times 1 -Exactly
+        }
     }
 }

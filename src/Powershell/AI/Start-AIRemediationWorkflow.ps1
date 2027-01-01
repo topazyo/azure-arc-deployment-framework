@@ -476,7 +476,7 @@ Function Start-AIRemediationWorkflow {
         $parameters = & $readField $Action 'ResolvedParameters'
         if ($type -cne 'Manual' -or $parameters -isnot [System.Collections.IDictionary]) { return '' }
 
-        # The secret names of ConvertTo-RedactedArcConfig without 'certificate': CertificateName holds a thumbprint.
+        # A copy of Test-SecretConfigName (Get-ArcAgentConfig.ps1) without 'certificate': CertificateName holds a thumbprint.
         $secretName = 'key|secret|password|passphrase|pwd|credential|creds|token|bearer|authorization|assertion|connectionstring|signature|protectedsettings|sasuri|sasurl'
         $shownTypes = [string], [bool], [byte], [sbyte], [int16], [uint16], [int], [uint32], [long], [uint64], [single], [double], [decimal], [bigint]
         $texts = foreach ($name in @($parameters.PSBase.Keys | Sort-Object)) { # PSBase, because Keys can be a parameter
@@ -488,7 +488,8 @@ Function Start-AIRemediationWorkflow {
                 elseif (@($shownTypes | Where-Object { $item -is $_ }).Count -gt 0) { [string]$item }
                 else { $isShown = $false }
             }
-            $text = if ([regex]::IsMatch($name, $secretName, 'IgnoreCase, CultureInvariant')) { '[REDACTED]' }
+            $plainName = $name -creplace '[\u0130\u0131]', 'i' -creplace '\u212A', 'k'
+            $text = if ([regex]::IsMatch($plainName, $secretName, 'IgnoreCase, CultureInvariant')) { '[REDACTED]' }
             elseif ($value -is [string] -and $value.StartsWith('$InputContext.', [System.StringComparison]::Ordinal)) { 'not found in the input' }
             elseif (-not $isShown) { 'object, not shown' }
             else {

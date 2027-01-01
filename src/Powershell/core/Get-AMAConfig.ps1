@@ -7,9 +7,10 @@ Collects AMA service state, configuration files, workspace binding, data
 collection rule metadata, and optional registry, version, Azure association,
 and log-collection details for a target server. Unless -IncludeSecrets is
 passed, every value whose name matches ConvertTo-RedactedArcConfig's
-secret-name pattern is replaced with '*** REDACTED ***' at any depth in the
+secret-name test is replaced with '*** REDACTED ***' at any depth in the
 returned settings, agent and monitoring files, the DCR data sources included.
-URLs and proxy values in them are redacted by that function too.
+URLs and proxy values in them are redacted by that function too. The error events of
+-Detailed hold no message text without it.
 
 .PARAMETER ServerName
 Target server to inspect.
@@ -18,8 +19,8 @@ Target server to inspect.
 Includes registry, version, Azure DCR association, and log collection details.
 
 .PARAMETER IncludeSecrets
-Returns the AMA configuration files without redaction. No in-module caller
-passes it; never log its output.
+Returns the AMA configuration files without redaction and, with -Detailed, the
+message text of the error events. No in-module caller passes it; never log its output.
 
 .OUTPUTS
 PSCustomObject
@@ -214,7 +215,7 @@ function Get-AMAConfig {
                 }
 
                 # Get log collection status
-                $logCollectionStatus = Get-AMALogCollectionStatus -ServerName $ServerName
+                $logCollectionStatus = Get-AMALogCollectionStatus -ServerName $ServerName -IncludeSecrets:$IncludeSecrets
                 if ($logCollectionStatus) {
                     $configResult.LogCollection = $logCollectionStatus
                 }
@@ -238,13 +239,22 @@ Summarizes AMA log volume, recent errors, and buffer usage.
 
 .PARAMETER ServerName
 Target server to inspect.
+
+.PARAMETER IncludeSecrets
+Adds the message text of the error events, which can quote configuration values.
+Without it the text stays on the target.
 #>
 function Get-AMALogCollectionStatus {
     [CmdletBinding()]
-    param ([string]$ServerName)
+    param (
+        [string]$ServerName,
+        [switch]$IncludeSecrets
+    )
 
     try {
-        $logStatus = Invoke-Command -ComputerName $ServerName -ScriptBlock {
+        $logStatus = Invoke-Command -ComputerName $ServerName -ArgumentList $IncludeSecrets.IsPresent -ScriptBlock {
+            param ([bool]$IncludeMessage)
+
             # Check log directories
             $logPath = "C:\Program Files\Azure Monitor Agent\Logs"
             $logFiles = if (Test-Path $logPath) { Get-ChildItem $logPath -Recurse -File } else { @() }
@@ -267,11 +277,12 @@ function Get-AMALogCollectionStatus {
                 BufferFileCount = $bufferFiles.Count
                 BufferSize = $bufferSize
                 RecentErrors = $errorEvents | Select-Object -First 5 | ForEach-Object {
-                    @{
+                    $recentError = @{
                         TimeCreated = $_.TimeCreated
-                        Message = $_.Message
                         Id = $_.Id
                     }
+                    if ($IncludeMessage) { $recentError.Message = $_.Message }
+                    $recentError
                 }
             }
         }

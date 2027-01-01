@@ -30,7 +30,7 @@ Changing one of these needs the owner's approval and a test that fails without i
 | Arguments for the Python process are quoted by one helper. | `ConvertTo-NativeArgumentString`, used by both scripts in `src/Powershell/AI` that start the engine |
 | The onboarding command is returned, never run. The secret stays a `SecureString`, and the command holds a placeholder. | `src/Powershell/core/New-ArcDeployment.ps1` |
 | A remediation action runs only if the allowlist names it, with the listed arguments. `Script` and `Function` actions are refused. | `src/Powershell/remediation/Start-RemediationAction.ps1` |
-| Known sensitive keys and values are redacted in logs, diagnostics and configuration output. A new output path needs the same step. | `src/Python/common/security.py`, `Get-ArcAgentConfig`, `Start-ArcDiagnostics`, `Get-AMAConfig` |
+| Known sensitive keys and values are redacted in logs, diagnostics and configuration output. A new output path needs the same step. | `src/Python/common/security.py`, `Get-ArcAgentConfig`, `Start-ArcDiagnostics`, `Get-AMAConfig`, `Start-AIRemediationWorkflow` |
 | Functions with side effects support `-WhatIf` and `-Confirm`. `Install-AMAExtension` does not. | `src/Powershell`, as `CLAUDE.md` requires |
 | Workflows have a read-only token and use actions pinned by commit. Secrets are scanned on every push. | `.github/workflows` |
 
