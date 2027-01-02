@@ -161,7 +161,6 @@ function Invoke-Case {
 '@
         $engine = $common + @'
 
-# The command names its output files after the correlation ID, so two runs must not share a folder.
 $env:TMP = $env:TEMP = $env:PATH = $Work
 $log = [System.IO.Path]::Combine($Work, 'launcher.log')
 function Reset-Call { [System.IO.File]::WriteAllText($log, '') }

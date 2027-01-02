@@ -6,7 +6,8 @@
 # full path that was checked.
 # Unit rows read ACLs from a mocked Get-Acl built from SDDL (Get-Acl is the only cmdlet the check calls);
 # folders, files and junctions are real. A separate Describe runs the check on real ACLs. The call-site
-# rows mock Start-Process, or run a child pwsh whose engine stand-in writes a marker when it starts.
+# rows mock Start-PredictiveInsightsProcess (Get-PredictiveInsights) or Start-Process
+# (Start-AIRemediationWorkflow), or run a child pwsh whose engine stand-in writes a marker when it starts.
 
 BeforeAll {
     $script:ModuleName = 'AzureArcFramework'

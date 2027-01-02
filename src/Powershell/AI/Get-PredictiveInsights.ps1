@@ -413,12 +413,11 @@ function Get-PredictiveInsights {
         do {
             $attempt++
             $timedOut    = $false
-            $stdOutFile  = [System.IO.Path]::Combine(
-                [System.IO.Path]::GetTempPath(),
-                "arc_stdout_${CorrelationId}_${attempt}.txt")
-            $stdErrFile  = [System.IO.Path]::Combine(
-                [System.IO.Path]::GetTempPath(),
-                "arc_stderr_${CorrelationId}_${attempt}.txt")
+            # Random names: the caller chooses the correlation ID, which can hold characters that a
+            # file name cannot and can be the same in two calls that run at the same time.
+            $fileId      = [System.Guid]::NewGuid().ToString('N')
+            $stdOutFile  = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "arc_stdout_$fileId.txt")
+            $stdErrFile  = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "arc_stderr_$fileId.txt")
 
             # A launch failure ends the call. The flag ends it also when the caller silences the
             # throw; $process can still hold an earlier run that timed out.
@@ -436,24 +435,36 @@ function Get-PredictiveInsights {
                 # A process that the engine started can hold the streams open after the engine has
                 # ended, so the wait for the copies has a limit. Test mocks are not a Process.
                 if ($process -is [System.Diagnostics.Process]) {
-                    $copied = $process.OutputCopy.AsyncWaitHandle.WaitOne(5000)
-                    foreach ($file in $process.OutputFile) { $file.Dispose() }
+                    $copied = [System.Threading.Tasks.Task]::WhenAll($process.OutputCopy).AsyncWaitHandle.WaitOne(5000)
                     # A copy that failed (a full disk, for one) ends the call: a retry would fail too.
-                    if ($copied -and $process.OutputCopy.IsFaulted) { throw $process.OutputCopy.Exception.GetBaseException() }
+                    # Tested before the files are closed, because a close can fail too and would hide this error.
+                    foreach ($copy in $process.OutputCopy) { if ($copy.IsFaulted) { throw $copy.Exception.GetBaseException() } }
+                    # Not guarded: the last bytes are written here, and a full disk can show up first.
+                    foreach ($file in $process.OutputFile) { $file.Dispose() }
                     if (-not $copied) { Write-Verbose "AI Engine output not read to its end: another process holds it open (CorrelationId: $CorrelationId)." }
                 }
+
+                $stdOut = Get-Content -Path $stdOutFile -Raw -ErrorAction SilentlyContinue
+                $stdErr = Get-Content -Path $stdErrFile -Raw -ErrorAction SilentlyContinue
+                if ($null -eq $stdOut) { $stdOut = '' }
+                if ($null -eq $stdErr) { $stdErr = '' }
             }
             catch {
                 $launchFailed = $true
                 throw
             }
-
-            $stdOut = Get-Content -Path $stdOutFile -Raw -ErrorAction SilentlyContinue
-            $stdErr = Get-Content -Path $stdErrFile -Raw -ErrorAction SilentlyContinue
-            if ($null -eq $stdOut) { $stdOut = '' }
-            if ($null -eq $stdErr) { $stdErr = '' }
-            Remove-Item $stdOutFile -ErrorAction SilentlyContinue
-            Remove-Item $stdErrFile -ErrorAction SilentlyContinue
+            finally {
+                # Also runs when the user stops the command. Each step has its own guard, so that one that
+                # fails neither hides the first error nor skips the others.
+                if ($process -is [System.Diagnostics.Process]) {
+                    foreach ($file in $process.OutputFile) {
+                        try { $file.Dispose() } catch { Write-Verbose "An AI Engine output file was not closed cleanly: $($_.Exception.Message)" }
+                    }
+                }
+                foreach ($path in $stdOutFile, $stdErrFile) {
+                    try { Remove-Item $path -ErrorAction SilentlyContinue } catch { Write-Verbose "An AI Engine output file was not removed: $($_.Exception.Message)" }
+                }
+            }
 
             if ($timedOut) {
                 Write-PredictiveInsightsLog -Message "AI Engine timed out after $TimeoutSeconds seconds (attempt $attempt/$maxAttempts, CorrelationId: $CorrelationId)" `
@@ -532,8 +543,8 @@ function Get-PredictiveInsights {
 # Starts the engine, sends its two output streams to files and returns the process at once.
 # Not Start-Process -PassThru: on Windows PowerShell 5.1 that loses the exit code of a process that
 # ends before its handle is opened. [Process]::Start opens the handle itself.
-# The returned process carries OutputCopy, a task that ends when both streams are copied, and
-# OutputFile, the two open files. The caller waits for the task, then closes the files.
+# The returned process carries OutputCopy, the two tasks that copy the streams, and OutputFile, the
+# two open files. The caller waits for both tasks, then closes the files.
 function Start-PredictiveInsightsProcess {
     [CmdletBinding(SupportsShouldProcess)]
     param(
@@ -571,7 +582,7 @@ function Start-PredictiveInsightsProcess {
         $process.StandardError.BaseStream.CopyToAsync($files[1])
     )
     $process | Add-Member -PassThru -NotePropertyMembers @{
-        OutputCopy = [System.Threading.Tasks.Task]::WhenAll($copies)
+        OutputCopy = $copies
         OutputFile = $files
     }
 }

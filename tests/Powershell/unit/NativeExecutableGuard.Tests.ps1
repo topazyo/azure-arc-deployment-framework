@@ -147,7 +147,10 @@ Describe 'Resolve-NativeExecutable' {
 
     It 'refuses a name that holds a wildcard and resolves to nothing' {
         Get-FirstApplication -Name 'pr117-nothing*' | Should -BeNullOrEmpty
-        { Resolve-NativeExecutable -Name 'pr117-nothing*' } | Should -Throw -ExpectedMessage "Python executable 'pr117-nothing*' holds a wildcard character*"
+        $thrown = { Resolve-NativeExecutable -Name 'pr117-nothing*' } |
+            Should -Throw -ExpectedMessage "Python executable 'pr117-nothing*' holds a wildcard character*" -PassThru
+        # Two commands show this message, and only one of them starts Python with Start-Process.
+        $thrown.Exception.Message | Should -Not -BeLike '*Start-Process*'
     }
 
     It 'refuses a quoted path' {

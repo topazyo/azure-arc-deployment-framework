@@ -165,15 +165,9 @@ Describe 'Get-PredictiveInsights: native argument passing' {
         $r.PSServerName | Should -BeExactly 'SRV03'
     }
 
-    It 'passes a correlation ID that contains a quote as one quoted argument' {
-        # A quote cannot reach Python here: the correlation ID is also part of the redirect file
-        # names, and a quote is not allowed in a Windows file name (a residual). This row checks
-        # the string handed to Start-PredictiveInsightsProcess instead.
-        Mock Start-PredictiveInsightsProcess -ModuleName $script:ModuleName { throw 'mocked' }
-        try { Get-PredictiveInsights -ServerName 'SRV04' -CorrelationId 'c"d' @common | Out-Null } catch { $null = $_ }
-        Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 1 -Exactly -ParameterFilter {
-            $ArgumentList.Count -eq 1 -and $ArgumentList[0] -clike '* "--correlation-id" "c\"d"'
-        }
+    It 'passes a correlation ID that contains a quote as one argument' {
+        $r = Get-PredictiveInsights -ServerName 'SRV04' -CorrelationId 'c"d' @common
+        Format-Argv $r.argv | Should -BeExactly (Format-Argv @('--servername', 'SRV04', '--analysistype', 'Full', '--correlation-id', 'c"d'))
     }
 
     It 'refuses a server name that contains a NUL character before starting Python' {

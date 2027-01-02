@@ -45,7 +45,7 @@ function Resolve-NativeExecutable {
     # then started python.bat beside it (PR-117). A path holding one is refused.
     $resolved = if ($application) { $application.Source } else { $Name }
     if ($resolved -match '[*?\[\]]') {
-        throw "Python executable '$resolved' holds a wildcard character (*, ?, [ or ]), which Start-Process would expand; pass the path of python.exe."
+        throw "Python executable '$resolved' holds a wildcard character (*, ?, [ or ]), which could make another file start; pass the path of python.exe."
     }
     return $resolved
 }
