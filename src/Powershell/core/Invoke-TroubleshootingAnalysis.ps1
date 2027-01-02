@@ -47,7 +47,7 @@ function Invoke-TroubleshootingAnalysis {
         # read is recorded and the analysis still runs, since the checks below do not need it.
         $patternSet = $null
         try {
-            $patternFile = Get-Content -LiteralPath $ConfigPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $patternFile = Get-Content -LiteralPath $ConfigPath -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
             $patternSet = Get-TroubleshootingValue $patternFile 'patterns'
         }
         catch {

@@ -29,7 +29,7 @@ function Set-DataCollectionRules {
             if (-not $defaultConfigs -and $RuleType -ne 'Custom') {
                 # The templates ship in the module's config root, not the caller's working directory (AR-49).
                 $templatePath = Join-Path $script:ConfigPath 'dcr-templates.json'
-                $defaultConfigs = Get-Content -LiteralPath $templatePath -Raw -ErrorAction Stop | ConvertFrom-Json
+                $defaultConfigs = Get-Content -LiteralPath $templatePath -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json
             }
 
             # Select base configuration. The template file keeps each type under 'templates' (AR-49).

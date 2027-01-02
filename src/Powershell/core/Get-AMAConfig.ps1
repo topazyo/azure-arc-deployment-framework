@@ -71,15 +71,15 @@ function Get-AMAConfig {
                 if (Test-Path $configPath) {
                     $files = @{
                         SettingsJson = if (Test-Path "$configPath\settings.json") {
-                            Get-Content "$configPath\settings.json" -Raw | ConvertFrom-Json
+                            Get-Content "$configPath\settings.json" -Encoding UTF8 -Raw | ConvertFrom-Json
                         } else { $null }
 
                         AgentJson = if (Test-Path "$configPath\agent.json") {
-                            Get-Content "$configPath\agent.json" -Raw | ConvertFrom-Json
+                            Get-Content "$configPath\agent.json" -Encoding UTF8 -Raw | ConvertFrom-Json
                         } else { $null }
 
                         MonitoringConfigJson = if (Test-Path "$configPath\monitoring_config.json") {
-                            Get-Content "$configPath\monitoring_config.json" -Raw | ConvertFrom-Json
+                            Get-Content "$configPath\monitoring_config.json" -Encoding UTF8 -Raw | ConvertFrom-Json
                         } else { $null }
                     }
                     return $files

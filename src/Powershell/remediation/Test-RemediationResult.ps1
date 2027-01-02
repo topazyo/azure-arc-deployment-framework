@@ -31,7 +31,7 @@ Function Test-RemediationResult {
             if (-not (Test-Path (Split-Path $Path -Parent) -PathType Container)) {
                 New-Item -ItemType Directory -Path (Split-Path $Path -Parent) -Force -ErrorAction Stop | Out-Null
             }
-            Add-Content -Path $Path -Value $logEntry -ErrorAction Stop
+            Add-Content -Path $Path -Value $logEntry -Encoding UTF8 -ErrorAction Stop
         }
         catch {
             Write-Warning "ACTIVITY_LOG_FAIL: Failed to write to activity log file $Path. Error: $($_.Exception.Message). Logging to console instead."

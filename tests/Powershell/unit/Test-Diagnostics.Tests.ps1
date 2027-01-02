@@ -11,6 +11,7 @@ BeforeAll {
     $global:AzureArcFramework_LogPath = Join-Path $TestDrive 'ArcDiagnostics.log'
 
     Import-Module (Join-Path $PSScriptRoot '..\..\..\src\Powershell\AzureArcFramework.psd1') -Force
+    . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\utils\ConvertTo-ReportJson.ps1')
     . (Join-Path $PSScriptRoot '..\..\..\src\Powershell\core\Start-ArcDiagnostics.ps1')
     # Start-ArcDiagnostics.ps1 no longer carries its own copies of these (PR-38); load the real
     # ones so their mocks below keep the -ServerName parameter the -ParameterFilters read.

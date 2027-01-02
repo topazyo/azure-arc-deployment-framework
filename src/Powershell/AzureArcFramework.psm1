@@ -31,7 +31,7 @@ try {
     foreach ($file in $configFiles) {
         $filePath = Join-Path $script:ConfigPath $file
         if (Test-Path $filePath) {
-            $script:Config[$file.Replace('.json','')] = Get-Content $filePath -Raw | ConvertFrom-Json
+            $script:Config[$file.Replace('.json','')] = Get-Content $filePath -Encoding UTF8 -Raw | ConvertFrom-Json
         }
         elseif ($file -eq 'ai_config.json') {
             Write-Error "Critical configuration file not found: $file at $filePath"

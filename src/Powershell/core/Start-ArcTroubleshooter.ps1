@@ -157,7 +157,7 @@ function Start-ArcTroubleshooter {
         # Generate detailed report
         $report = Get-TroubleshootingReportObject -Session $troubleshootingSession
         $reportPath = Join-Path $OutputPath "TroubleshootingReport_$(Get-Date -Format 'yyyyMMdd_HHmmss').json"
-        $report | ConvertTo-Json -Depth 10 | Out-File $reportPath
+        $report | ConvertTo-ReportJson | Out-File -Encoding UTF8 $reportPath
 
         if ($transcriptStarted) { Stop-Transcript | Out-Null }
         return [PSCustomObject]$troubleshootingSession

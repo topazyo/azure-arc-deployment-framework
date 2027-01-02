@@ -54,7 +54,7 @@ Function ConvertTo-AIFeatures {
             if (-not (Test-Path (Split-Path $Path -Parent) -PathType Container)) {
                 New-Item -ItemType Directory -Path (Split-Path $Path -Parent) -Force -ErrorAction Stop | Out-Null
             }
-            Add-Content -Path $Path -Value $logEntry -ErrorAction Stop
+            Add-Content -Path $Path -Value $logEntry -Encoding UTF8 -ErrorAction Stop
         }
         catch {
             Write-Warning "ACTIVITY_LOG_FAIL: Failed to write to activity log file $Path. Error: $($_.Exception.Message). Logging to console instead."
@@ -71,7 +71,8 @@ Function ConvertTo-AIFeatures {
             Write-ActivityLog "Loading FeatureDefinition from path: $featureDefPath"
             if (Test-Path $featureDefPath -PathType Leaf) {
                 try {
-                    $loadedFeatureDef = Get-Content -Path $featureDefPath -Raw | ConvertFrom-Json -ErrorAction Stop
+                    # ForEach-Object unwraps a definition in [ ] on 5.1, as PowerShell 7 does itself.
+                    $loadedFeatureDef = Get-Content -Path $featureDefPath -Encoding UTF8 -Raw | ConvertFrom-Json -ErrorAction Stop | ForEach-Object { $_ }
                     Write-ActivityLog "Successfully loaded FeatureDefinition from JSON."
                 } catch {
                     Write-ActivityLog "Failed to load or parse FeatureDefinition JSON from '$featureDefPath'. Error: $($_.Exception.Message)" -Level "ERROR"
@@ -84,6 +85,17 @@ Function ConvertTo-AIFeatures {
             $loadedFeatureDef = $FeatureDefinition
         } else {
             Write-ActivityLog "Invalid FeatureDefinition parameter type: $($FeatureDefinition.GetType().FullName). Expected path (string) or object (hashtable/pscustomobject)." -Level "ERROR"
+        }
+    }
+
+    # A definition may omit any field except propertyName. Under the module's StrictMode a dot-read of a missing field throws.
+    $readField = { param($o, $n) if ($o -is [System.Collections.IDictionary]) { $o[$n] } elseif ($o.PSObject.Properties[$n]) { $o.PSObject.Properties[$n].Value } }
+    if ($loadedFeatureDef) {
+        $sections = 'textProperties', 'numericalProperties', 'dateTimeProperties' | Where-Object {
+            if ($loadedFeatureDef -is [System.Collections.IDictionary]) { $loadedFeatureDef.Contains($_) } else { $loadedFeatureDef.PSObject.Properties[$_] }
+        }
+        if (-not $sections) {
+            throw 'The FeatureDefinition has none of textProperties, numericalProperties and dateTimeProperties.'
         }
     }
 
@@ -128,35 +140,40 @@ Function ConvertTo-AIFeatures {
             # $features.Add("InputObject_Original", $item)
 
             # Process Text Properties
-            if ($loadedFeatureDef.textProperties) {
-                foreach ($textPropDef in $loadedFeatureDef.textProperties) {
+            $definitions = & $readField $loadedFeatureDef 'textProperties'
+            if ($definitions) {
+                foreach ($textPropDef in $definitions) {
                     $propName = $textPropDef.propertyName
+                    $vectorization = & $readField $textPropDef 'vectorization'
+                    $keywords = & $readField $textPropDef 'keywords'
                     if ($item.PSObject.Properties[$propName] -and $item.$propName -is [string]) {
                         $propValue = $item.$propName
-                        if ($textPropDef.vectorization -eq "KeywordCount" -and $textPropDef.keywords) {
-                            foreach ($keyword in $textPropDef.keywords) {
+                        if ($vectorization -eq "KeywordCount" -and $keywords) {
+                            foreach ($keyword in $keywords) {
                                 $count = ([regex]::Matches($propValue, [regex]::Escape($keyword), "IgnoreCase")).Count
                                 $features.Add("Feature_$(($propName -replace '\s','_'))_Keyword_$(($keyword -replace '\s','_'))_Count", $count)
                             }
-                        } elseif ($textPropDef.vectorization -eq "CategoricalMapping") {
+                        } elseif ($vectorization -eq "CategoricalMapping") {
                              Write-ActivityLog "FeatureDefinition: 'CategoricalMapping' for text is noted but not fully implemented in this version. Requires predefined categories." -Level "WARNING"
                              # Placeholder: $features.Add("Feature_$(($propName -replace '\s','_'))_Category", $propValue) # Or map to int if categories provided
                         } else {
-                            Write-ActivityLog "FeatureDefinition: Unsupported text vectorization '$($textPropDef.vectorization)' for property '$propName'." -Level "WARNING"
+                            Write-ActivityLog "FeatureDefinition: Unsupported text vectorization '$vectorization' for property '$propName'." -Level "WARNING"
                         }
                     } else { Write-ActivityLog "FeatureDefinition: Text property '$propName' not found or not a string in input item." -Level "DEBUG" }
                 }
             }
 
             # Process Numerical Properties
-            if ($loadedFeatureDef.numericalProperties) {
-                foreach ($numPropDef in $loadedFeatureDef.numericalProperties) {
+            $definitions = & $readField $loadedFeatureDef 'numericalProperties'
+            if ($definitions) {
+                foreach ($numPropDef in $definitions) {
                     $propName = $numPropDef.propertyName
+                    $normalization = & $readField $numPropDef 'normalization'
                     if ($item.PSObject.Properties[$propName] -and ($item.$propName -is [double] -or $item.$propName -is [int] -or $item.$propName -is [long] -or $item.$propName -is [decimal])) {
-                        if ($numPropDef.normalization -eq "None" -or -not $numPropDef.normalization) {
+                        if ($normalization -eq "None" -or -not $normalization) {
                             $features.Add("Feature_$(($propName -replace '\s','_'))", $item.$propName)
                         } else {
-                            Write-ActivityLog "FeatureDefinition: Normalization type '$($numPropDef.normalization)' for numerical property '$propName' is noted but not implemented. Using raw value." -Level "WARNING"
+                            Write-ActivityLog "FeatureDefinition: Normalization type '$normalization' for numerical property '$propName' is noted but not implemented. Using raw value." -Level "WARNING"
                             $features.Add("Feature_$(($propName -replace '\s','_'))", $item.$propName) # Default to raw value
                         }
                     } else { Write-ActivityLog "FeatureDefinition: Numerical property '$propName' not found or not a number in input item." -Level "DEBUG" }
@@ -164,9 +181,11 @@ Function ConvertTo-AIFeatures {
             }
 
             # Process DateTime Properties
-            if ($loadedFeatureDef.dateTimeProperties) {
-                foreach ($dtPropDef in $loadedFeatureDef.dateTimeProperties) {
+            $definitions = & $readField $loadedFeatureDef 'dateTimeProperties'
+            if ($definitions) {
+                foreach ($dtPropDef in $definitions) {
                     $propName = $dtPropDef.propertyName
+                    $extract = & $readField $dtPropDef 'extract'
                     $dtValue = $null
                     if ($item.PSObject.Properties[$propName]) { $dtValue = $item.$propName }
                     # Windows PowerShell 5.1 leaves a JSON date as text. Only text that starts with yyyy-MM-dd is parsed:
@@ -176,10 +195,10 @@ Function ConvertTo-AIFeatures {
                         if ([datetime]::TryParse($dtValue, [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$dtParsed)) { $dtValue = $dtParsed }
                     }
                     if ($dtValue -is [datetime]) {
-                        if ($dtPropDef.extract -contains "DayOfWeek") {
+                        if ($extract -contains "DayOfWeek") {
                             $features.Add("Feature_$(($propName -replace '\s','_'))_DayOfWeek", [int]$dtValue.DayOfWeek)
                         }
-                        if ($dtPropDef.extract -contains "HourOfDay") {
+                        if ($extract -contains "HourOfDay") {
                             $features.Add("Feature_$(($propName -replace '\s','_'))_HourOfDay", $dtValue.Hour)
                         }
                         # Add more extractions like Month, Year, Minute etc. if needed

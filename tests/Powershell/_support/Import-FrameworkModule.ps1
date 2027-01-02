@@ -20,8 +20,7 @@
 # Network: the calls in ModuleModeCalls.ps1 use names under the reserved .invalid
 # domain (RFC 6761) and a closed loopback port, so nothing reaches a real host.
 #
-# Runs on pwsh (CI). Windows PowerShell 5.1 is not exercised: the module itself
-# uses PowerShell 7 syntax (Test-ArcConnectivity.ps1 uses the ?: operator).
+# The child runs in the shell of the caller: pwsh in CI's Pester run.
 # The child is started with System.Diagnostics.Process (cannot be shadowed by a
 # leaked stub), killed after -TimeoutSeconds, and reports through a JSON file.
 #
@@ -101,7 +100,8 @@ try {
 }
 [System.IO.File]::WriteAllText('$($resultFile.Replace("'", "''"))', (ConvertTo-Json -InputObject `$result -Depth 3))
 "@
-    [System.IO.File]::WriteAllText($childScript, $child)
+    # With a BOM: Windows PowerShell 5.1 reads a script without one in the ANSI code page.
+    [System.IO.File]::WriteAllText($childScript, $child, [System.Text.UTF8Encoding]::new($true))
 
     $exe = if ($PSVersionTable.PSEdition -eq 'Core') { [System.IO.Path]::Combine($PSHOME, 'pwsh.exe') } else { [System.IO.Path]::Combine($PSHOME, 'powershell.exe') }
     # Argument string, not ArgumentList: Windows PowerShell 5.1 (.NET Framework)

@@ -132,9 +132,9 @@ function global:Test-Path {
     Microsoft.PowerShell.Management\Test-Path -LiteralPath $target -PathType $PathType
 }
 function global:Get-Content {
-    [CmdletBinding()] param([Parameter(Position = 0)][string]$Path, [string]$LiteralPath, [switch]$Raw)
+    [CmdletBinding()] param([Parameter(Position = 0)][string]$Path, [string]$LiteralPath, [switch]$Raw, $Encoding = 'UTF8')
     if ($Path -like '\\*state.json') { return $global:Stub.Heartbeat }
-    Microsoft.PowerShell.Management\Get-Content -LiteralPath "$Path$LiteralPath" -Raw:$Raw
+    Microsoft.PowerShell.Management\Get-Content -LiteralPath "$Path$LiteralPath" -Raw:$Raw -Encoding $Encoding
 }
 function global:Get-AzConnectedMachine { [CmdletBinding()] param([string]$Name) $global:Stub.Machine }
 & $module {

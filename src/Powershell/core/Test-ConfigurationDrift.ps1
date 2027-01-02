@@ -63,7 +63,7 @@ function Test-ConfigurationDrift {
         $baseline = @{ registryChecks = @(); serviceChecks = @(); firewallChecks = @(); auditPolicies = @() }
         if (-not [string]::IsNullOrWhiteSpace($BaselinePath)) {
             try {
-                $content = Get-Content -LiteralPath $BaselinePath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                $content = Get-Content -LiteralPath $BaselinePath -Encoding UTF8 -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
                 # Property reads, not dot-reads: the module runs under StrictMode, where reading an
                 # absent property throws.
                 foreach ($section in @($baseline.Keys)) {

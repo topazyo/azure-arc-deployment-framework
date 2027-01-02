@@ -91,9 +91,9 @@ function global:Test-Path {
     Microsoft.PowerShell.Management\Test-Path -LiteralPath $target -PathType $PathType
 }
 function global:Get-Content {
-    [CmdletBinding()] param([Parameter(Position = 0)][string]$Path, [string]$LiteralPath, [switch]$Raw)
+    [CmdletBinding()] param([Parameter(Position = 0)][string]$Path, [string]$LiteralPath, [switch]$Raw, $Encoding = 'UTF8')
     if ($Path -like '\\*agentconfig.json') { return $global:AgentConfig }
-    Microsoft.PowerShell.Management\Get-Content -LiteralPath "$Path$LiteralPath" -Raw:$Raw
+    Microsoft.PowerShell.Management\Get-Content -LiteralPath "$Path$LiteralPath" -Raw:$Raw -Encoding $Encoding
 }
 & $module { function script:Test-SslConnection { param([string]$HostName, [int]$Port) @{ Success = $true } } }
 

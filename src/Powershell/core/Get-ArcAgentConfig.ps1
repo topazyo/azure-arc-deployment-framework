@@ -105,7 +105,9 @@ function Get-ArcAgentConfig {
             foreach ($configFile in $configPaths.GetEnumerator()) {
                 if (Test-Path $configFile.Value) {
                     try {
-                        $content = Get-Content -Path $configFile.Value -Raw -ErrorAction Stop
+                        $content = Get-Content -Path $configFile.Value -Encoding UTF8 -Raw -ErrorAction Stop
+                        # Windows PowerShell 5.1 adds the file's provider properties to the text, and JSON shows them.
+                        if ($null -ne $content) { $content = "$content" }
                         $rawConfigContent[$configFile.Key] = $content
                         if ($IncludeSecrets) {
                             $configResult.ConfigFiles[$configFile.Key] = $content

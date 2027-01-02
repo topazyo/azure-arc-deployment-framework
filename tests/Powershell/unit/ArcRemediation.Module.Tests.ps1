@@ -443,7 +443,7 @@ function global:Get-CimInstance {
 }
 function global:Start-Transcript { [CmdletBinding()] param([string]$Path) }
 function global:Stop-Transcript { [CmdletBinding()] param() }
-function global:Out-File { [CmdletBinding()] param([Parameter(Position = 0)][string]$FilePath, [Parameter(ValueFromPipeline)]$InputObject) process { } }
+function global:Out-File { [CmdletBinding()] param([Parameter(Position = 0)][string]$FilePath, [Parameter(ValueFromPipeline)]$InputObject, $Encoding) process { } }
 & (Get-Module AzureArcFramework) {
     function script:Test-DeploymentHealth { param([string]$ServerName, [switch]$ValidateAMA) [pscustomobject]@{ Success = $true } }
     function script:Write-Log { param([string]$Message, [string]$Level, [string]$Component) }

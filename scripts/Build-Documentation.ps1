@@ -144,7 +144,7 @@ $(Get-ChildItem $componentPath -Recurse | Where-Object { -not $_.PSIsContainer }
 ## Components
 "@
 
-            $content | Set-Content $readmePath -Force
+            $content | Set-Content $readmePath -Encoding UTF8 -Force
             Write-Information "Generated $($component.Name) README"
         }
     }
