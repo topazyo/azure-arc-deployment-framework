@@ -20,11 +20,13 @@ Describe 'Get-PredictiveInsights retries only a timed-out engine (AR-89)' {
         # carries its own step as note properties, so WaitForExit reads $this, not script state.
         $script:Plan = @(@{ Finishes = $true; Exit = 0 })
         $script:Launch = 0
+        $script:OutputPaths = @()
         Mock python -ModuleName $script:ModuleName { }
         Mock python3 -ModuleName $script:ModuleName { }
         Mock Start-Sleep -ModuleName $script:ModuleName { }
         Mock Start-PredictiveInsightsProcess -ModuleName $script:ModuleName {
             $script:Launch++
+            $script:OutputPaths += $RedirectStandardOutput, $RedirectStandardError
             $step = $script:Plan[[Math]::Min($script:Launch, $script:Plan.Count) - 1]
             Set-Content -LiteralPath $RedirectStandardOutput -Value '{"sentinel":"engine-ran"}'
             Set-Content -LiteralPath $RedirectStandardError -Value ''
@@ -74,6 +76,9 @@ Describe 'Get-PredictiveInsights retries only a timed-out engine (AR-89)' {
         # Two sleeps also show that the module-scoped Start-Sleep mock applies.
         Should -Invoke Start-PredictiveInsightsProcess -ModuleName $script:ModuleName -Times 3 -Exactly
         Should -Invoke Start-Sleep -ModuleName $script:ModuleName -Times 2 -Exactly
+        # Each run has its own two output files, and they are removed.
+        @($script:OutputPaths | Sort-Object -Unique).Count | Should -Be 6
+        @($script:OutputPaths | Where-Object { Test-Path -LiteralPath $_ }).Count | Should -Be 0
     }
 
     It 'stops after a retried timeout once the next run finishes with exit 0' {

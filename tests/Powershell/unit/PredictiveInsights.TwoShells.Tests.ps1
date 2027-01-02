@@ -340,7 +340,9 @@ Describe 'Get-PredictiveInsights starts the engine in both shells' {
         # exit0, exit1 and exit2 end at once and leave a marker file. hold and leave start a second
         # process that keeps the output streams open for a minute; hold then stays as well, leave ends.
         # late ends at once and its second process writes the result. big writes 400 kB to each
-        # stream in turns, and gives up after 20 seconds when nobody reads them.
+        # stream in turns, and gives up after 20 seconds when nobody reads them. id returns the
+        # correlation ID it got, in base64. meet returns its server name once two engines run, or ends
+        # with code 4 after 20 seconds. pause ends when a .go file appears.
         $compile = @'
 param([string]$Target)
 $ErrorActionPreference = 'Stop'
@@ -356,6 +358,7 @@ public static class Engine {
         Process second = Process.Start(start);
         File.WriteAllText(self + ".pids", Process.GetCurrentProcess().Id + "\n" + second.Id);
     }
+    static string After(string[] a, string option) { return a[Array.IndexOf(a, option) + 1]; }
     static void GiveUp() { Thread.Sleep(20000); Environment.Exit(3); }
     public static int Main(string[] a) {
         string result = "{\"stub\":\"ok\"}";
@@ -367,7 +370,17 @@ public static class Engine {
             case "leave": Second("second-hold"); Out(result); return 0;
             case "late": Second("second-late"); return 0;
             case "accent": Err("caf\u00e9 \u20ac\n"); return 2;
-            case "where": Out("{\"stub\":\"" + File.Exists(a[0]) + " " + File.ReadAllText(a[Array.IndexOf(a, "--configpath") + 1]) + "\"}"); return 0;
+            case "id": Out("{\"stub\":\"" + Convert.ToBase64String(Encoding.UTF8.GetBytes(After(a, "--correlation-id"))) + "\"}"); return 0;
+            case "meet":
+                File.WriteAllText(self + ".meet." + After(a, "--servername"), "");
+                for (int i = 0; i < 400 && Directory.GetFiles(Path.GetDirectoryName(self), "*.meet.*").Length < 2; i++) Thread.Sleep(50);
+                if (Directory.GetFiles(Path.GetDirectoryName(self), "*.meet.*").Length < 2) return 4;
+                Out("{\"stub\":\"" + After(a, "--servername") + "\"}"); return 0;
+            case "pause":
+                File.WriteAllText(self + ".started", "");
+                for (int i = 0; i < 600 && !File.Exists(self + ".go"); i++) Thread.Sleep(50);
+                Out(result); return 0;
+            case "where": Out("{\"stub\":\"" + File.Exists(a[0]) + " " + File.ReadAllText(After(a, "--configpath")) + "\"}"); return 0;
             case "big":
                 Thread giveUp = new Thread(GiveUp); giveUp.IsBackground = true; giveUp.Start();
                 string half = new string('x', 200000);
@@ -388,7 +401,7 @@ public static class Engine {
         if (-not [System.IO.File]::Exists($engine)) {
             throw "The engine stand-in was not compiled (TimedOut=$($compiled.TimedOut) ExitCode=$($compiled.ExitCode)): $($compiled.Error)"
         }
-        foreach ($name in 'exit0', 'exit1', 'exit2', 'hold', 'leave', 'late', 'accent', 'big') {
+        foreach ($name in 'exit0', 'exit1', 'exit2', 'hold', 'leave', 'late', 'accent', 'big', 'id', 'meet', 'pause') {
             [System.IO.File]::WriteAllText([System.IO.Path]::Combine($script:Work, "$name.py"), '')
         }
         # Only in this folder, which is not the one the child process starts in.
@@ -399,15 +412,41 @@ public static class Engine {
 
         $scenarios = @'
 param([string]$Module, [string]$Work, [string]$Models)
-# Each shell has its own launcher, for its marker files, and its own folder for the output files.
+# Each shell has its own launcher, for its marker files.
 $own = [System.IO.Path]::Combine($Work, $PSVersionTable.PSEdition)
 $null = [System.IO.Directory]::CreateDirectory($own)
 $launcher = [System.IO.Path]::Combine($own, 'engine.exe')
 [System.IO.File]::Copy([System.IO.Path]::Combine($Work, 'engine.exe'), $launcher)
-$env:TMP = $env:TEMP = $own
 $global:AzureArcFramework_LogPath = [System.IO.Path]::Combine($own, 'framework.log')
 Import-Module $Module -Force -WarningAction SilentlyContinue
 $global:Delays = 0
+$global:Starts = 0
+$global:Fault = ''
+$global:Second = $null
+$global:TwoCopies = $false
+$script:CaseNumber = 0
+
+# Each case has its own TEMP. Its files are counted there and in the folder above it, whatever their names.
+function New-CaseFolder {
+    $script:CaseNumber++
+    $script:CaseFolder = [System.IO.Path]::Combine($own, 'cases', [string]$script:CaseNumber)
+    $env:TMP = $env:TEMP = [System.IO.Path]::Combine($script:CaseFolder, 'temp')
+    $null = [System.IO.Directory]::CreateDirectory($env:TEMP)
+}
+function Get-CaseFile { , [System.IO.Directory]::GetFiles($script:CaseFolder, '*', 'AllDirectories') }
+
+# A call in a runspace of its own, for a row that stops it or runs two at the same time.
+function New-Caller {
+    param([string]$ServerName, [string]$Script)
+    $call = @{ ServerName = $ServerName; AIModelDirectory = $Models; MaxRetries = 0; TimeoutSeconds = 60; CorrelationId = 'same'
+        PythonExecutable = $launcher; ScriptPath = [System.IO.Path]::Combine($Work, "$Script.py") }
+    $shell = [powershell]::Create()
+    $null = $shell.AddScript('param($Module, $Log, $Call)
+        $global:AzureArcFramework_LogPath = $Log
+        Import-Module $Module -WarningAction SilentlyContinue
+        try { (Get-PredictiveInsights @Call 2>$null 3>$null).stub } catch { $_.Exception.Message }')
+    $shell.AddArgument($Module).AddArgument([System.IO.Path]::Combine($own, "$ServerName.log")).AddArgument($call)
+}
 
 function Invoke-Launch {
     param([string]$Name, [string]$Script, [hashtable]$With = @{})
@@ -419,6 +458,8 @@ function Invoke-Launch {
     [System.IO.File]::Delete("$launcher.ended")
     [System.IO.File]::Delete("$launcher.pids")
     $global:Delays = 0
+    $global:Starts = 0
+    New-CaseFolder
     $call = @{ ServerName = 'SRV'; AIModelDirectory = $Models; MaxRetries = 0; TimeoutSeconds = 60; CorrelationId = $Name
         PythonExecutable = $launcher; ScriptPath = [System.IO.Path]::Combine($Work, "$Script.py") }
     foreach ($key in $With.Keys) { $call[$key] = $With[$key] }
@@ -441,16 +482,19 @@ function Invoke-Launch {
             $alive = $left.Id -contains $ids[0]
             $left | Stop-Process -Force -ErrorAction SilentlyContinue
         }
+        # Also the processes of an earlier attempt, which would keep the launcher in use.
+        Get-Process -Name engine -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $launcher } | Stop-Process -Force -ErrorAction SilentlyContinue
     }
     [pscustomobject]@{
         Name = $Name; Stub = $stub; Message = $message; Seconds = $seconds; Alive = $alive; Second = $second; Delays = $global:Delays
         NotRead = @($lines -like '*output not read to its end*').Count
-        Ran = [System.IO.File]::Exists("$launcher.ended"); Files = [System.IO.Directory]::GetFiles($own, "arc_std*_${Name}_*").Length
+        Ran = [System.IO.File]::Exists("$launcher.ended"); Files = (Get-CaseFile).Length; Starts = $global:Starts
     }
 }
 
 Invoke-Launch 'L4' 'hold' @{ TimeoutSeconds = 10 }
-Invoke-Launch 'L12' 'exit0' @{ CorrelationId = 'L4' }
+$open = foreach ($file in (Get-CaseFile)) { try { [System.IO.File]::Delete($file) } catch { $file } }
+[pscustomobject]@{ Name = 'L12'; Open = @($open).Count }
 Invoke-Launch 'L5' 'leave' @{ Verbose = $true }
 Invoke-Launch 'L6' 'late'
 $big = Invoke-Launch 'L7' 'big'
@@ -465,6 +509,32 @@ $sample = [System.IO.Path]::Combine($own, 'sample.txt')
 Push-Location -LiteralPath ([System.IO.Path]::Combine($Work, 'elsewhere'))
 Invoke-Launch 'L3' '' @{ ScriptPath = '.\where.py'; AIConfigPath = '.\config.json' }
 Pop-Location
+
+foreach ($id in 'plain', 'run[1]', 'a/b', 'a:b', 'c"d', 'x\..\..\outside') {
+    $case = Invoke-Launch "L14 $id" 'id' @{ CorrelationId = $id }
+    if ($case.Stub) { $case.Stub = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($case.Stub)) }
+    $case
+}
+
+New-CaseFolder
+$callers = foreach ($name in 'ONE', 'TWO') { $caller = New-Caller $name 'meet'; @{ Caller = $caller; Handle = $caller.BeginInvoke() } }
+$got = foreach ($item in $callers) { [string]$item.Caller.EndInvoke($item.Handle); $item.Caller.Dispose() }
+[pscustomobject]@{ Name = 'L15'; One = $got[0]; Two = $got[1]; Files = (Get-CaseFile).Length }
+
+# The stop is asked for while the engine runs, and the engine ends after that.
+New-CaseFolder
+$caller = New-Caller 'SRV' 'pause'
+$null = $caller.BeginInvoke()
+$limit = [datetime]::UtcNow.AddSeconds(30)
+while (-not [System.IO.File]::Exists("$launcher.started") -and [datetime]::UtcNow -lt $limit) { Start-Sleep -Milliseconds 50 }
+Start-Sleep -Milliseconds 1500
+$before = (Get-CaseFile).Length
+$stop = $caller.BeginStop($null, $null)
+Start-Sleep -Milliseconds 500
+$asked = [string]$caller.InvocationStateInfo.State
+[System.IO.File]::WriteAllText("$launcher.go", '')
+$null = $stop.AsyncWaitHandle.WaitOne(40000)
+[pscustomobject]@{ Name = 'L16'; Before = $before; Asked = $asked; State = [string]$caller.InvocationStateInfo.State; Files = (Get-CaseFile).Length }
 
 $global:WhatIfPreference = $true
 Invoke-Launch 'L9' 'exit0'
@@ -526,15 +596,47 @@ Invoke-Launch 'L2Two' 'exit2'
     function script:Start-PredictiveInsightsProcess {
         [CmdletBinding()]
         param($FilePath, $ArgumentList, $RedirectStandardOutput, $RedirectStandardError)
+        $global:Starts++
+        if ($global:Fault -eq 'start') { $PSBoundParameters['FilePath'] = "$FilePath.missing.exe" }
         $process = & $script:RealStart @PSBoundParameters
-        Wait-EngineEnd
-        $failed = New-Object -TypeName 'System.Threading.Tasks.TaskCompletionSource[object]'
-        $failed.SetException((New-Object -TypeName System.IO.IOException -ArgumentList 'the copy failed'))
-        $process.OutputCopy = $failed.Task
+        $global:Second = $process.OutputFile[1]
+        $global:TwoCopies = @($process.OutputCopy).Count -eq 2 -and -not [object]::ReferenceEquals($process.OutputCopy[0], $process.OutputCopy[1])
+        if ($global:Fault -match 'copy(\d)') {
+            $failed = New-Object -TypeName 'System.Threading.Tasks.TaskCompletionSource[object]'
+            $failed.SetException((New-Object -TypeName System.IO.IOException -ArgumentList 'the copy failed'))
+            $process.OutputCopy[[int]$Matches[1]] = $failed.Task
+        }
+        if ($global:Fault -match 'close') {
+            $process.OutputFile[0] = New-Object -TypeName psobject -Property @{ Real = $process.OutputFile[0] } |
+                Add-Member -PassThru -MemberType ScriptMethod -Name Dispose -Value { $this.Real.Dispose(); throw 'the close failed' }
+        }
         $process
     }
+    # The file of the first stream cannot be removed.
+    function script:Remove-Item {
+        [CmdletBinding()]
+        param($Path)
+        if ($global:Fault -match 'remove' -and $Path -like '*stdout*') { throw 'the removal failed' }
+        Microsoft.PowerShell.Management\Remove-Item @PSBoundParameters
+    }
 }
-Invoke-Launch 'L13' 'exit0'
+function Invoke-Fault {
+    param([string]$Name, [string]$Fault, [string]$Script = 'exit0', [hashtable]$With = @{})
+    $global:Fault = $Fault
+    $global:Second = $null
+    $case = Invoke-Launch $Name $Script $With
+    $global:Fault = ''
+    $case | Add-Member -PassThru -NotePropertyName SecondOpen -NotePropertyValue ($null -ne $global:Second -and $global:Second.CanWrite)
+}
+Invoke-Fault 'L13' 'copy0'
+Invoke-Fault 'L17Ended' 'copy1' 'leave'
+Invoke-Fault 'L17Stopped' 'copy0' 'hold' @{ TimeoutSeconds = 10; MaxRetries = 1 }
+Invoke-Fault 'L18' 'start'
+Invoke-Fault 'L19' 'copy1 close'
+Invoke-Fault 'L20' 'close'
+Invoke-Fault 'L21Failed' 'copy0 remove'
+Invoke-Fault 'L21Good' 'remove'
+[pscustomobject]@{ Name = 'L22'; TwoCopies = $global:TwoCopies }
 '@
         $scenarioPath = [System.IO.Path]::Combine($script:Work, 'scenarios.ps1')
         [System.IO.File]::WriteAllText($scenarioPath, $scenarios)
@@ -630,15 +732,84 @@ Invoke-Launch 'L13' 'exit0'
         $case.Message | Should -BeLike '*NonInteractive mode*'
     }
 
-    It 'L12 runs again with the correlation ID of a call that was stopped, in <Edition>' -ForEach $shellCases {
-        $case = Get-Launch $Edition $Major 'L12'
-        $case.Message | Should -BeExactly ''
-        $case.Stub | Should -BeExactly 'ok'
+    It 'L12 leaves no file open after an engine was stopped at the time limit, in <Edition>' -ForEach $shellCases {
+        (Get-Launch $Edition $Major 'L12').Open | Should -Be 0
     }
 
     It 'L13 reports output that could not be copied in <Edition>' -ForEach $shellCases {
         $case = Get-Launch $Edition $Major 'L13'
-        $case.Delays | Should -Be 1
+        $case.Starts | Should -Be 1
         $case.Message | Should -BeExactly 'the copy failed'
+        $case.Files | Should -Be 0
+    }
+
+    It 'L14 passes on a correlation ID that a file name cannot hold, in <Edition>' -ForEach $shellCases {
+        foreach ($id in 'plain', 'run[1]', 'a/b', 'a:b', 'c"d', 'x\..\..\outside') {
+            $case = Get-Launch $Edition $Major "L14 $id"
+            $case.Message | Should -BeExactly ''
+            $case.Stub | Should -BeExactly $id
+            $case.Files | Should -Be 0 -Because "the call with $id leaves no file"
+        }
+    }
+
+    It 'L15 runs two calls with one correlation ID at the same time in <Edition>' -ForEach $shellCases {
+        $case = Get-Launch $Edition $Major 'L15'
+        $case.One | Should -BeExactly 'ONE'
+        $case.Two | Should -BeExactly 'TWO'
+        $case.Files | Should -Be 0
+    }
+
+    It 'L16 leaves no file when the command is stopped while the engine runs, in <Edition>' -ForEach $shellCases {
+        $case = Get-Launch $Edition $Major 'L16'
+        $case.Before | Should -Be 2
+        $case.Asked | Should -BeExactly 'Stopping'
+        $case.State | Should -BeExactly 'Stopped'
+        $case.Files | Should -Be 0
+    }
+
+    It 'L17 reports one failed copy while another process holds the other stream, in <Edition>' -ForEach $shellCases {
+        foreach ($name in 'L17Ended', 'L17Stopped') {
+            $case = Get-Launch $Edition $Major $name
+            $case.Second | Should -BeExactly $true
+            $case.Message | Should -BeExactly 'the copy failed'
+            $case.Starts | Should -Be 1
+            $case.Files | Should -Be 0
+        }
+    }
+
+    It 'L18 leaves no file when the engine cannot be started in <Edition>' -ForEach $shellCases {
+        $case = Get-Launch $Edition $Major 'L18'
+        $case.Starts | Should -Be 1
+        $case.Message | Should -BeLike '*"Start"*'
+        $case.Files | Should -Be 0
+    }
+
+    It 'L19 reports the failed copy, and closes the second file, when closing the first one fails too, in <Edition>' -ForEach $shellCases {
+        $case = Get-Launch $Edition $Major 'L19'
+        $case.Message | Should -BeExactly 'the copy failed'
+        $case.SecondOpen | Should -BeExactly $false
+        $case.Files | Should -Be 0
+    }
+
+    It 'L20 ends the call when a file cannot be closed before it is read, in <Edition>' -ForEach $shellCases {
+        $case = Get-Launch $Edition $Major 'L20'
+        $case.Starts | Should -Be 1
+        $case.Message | Should -BeLike '*the close failed*'
+        $case.SecondOpen | Should -BeExactly $false
+        $case.Files | Should -Be 0
+    }
+
+    It 'L21 keeps the error or the result, and removes the second file, when the first one cannot be removed, in <Edition>' -ForEach $shellCases {
+        $case = Get-Launch $Edition $Major 'L21Failed'
+        $case.Message | Should -BeExactly 'the copy failed'
+        $case.Files | Should -Be 1
+        $case = Get-Launch $Edition $Major 'L21Good'
+        $case.Message | Should -BeExactly ''
+        $case.Stub | Should -BeExactly 'ok'
+        $case.Files | Should -Be 1
+    }
+
+    It 'L22 gives the caller a task for each of the two copies in <Edition>' -ForEach $shellCases {
+        (Get-Launch $Edition $Major 'L22').TwoCopies | Should -BeExactly $true
     }
 }
