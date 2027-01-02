@@ -385,9 +385,9 @@ Describe 'Find-IssuePatterns.ps1' {
         $result = Find-IssuePatterns -InputData $input -IssuePatternDefinitionsPath $patternsPath -LogPath (Join-Path $TestDrive 'find-issue-patterns-json.log')
 
         $result.Count | Should -Be 3
-        ($result | Where-Object { $_.MatchedIssueId -eq 'JSONDetected' }).Count | Should -Be 1
-        ($result | Where-Object { $_.MatchedIssueId -eq 'CPUSustainedHighJson' }).Count | Should -Be 1
-        ($result | Where-Object { $_.MatchedIssueId -eq 'AgentPrefixDown' }).Count | Should -Be 1
+        @($result | Where-Object { $_.MatchedIssueId -eq 'JSONDetected' }).Count | Should -Be 1
+        @($result | Where-Object { $_.MatchedIssueId -eq 'CPUSustainedHighJson' }).Count | Should -Be 1
+        @($result | Where-Object { $_.MatchedIssueId -eq 'AgentPrefixDown' }).Count | Should -Be 1
 
         $cpuMatch = $result | Where-Object { $_.MatchedIssueId -eq 'CPUSustainedHighJson' } | Select-Object -First 1
         $cpuMatch.SuggestedRemediationId | Should -Be 'REM_JSON_CPUCapture'
@@ -407,10 +407,10 @@ Describe 'Find-IssuePatterns.ps1' {
         $findError | Should -BeNullOrEmpty
 
         $result.Count | Should -BeGreaterOrEqual 4
-        ($result | Where-Object { $_.MatchedIssueId -eq 'ArcAgentDisconnected' }).Count | Should -Be 1
-        ($result | Where-Object { $_.MatchedIssueId -eq 'ExtensionInstallFailure' }).Count | Should -Be 1
-        ($result | Where-Object { $_.MatchedIssueId -eq 'CPUSustainedHigh' }).Count | Should -Be 1
-        ($result | Where-Object { $_.MatchedIssueId -eq 'PolicyAssignmentNonCompliant' }).Count | Should -Be 1
+        @($result | Where-Object { $_.MatchedIssueId -eq 'ArcAgentDisconnected' }).Count | Should -Be 1
+        @($result | Where-Object { $_.MatchedIssueId -eq 'ExtensionInstallFailure' }).Count | Should -Be 1
+        @($result | Where-Object { $_.MatchedIssueId -eq 'CPUSustainedHigh' }).Count | Should -Be 1
+        @($result | Where-Object { $_.MatchedIssueId -eq 'PolicyAssignmentNonCompliant' }).Count | Should -Be 1
     }
 }
 

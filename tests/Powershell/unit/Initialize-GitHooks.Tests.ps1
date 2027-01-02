@@ -54,7 +54,7 @@ Describe 'Initialize-GitHooks' {
         $repo = New-TestRepository $Repository
         $encoding = [Console]::OutputEncoding
         try {
-            [Console]::OutputEncoding = [System.Text.Encoding]::Latin1
+            [Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(28591)
             Install-Hook $repo.$From
             $encodingAfter = [Console]::OutputEncoding.WebName
         }
@@ -113,7 +113,10 @@ Describe 'Initialize-GitHooks' {
     # A mock, because Set-Content on a folder or a read-only file throws without -ErrorAction Stop.
     It 'stops when the write of pre-commit.ps1 fails' {
         $repo = New-TestRepository 'failed-pre-commit.ps1'
-        Mock Set-Content { Write-Error 'the write failed' -ErrorAction ($PesterBoundParameters['ErrorAction'] ?? 'Continue') } -ParameterFilter { $Path -like '*pre-commit.ps1' }
+        Mock Set-Content {
+            $action = if ($PesterBoundParameters.ContainsKey('ErrorAction')) { $PesterBoundParameters['ErrorAction'] } else { 'Continue' }
+            Write-Error 'the write failed' -ErrorAction $action
+        } -ParameterFilter { $Path -like '*pre-commit.ps1' }
         { Install-Hook $repo.Main } | Should -Throw -ExpectedMessage 'the write failed'
         Should -Invoke Set-Content -Times 1 -Exactly -ParameterFilter { $Path -like '*pre-commit.ps1' }
     }

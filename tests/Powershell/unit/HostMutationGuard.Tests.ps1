@@ -30,9 +30,10 @@ BeforeAll {
             '-RepoRoot', $Repo, '-SandboxRoot', $Sandbox, '-WatchRoot') + $Watch
         if ($Ignore.Count) { $argList += @('-IgnoreUntracked') + $Ignore }
         if ($Residual.Count) { $argList += @('-ResidualRoot') + $Residual }
-        # [Environment]::ProcessPath, not Get-Process: other test files define a
+        # The .NET process class, not Get-Process: other test files define a
         # global Get-Process stub that shadows the cmdlet.
-        $output = & ([System.Environment]::ProcessPath) @argList 2>&1 | Out-String
+        $shell = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        $output = & $shell @argList 2>&1 | Out-String
         [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
     }
 }

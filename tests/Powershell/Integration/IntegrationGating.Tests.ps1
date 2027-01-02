@@ -1,8 +1,8 @@
 # tests/Powershell/Integration/IntegrationGating.Tests.ps1
 #
 # What AI.Integration.Tests.ps1 and EndToEnd.Tests.ps1 report when their prerequisites are missing (AR-132,
-# AR-133). Each case runs one of those files with Pester in a child pwsh, because the cases differ in
-# environment variables and PATH. Windows only: it starts pwsh.exe and uses .cmd files as a stand-in Python.
+# AR-133). Each case runs one of those files with Pester in a child process, because the cases differ in
+# environment variables and PATH. Windows only: it starts the shell this file runs in and uses .cmd files as a stand-in Python.
 # The expected result lists pin the number of tests in each file: adding a test there means adding an entry here.
 
 BeforeAll {
@@ -36,12 +36,13 @@ $report = [ordered]@{
 [System.IO.File]::WriteAllText($ResultFile, (ConvertTo-Json -InputObject $report -Depth 4))
 '@)
 
-        $startInfo = [System.Diagnostics.ProcessStartInfo]::new([System.IO.Path]::Combine($PSHOME, 'pwsh.exe'))
-        foreach ($argument in '-NoProfile', '-NonInteractive', '-File', $childScript,
-            '-Suite', [System.IO.Path]::Combine($PSScriptRoot, $Suite), '-ResultFile', $resultFile,
-            '-PesterPath', (Get-Module -Name Pester).Path, '-FullName', $FullName) {
-            $startInfo.ArgumentList.Add($argument)
-        }
+        # One quoted string: Windows PowerShell 5.1 (.NET Framework) has no ArgumentList. No value holds a quote or
+        # ends in a backslash.
+        $arguments = '-NoProfile -NonInteractive -File "{0}" -Suite "{1}" -ResultFile "{2}" -PesterPath "{3}"' -f $childScript,
+            [System.IO.Path]::Combine($PSScriptRoot, $Suite), $resultFile, (Get-Module -Name Pester).Path
+        if ($FullName) { $arguments += ' -FullName "{0}"' -f $FullName }
+        $shell = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        $startInfo = [System.Diagnostics.ProcessStartInfo]::new($shell, $arguments)
         foreach ($name in @($startInfo.Environment.Keys)) {
             if ($name -like 'ARC_*' -or $name -like 'TEST_*') { $null = $startInfo.Environment.Remove($name) }
         }
@@ -56,7 +57,8 @@ $report = [ordered]@{
         $null = $process.StandardOutput.ReadToEndAsync()
         $null = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(180000)) {
-            $process.Kill($true)
+            # Kill($true) also ends the child's children; Windows PowerShell 5.1 has only Kill().
+            try { $process.Kill($true) } catch { $process.Kill() }
             throw "The child run of $Suite did not finish in 180 seconds."
         }
         if (-not [System.IO.File]::Exists($resultFile)) {

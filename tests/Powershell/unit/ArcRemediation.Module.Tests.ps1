@@ -473,8 +473,10 @@ function global:Write-PR41Summary {
             param([string]$Name, [string]$Call)
             $wd = Join-Path $TestDrive "approval-$Name"
             $r = Invoke-InFramework -ScriptText ($script:Shims + "`n" + $Call) -WorkingDirectory $wd -TimeoutSeconds 120
-            $r.Outcome | Should -Be 'Returned' -Because "$($r.Message) $($r.StdErr)"
-            $r.Output | Should -Not -BeNullOrEmpty -Because "$($r.OutputError)"
+            # Console colour escapes and other control characters would break the NUnit XML.
+            $control = '[\x00-\x08\x0B\x0C\x0E-\x1F]'
+            $r.Outcome | Should -Be 'Returned' -Because ("$($r.Message) $($r.StdErr)" -replace $control, '?')
+            $r.Output | Should -Not -BeNullOrEmpty -Because ("$($r.OutputError)" -replace $control, '?')
             $r.Output | ConvertFrom-Json
         }
 

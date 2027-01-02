@@ -23,11 +23,34 @@ BeforeAll {
     . (Join-Path $PSScriptRoot '..\_support\ModuleModeCalls.ps1')
     . (Join-Path $PSScriptRoot '..\_support\Invoke-InBothShells.ps1')
 
+    # Az.Accounts and Az.Resources without a login, for a Windows PowerShell 5.1 that lacks one of them, as on the
+    # CI runner: the two calls below that look for Az modules then get as far as they do where Az is installed.
+    function script:New-AzStandIn {
+        $root = Join-Path $TestDrive 'az-stand-in'
+        $functions = @{ 'Az.Accounts' = 'Disable-AzContextAutosave', 'Clear-AzContext', 'Get-AzContext'; 'Az.Resources' = @('Get-AzResourceGroup') }
+        foreach ($module in $functions.Keys) {
+            $folder = Join-Path $root $module
+            $null = [System.IO.Directory]::CreateDirectory($folder)
+            $text = $functions[$module] | ForEach-Object { "function $_ { param([string]`$Scope, [switch]`$Force) }" }
+            [System.IO.File]::WriteAllLines((Join-Path $folder "$module.psm1"), [string[]]@($text))
+            New-ModuleManifest -Path (Join-Path $folder "$module.psd1") -RootModule "$module.psm1" -FunctionsToExport $functions[$module]
+        }
+        $root
+    }
+
     function script:Invoke-ExportSmoke {
-        param([string]$Name, [switch]$Preset)
+        param([string]$Name, [switch]$Preset, [switch]$NeedsAz)
         $variant = if ($Preset) { 'preset' } else { 'unset' }
         $wd = Join-Path $TestDrive "mm-$Name-$variant"
-        $r = Invoke-InFramework -ScriptText $script:ModuleModeCalls[$Name] -WorkingDirectory $wd -TimeoutSeconds 120 -PresetLogGlobals:$Preset
+        $savedModulePath = $env:PSModulePath
+        try {
+            if ($NeedsAz -and $PSVersionTable.PSEdition -eq 'Desktop') {
+                $found = Microsoft.PowerShell.Core\Get-Module -Name Az.Accounts, Az.Resources -ListAvailable | ForEach-Object { $_.Name }
+                if (@($found | Sort-Object -Unique).Count -lt 2) { $env:PSModulePath = '{0};{1}' -f (New-AzStandIn), $savedModulePath }
+            }
+            $r = Invoke-InFramework -ScriptText $script:ModuleModeCalls[$Name] -WorkingDirectory $wd -TimeoutSeconds 120 -PresetLogGlobals:$Preset
+        }
+        finally { $env:PSModulePath = $savedModulePath }
         $obj = if ($r.Outcome -eq 'Returned' -and $r.Output) { $r.Output | ConvertFrom-Json } else { $null }
         [pscustomobject]@{ Result = $r; Object = $obj; WorkingDirectory = $wd }
     }
@@ -73,7 +96,7 @@ Get-Command -Module AzureArcFramework -ListImported | ForEach-Object { [string]$
 }
 
 Describe 'Module mode: Initialize-ArcDeployment' {
-    BeforeAll { $script:S = Invoke-ExportSmoke -Name 'Initialize-ArcDeployment' }
+    BeforeAll { $script:S = Invoke-ExportSmoke -Name 'Initialize-ArcDeployment' -NeedsAz }
     It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn $script:Completed }
     It 'requires an Azure login before doing anything' {
         $script:S.Result.Outcome | Should -Be 'Threw'
@@ -82,7 +105,7 @@ Describe 'Module mode: Initialize-ArcDeployment' {
 }
 
 Describe 'Module mode: New-ArcDeployment' {
-    BeforeAll { $script:S = Invoke-ExportSmoke -Name 'New-ArcDeployment' }
+    BeforeAll { $script:S = Invoke-ExportSmoke -Name 'New-ArcDeployment' -NeedsAz }
     It 'completes in a fresh module session' { $script:S.Result.Outcome | Should -BeIn $script:Completed }
     It 'returns the deployment plan for the requested server under -WhatIf' {
         $script:S.Result.Outcome | Should -Be 'Returned'
@@ -363,6 +386,8 @@ Describe 'Module mode: Test-Connectivity' {
     It 'reports that the server name cannot be resolved' {
         $script:P.Result.Outcome | Should -Be 'Returned'
         $script:P.Object.PSObject.Properties.Name | Should -Contain 'OverallStatus'
-        Get-EmbeddedErrorText $script:P.Object | Should -Match 'Cannot resolve the target name'
+        # Each edition's own text for an unknown host.
+        $unresolved = if ($PSVersionTable.PSEdition -eq 'Core') { 'Cannot resolve the target name' } else { 'No such host is known' }
+        Get-EmbeddedErrorText $script:P.Object | Should -Match $unresolved
     }
 }

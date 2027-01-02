@@ -39,7 +39,8 @@ Describe 'Initialize-DevEnvironment profile block' {
             Set-ManagedProfileBlock -ProfilePath $file -WorkingDirectory $Root
             $text = & $Edit (Get-Content -LiteralPath $file -Raw)
             $text += "`r`nWrite-Host `"checkout on PSModulePath: `$(`$env:PSModulePath -like '*$([System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Root))*')`""
-            Set-Content -LiteralPath $file -Value $text -Encoding utf8BOM
+            # With a byte order mark: Windows PowerShell reads a script without one in the ANSI code page.
+            [System.IO.File]::WriteAllText($file, $text, [System.Text.UTF8Encoding]::new($true))
             & $Shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $file | ForEach-Object { "$_" }
         }
 
@@ -213,7 +214,10 @@ Describe 'Initialize-DevEnvironment profile block' {
             $file = Join-Path $folder 'profile.ps1'
             if ($Existing -ne 'nothing') { [void][System.IO.Directory]::CreateDirectory($folder) }
             if ($Existing -eq 'file') { [System.IO.File]::WriteAllText($file, '# mine') }
-            Mock $Command { Write-Error 'the step failed' -ErrorAction ($PesterBoundParameters['ErrorAction'] ?? 'Continue') } -ParameterFilter $Filter
+            Mock $Command {
+                $action = if ($PesterBoundParameters.ContainsKey('ErrorAction')) { $PesterBoundParameters['ErrorAction'] } else { 'Continue' }
+                Write-Error 'the step failed' -ErrorAction $action
+            } -ParameterFilter $Filter
             $ErrorActionPreference = 'Continue'
             { Set-ManagedProfileBlock -ProfilePath $file -WorkingDirectory $TestDrive 2>$null } | Should -Throw -ExpectedMessage 'the step failed'
             Should -Invoke $Command -Times 1 -Exactly -ParameterFilter $Filter
@@ -221,7 +225,10 @@ Describe 'Initialize-DevEnvironment profile block' {
 
         It 'stops when a module install fails' {
             $PROFILE = [pscustomobject]@{ CurrentUserAllHosts = Join-Path $TestDrive 'install/profile.ps1' }
-            Mock Install-Module { Write-Error 'the step failed' -ErrorAction ($PesterBoundParameters['ErrorAction'] ?? 'Continue') }
+            Mock Install-Module {
+                $action = if ($PesterBoundParameters.ContainsKey('ErrorAction')) { $PesterBoundParameters['ErrorAction'] } else { 'Continue' }
+                Write-Error 'the step failed' -ErrorAction $action
+            }
             Mock Get-Module { } -ParameterFilter { $ListAvailable }
             $ErrorActionPreference = 'Continue'
             { Initialize-PowerShellEnvironment 2>$null } | Should -Throw -ExpectedMessage 'the step failed'

@@ -9,7 +9,7 @@
 # against a temporary HKCU tree, and the other TLS rows feed the reading it would return.
 # The rows under 'its remote registry read over remoting' send the module's own call over
 # real remoting to Windows PowerShell 5.1 sessions, one of them in ConstrainedLanguage
-# (New-PSSession -UseWindowsPowerShell: that Describe needs pwsh 7 on Windows).
+# (New-Ps51Session in that Describe).
 #
 # Earlier test files leave global functions named like the helpers (some return
 # Success=$true). BeforeAll takes those globals out of the global function table before
@@ -747,9 +747,19 @@ Describe 'Test-TLSConfiguration: its remote registry read over remoting' {
         }
         Set-TlsDenyRule -Add
 
+        # New-PSSession -UseWindowsPowerShell needs PowerShell 7. On Windows PowerShell 5.1 this builds the same kind of
+        # session, over a runspace in a child powershell.exe; the session type has no public constructor.
+        function script:New-Ps51Session {
+            if ($PSVersionTable.PSEdition -eq 'Core') { return New-PSSession -UseWindowsPowerShell }
+            $runspace = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateOutOfProcessRunspace($null)
+            $runspace.Open()
+            $constructor = [System.Management.Automation.Runspaces.PSSession].GetConstructors('NonPublic, Instance')[0]
+            $constructor.Invoke(@($runspace))
+        }
+
         $script:TlsSessions = @{}
         foreach ($sessionMode in 'FullLanguage', 'ConstrainedLanguage') {
-            $script:TlsSessions[$sessionMode] = New-PSSession -UseWindowsPowerShell
+            $script:TlsSessions[$sessionMode] = New-Ps51Session
             Microsoft.PowerShell.Core\Invoke-Command -Session $script:TlsSessions[$sessionMode] -ArgumentList $sessionMode -ScriptBlock {
                 param($Mode)
                 $ExecutionContext.SessionState.LanguageMode = $Mode
@@ -777,7 +787,9 @@ Describe 'Test-TLSConfiguration: its remote registry read over remoting' {
         }
         if ($script:TlsSessions) {
             $ids = @($script:TlsSessions.Values | Where-Object { $_ } | ForEach-Object { $_.InstanceId })
-            if (@(Get-PSSession | Where-Object { $ids -contains $_.InstanceId }).Count -gt 0) {
+            # Get-PSSession does not list a session of New-Ps51Session on 5.1, so its state is read too.
+            $open = @($script:TlsSessions.Values | Where-Object { $_ -and "$($_.State)" -ne 'Closed' })
+            if ($open.Count -gt 0 -or @(Get-PSSession | Where-Object { $ids -contains $_.InstanceId }).Count -gt 0) {
                 throw 'A Windows PowerShell session of this Describe was not removed.'
             }
         }
