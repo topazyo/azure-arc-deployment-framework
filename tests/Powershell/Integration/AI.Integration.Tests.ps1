@@ -21,6 +21,9 @@ Describe "Get-PredictiveInsights - Python Integration Tests" -Tag 'PythonEngine'
     BeforeAll {
         . (Join-Path $PSScriptRoot '..\_support\New-TrustedModelDirectory.ps1')
 
+        # Windows PowerShell 5.1 reads a JSON number with a fraction as a decimal.
+        $script:ScoreTypes = if ($PSVersionTable.PSEdition -eq 'Core') { @([double]) } else { @([double], [decimal]) }
+
         # Determine a runnable Python executable and avoid Windows Store aliases that fail under Start-Process.
         $PythonCandidates = if ($env:OS -eq 'Windows_NT') { @('python', 'python3') } else { @('python3', 'python') }
         foreach ($pyCmd in $PythonCandidates) {
@@ -193,8 +196,7 @@ Describe "Get-PredictiveInsights - Python Integration Tests" -Tag 'PythonEngine'
             $insights.input_analysistype | Should -Be "Full"   # Was 'analysis_type_processed'
 
             $insights.overall_risk | Should -Not -BeNull
-            # Windows PowerShell 5.1 reads a JSON number with a fraction as a decimal.
-            ($insights.overall_risk.score -is [double] -or $insights.overall_risk.score -is [decimal]) | Should -BeTrue
+            $insights.overall_risk.score.GetType() | Should -BeIn $script:ScoreTypes
             # Exact score depends on dummy models and FE, so we don't assert specific value, just presence and type.
 
             # Normalize to array before the type check
@@ -214,7 +216,7 @@ Describe "Get-PredictiveInsights - Python Integration Tests" -Tag 'PythonEngine'
             $insights | Should -Not -BeNull
             $insights.input_analysistype | Should -Be "Health"
             $insights.input_servername | Should -Be $serverName
-            ($insights.overall_risk.score -is [double] -or $insights.overall_risk.score -is [decimal]) | Should -BeTrue
+            $insights.overall_risk.score.GetType() | Should -BeIn $script:ScoreTypes
         }
 
         It "should THROW with a specific message if Python script path is invalid (integration)" {

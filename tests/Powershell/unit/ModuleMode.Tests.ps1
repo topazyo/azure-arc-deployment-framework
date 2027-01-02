@@ -23,8 +23,8 @@ BeforeAll {
     . (Join-Path $PSScriptRoot '..\_support\ModuleModeCalls.ps1')
     . (Join-Path $PSScriptRoot '..\_support\Invoke-InBothShells.ps1')
 
-    # Az.Accounts and Az.Resources without a login, for a shell that lacks one of them (Windows PowerShell 5.1 on the
-    # CI runner): the two calls below that look for Az modules then get as far as they do where Az is installed.
+    # Az.Accounts and Az.Resources without a login, for a Windows PowerShell 5.1 that lacks one of them, as on the
+    # CI runner: the two calls below that look for Az modules then get as far as they do where Az is installed.
     function script:New-AzStandIn {
         $root = Join-Path $TestDrive 'az-stand-in'
         $functions = @{ 'Az.Accounts' = 'Disable-AzContextAutosave', 'Clear-AzContext', 'Get-AzContext'; 'Az.Resources' = @('Get-AzResourceGroup') }
@@ -44,7 +44,7 @@ BeforeAll {
         $wd = Join-Path $TestDrive "mm-$Name-$variant"
         $savedModulePath = $env:PSModulePath
         try {
-            if ($NeedsAz) {
+            if ($NeedsAz -and $PSVersionTable.PSEdition -eq 'Desktop') {
                 $found = Microsoft.PowerShell.Core\Get-Module -Name Az.Accounts, Az.Resources -ListAvailable | ForEach-Object { $_.Name }
                 if (@($found | Sort-Object -Unique).Count -lt 2) { $env:PSModulePath = '{0};{1}' -f (New-AzStandIn), $savedModulePath }
             }

@@ -19,22 +19,24 @@ BeforeAll {
     if (-not $script:Python) { throw 'Stderr tests need python.exe on PATH (outside WindowsApps).' }
 
     # One stub per row, in its own directory: it copies stderr.bin to stderr byte for byte, writes
-    # stdout.txt to stdout and exits with the code written into it. -Bom starts stderr with a UTF-8 byte order
-    # mark: the module reads stderr in the shell's default encoding, which is ANSI on Windows PowerShell 5.1, so a
-    # row whose stderr is not ASCII needs the mark to mean the same on both editions.
+    # stdout.txt to stdout and exits with the code written into it. The module reads stderr in the
+    # shell's default encoding, which is ANSI on Windows PowerShell 5.1. -Utf8 is for a row whose stderr is not
+    # ASCII: on 5.1 the stub then starts stderr with a byte order mark, so that it is read as UTF-8 there too.
+    # PowerShell 7 gets no mark, so those rows still show that it reads plain UTF-8.
     function New-StubEngine {
         param(
             [Parameter(Mandatory)][string]$Name,
             [AllowEmptyString()][string]$Stderr = '',
             [AllowEmptyString()][string]$Stdout = '{"ok": true}',
             [int]$ExitCode = 0,
-            [switch]$Bom
+            [switch]$Utf8
         )
         $dir = Join-Path $TestDrive $Name
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
-        $utf8 = [System.Text.UTF8Encoding]::new($false)
-        [System.IO.File]::WriteAllText((Join-Path $dir 'stderr.bin'), $Stderr, [System.Text.UTF8Encoding]::new($Bom.IsPresent))
-        [System.IO.File]::WriteAllText((Join-Path $dir 'stdout.txt'), $Stdout, $utf8)
+        $noMark = [System.Text.UTF8Encoding]::new($false)
+        $mark = $Utf8.IsPresent -and $PSVersionTable.PSEdition -eq 'Desktop'
+        [System.IO.File]::WriteAllText((Join-Path $dir 'stderr.bin'), $Stderr, [System.Text.UTF8Encoding]::new($mark))
+        [System.IO.File]::WriteAllText((Join-Path $dir 'stdout.txt'), $Stdout, $noMark)
         $py = Join-Path $dir 'invoke_ai_engine.py'
         Set-Content -Path $py -Encoding ascii -Value @(
             'import os, sys'
@@ -180,7 +182,7 @@ Describe 'Get-PredictiveInsights: engine stderr on a failed run' {
 
     It 'drops the half of a character pair that the 1000-character cut splits' {
         $pair = [char]::ConvertFromUtf32(0x1F600)
-        $call = Get-StubCall (New-StubEngine -Name 'f9' -Stderr (('a' * 10) + $pair + ('b' * 999) + "`r`n") -ExitCode 1 -Bom) 'cid-f9'
+        $call = Get-StubCall (New-StubEngine -Name 'f9' -Stderr (('a' * 10) + $pair + ('b' * 999) + "`r`n") -ExitCode 1 -Utf8) 'cid-f9'
         $err = { Get-PredictiveInsights @call } | Should -Throw -PassThru
         # Boolean first: .NET's XmlWriter refuses a lone surrogate, so a failure message must not carry one.
         [bool]($err.Exception.Message.ToCharArray() | Where-Object { [char]::IsSurrogate($_) }) | Should -BeFalse -Because 'the cut leaves no half pair'
@@ -210,7 +212,7 @@ Describe 'Get-PredictiveInsights: engine stderr on a failed run' {
         # U+00A0 and '~'.
         $line = "a$esc[33mwarn$esc[0m`tb$([char]7)c$([char]0x9b)d$([char]0)e$([char]0x1f)f$([char]0x7f)g$([char]0x9f)h$([char]0xa0)i~j$([char]0xfffe)k$([char]0xffff)l"
         $kept = 'awarn b c d e f g h' + [char]0xa0 + 'i~j k l'
-        $call = Get-StubCall (New-StubEngine -Name 'f8' -Stderr ($line + "`r`n") -ExitCode 1 -Bom) 'cid-f8'
+        $call = Get-StubCall (New-StubEngine -Name 'f8' -Stderr ($line + "`r`n") -ExitCode 1 -Utf8) 'cid-f8'
         $err = { Get-PredictiveInsights @call } | Should -Throw -PassThru
         # Booleans first, and lists as JSON: a failing row must not carry a control character into
         # Pester's result XML.

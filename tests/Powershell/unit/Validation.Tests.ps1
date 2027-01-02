@@ -143,6 +143,7 @@ Describe 'Get-ValidationStep.ps1 Tests' {
         $result = Get-ValidationStep -RemediationAction $action -ValidationRulesPath $missingPath
 
         @($result).Count | Should -Be 1
+        $result[0].ValidationType | Should -Be 'ManualCheck'
     }
 }
 
