@@ -31,6 +31,8 @@ function Get-Ast([string]$Name) {
 function Get-FunctionText([string]$Name) {
     (Get-Ast 'Initialize-DevEnvironment.ps1').Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $Name }, $true).Extent.Text
 }
+# PowerShell 7 colors an error, and Pester cannot write its report when a failure message holds a control character.
+function Get-PlainText([string]$Text) { $Text -replace '\x1B\[[0-9;]*m' -replace '[\x00-\x08\x0B\x0C\x0E-\x1F]' }
 
 '@
         function Invoke-Child([string]$Name, [string]$Text) {
@@ -155,7 +157,7 @@ foreach ($script in $names.Keys) {
     [System.IO.File]::WriteAllText("$here\scripts\$script", $ast.Extent.Text.Substring(0, $function.Extent.StartOffset) + "`r`n" + (-join $print), $utf8)
 }
 function Invoke-Script([string]$Case, [string]$Script, [string[]]$Arguments) {
-    $lines = & $self -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$here\scripts\$Script" @Arguments 2>&1 | ForEach-Object { "$_".Replace($here, '<here>') }
+    $lines = & $self -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$here\scripts\$Script" @Arguments 2>&1 | ForEach-Object { (Get-PlainText $_).Replace($here, '<here>') }
     @{ Case = $Case; Lines = @($lines) }
 }
 Invoke-Script 'setup, no argument' 'Initialize-DevEnvironment.ps1'
@@ -213,7 +215,7 @@ function Set-Profile([string]$Case, [string]$Encoding, [string]$Checkout = 'chec
     # Latin-1 keeps every byte.
     $latin1 = [System.Text.Encoding]::GetEncoding(28591)
     [System.IO.File]::WriteAllBytes($file, $latin1.GetBytes($latin1.GetString($bytes).Replace('::Administrator)', '::Guest)')))
-    $printed = & $self -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $file 2>&1 | ForEach-Object { "$_" }
+    $printed = & $self -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $file 2>&1 | ForEach-Object { Get-PlainText $_ }
     @{
         Case = $Case; Bom = [System.BitConverter]::ToString($bytes, 0, 3); Mine = $text.StartsWith("$mine`r`n", [System.StringComparison]::Ordinal)
         Blocks = [regex]::Matches($text, '# >>> Azure Arc Framework Development Profile >>>').Count; Printed = @($printed)
@@ -262,7 +264,7 @@ try { Set-ManagedProfileBlock -ProfilePath $open -WorkingDirectory "$here\checko
             $file.Printed | Should -Be @('letter 233', 'imported')
         }
 
-        It 'P2 writes the block alone when the profile <Case>, in <Shell>' -ForEach @(
+        It 'P2 adds one block when the profile <Case>, in <Shell>' -ForEach @(
             @{ Case = 'does not exist' }
             @{ Case = 'is empty' }
         ) {
