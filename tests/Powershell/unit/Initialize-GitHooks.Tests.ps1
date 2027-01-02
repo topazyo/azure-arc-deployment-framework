@@ -111,15 +111,17 @@ Describe 'Initialize-GitHooks' {
     }
 
     # A mock, because Set-Content on a folder or a read-only file throws without -ErrorAction Stop.
-    It 'stops when the write of <File> fails' -ForEach @(
-        @{ File = 'pre-commit.ps1' }
-        @{ File = 'pre-commit' }
-    ) {
-        $repo = New-TestRepository "failed-$File"
-        Mock Set-Content { Microsoft.PowerShell.Management\Set-Content @PesterBoundParameters }
-        Mock Set-Content { Write-Error 'the write failed' -ErrorAction ($PesterBoundParameters['ErrorAction'] ?? 'Continue') } -ParameterFilter { $Path -like "*$File" }
+    It 'stops when the write of pre-commit.ps1 fails' {
+        $repo = New-TestRepository 'failed-pre-commit.ps1'
+        Mock Set-Content { Write-Error 'the write failed' -ErrorAction ($PesterBoundParameters['ErrorAction'] ?? 'Continue') } -ParameterFilter { $Path -like '*pre-commit.ps1' }
         { Install-Hook $repo.Main } | Should -Throw -ExpectedMessage 'the write failed'
-        Should -Invoke Set-Content -Times 1 -Exactly -ParameterFilter { $Path -like "*$File" }
+        Should -Invoke Set-Content -Times 1 -Exactly -ParameterFilter { $Path -like '*pre-commit.ps1' }
+    }
+
+    It 'stops when the write of pre-commit fails' {
+        $repo = New-TestRepository 'failed-pre-commit'
+        New-Item -ItemType Directory -Path (Join-Path $repo.Hooks 'pre-commit')
+        { Install-Hook $repo.Main } | Should -Throw -ExpectedMessage '*\hooks\pre-commit''*'
     }
 
     # The venv python is a copy of where.exe, which rejects the hook's arguments, so each run ends at the first tool.

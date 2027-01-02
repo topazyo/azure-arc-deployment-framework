@@ -15,9 +15,9 @@ def _setup_script() -> str:
 
 
 def _hook_text(variable: str = "preCommitPowerShellPath") -> str:
-    """Return the body of the here-string written to $variable, by default the pre-commit.ps1 file."""
-    bodies = re.findall(r"@'\n((?:(?!'@).*\n)*)'@ \| Set-Content \$(\w+)", _setup_script())
-    found = [body for body, name in bodies if name == variable]
+    """Return the body of the here-string written or assigned to $variable, by default the pre-commit.ps1 file."""
+    bodies = re.findall(r"(?:\$(\w+) = )?@'\n((?:(?!'@).*\n)*)'@(?: \| Set-Content \$(\w+))?", _setup_script())
+    found = [body for assigned, body, written in bodies if variable in (assigned, written)]
     assert len(found) == 1
     return found[0]
 
@@ -46,9 +46,16 @@ def test_setup_script_does_not_run_the_pester_suite() -> None:
 
 
 def test_shell_hook_starts_the_script_next_to_it() -> None:
-    hook = _hook_text("preCommitPath")
+    hook = _hook_text("shellHook")
     assert ".git/hooks" not in hook
-    assert hook.splitlines()[-1] == 'pwsh -NoProfile -File "$(dirname "$0")/pre-commit.ps1" -RepositoryRoot "$repo_root"'
+    script = '-File "$(dirname "$0")/pre-commit.ps1" -RepositoryRoot "$repo_root"'
+    assert hook.splitlines()[-5:] == [
+        "if command -v pwsh >/dev/null 2>&1; then",
+        f"    pwsh -NoProfile {script}",
+        "else",
+        f"    powershell.exe -NoProfile -ExecutionPolicy Bypass {script}",
+        "fi",
+    ]
 
 
 def test_hook_runs_both_python_tools_with_the_python_it_selected() -> None:

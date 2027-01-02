@@ -1,14 +1,17 @@
 [CmdletBinding()]
 param (
     [Parameter()]
-    [string]$SourcePath = "$PSScriptRoot\..\src",
+    [string]$SourcePath,
     [Parameter()]
     [string]$OutputPath,
     [Parameter()]
     [switch]$GeneratePDF
 )
 
-# Not a param default: Windows PowerShell 5.1 leaves $PSScriptRoot empty there when it runs the script with -File.
+# Not param defaults: Windows PowerShell 5.1 leaves $PSScriptRoot empty there when it runs the script with -File.
+if (-not $PSBoundParameters.ContainsKey('SourcePath')) {
+    $SourcePath = "$PSScriptRoot\..\src"
+}
 # build/ is ignored by git, so a default build changes no tracked file.
 if (-not $OutputPath) {
     $OutputPath = "$PSScriptRoot\..\build\docs"
