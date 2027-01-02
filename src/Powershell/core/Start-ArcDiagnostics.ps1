@@ -11,7 +11,8 @@ result to the requested output location.
 Target server to diagnose.
 
 .PARAMETER WorkspaceId
-Optional workspace identifier used for AMA-related diagnostics.
+Optional workspace identifier used for AMA-related diagnostics. With it, the command also
+tests a connection to <WorkspaceId>.ods.opinsights.azure.com on port 443.
 
 .PARAMETER DetailedScan
 Includes additional detailed-analysis sections in the diagnostics bundle.
@@ -232,7 +233,7 @@ function Start-ArcDiagnostics {
         try {
             $fileServerName = $ServerName -creplace '[^A-Za-z0-9.-]', '_'
             $outputFile = Join-Path $OutputPath "ArcDiagnostics_$($fileServerName)_$(Get-Date -Format 'yyyyMMdd_HHmmss').json"
-            $diagnosticResults | ConvertTo-Json -Depth 10 | Out-File -LiteralPath $outputFile
+            $diagnosticResults | ConvertTo-ReportJson | Out-File -Encoding UTF8 -LiteralPath $outputFile
             Write-Verbose "Diagnostic results exported to: $outputFile"
         }
         catch {

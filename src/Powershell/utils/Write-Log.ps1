@@ -103,7 +103,7 @@ function Write-FrameworkLog {
                 Write-LogSink -Path $LogPath -Value $logEntry
             }
             else {
-                Add-Content -Path $LogPath -Value $logEntry
+                Add-Content -Path $LogPath -Value $logEntry -Encoding UTF8
             }
 
             # Write to appropriate output stream
@@ -137,7 +137,7 @@ function Write-LogSink {
         [string]$Value
     )
 
-    Add-Content -Path $Path -Value $Value
+    Add-Content -Path $Path -Value $Value -Encoding UTF8
 }
 
 Set-Item -Path Function:Write-Log -Value ${function:Write-FrameworkLog}

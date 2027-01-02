@@ -194,7 +194,7 @@ Function Start-AIRemediationWorkflow {
             if (-not (Test-Path $parentPath -PathType Container)) {
                 New-Item -ItemType Directory -Path $parentPath -Force -ErrorAction Stop | Out-Null
             }
-            Add-Content -Path $targetPath -Value $logEntry -ErrorAction Stop
+            Add-Content -Path $targetPath -Value $logEntry -Encoding UTF8 -ErrorAction Stop
         }
         catch {
             Write-Warning "ACTIVITY_LOG_FAIL: Failed to write to activity log file $Path. Error: $($_.Exception.Message). Logging to console instead."
@@ -305,7 +305,8 @@ Function Start-AIRemediationWorkflow {
             return $null
         }
 
-        $stdOut = -join (Get-Content -Path $stdOutPath -ErrorAction SilentlyContinue)
+        $stdOut = -join (Get-Content -Path $stdOutPath -Encoding UTF8 -ErrorAction SilentlyContinue)
+        # No -Encoding: Python can write this stream in the ANSI code page, which 5.1 reads by default.
         $stdErr = -join (Get-Content -Path $stdErrPath -ErrorAction SilentlyContinue)
         Remove-Item -Path $stdOutPath, $stdErrPath -ErrorAction SilentlyContinue
 
@@ -561,7 +562,7 @@ Function Start-AIRemediationWorkflow {
                 } elseif (@(Resolve-Path -Path $ruleFile.Path).Count -gt 1) {
                     $ruleFileProblem = 'it matches more than one file or folder'
                 } else {
-                    $ruleFileText = -join (Get-Content -Path $ruleFile.Path -Raw -ErrorAction Stop) # '' for an empty file
+                    $ruleFileText = -join (Get-Content -Path $ruleFile.Path -Encoding UTF8 -Raw -ErrorAction Stop) # '' for an empty file
                     if (-not $ruleFileText.TrimStart().StartsWith('{', [System.StringComparison]::Ordinal)) {
                         # Read from the text: PowerShell 7 unwraps a one-element array while parsing.
                         $ruleFileProblem = 'its text does not start with {, and it must hold one JSON object'
@@ -655,19 +656,22 @@ Function Start-AIRemediationWorkflow {
             } else {
                 Write-ActivityLog "Get-RemediationAction.ps1 not found at $PathGetRemediationAction; using direct pattern-to-action fallback." -Level "WARNING"
                 foreach ($pm in $patternMatches) {
-                    $fallbackActionId = if ($pm.SuggestedRemediationId) { $pm.SuggestedRemediationId } elseif ($pm.MatchedIssueId) { "REM_$($pm.MatchedIssueId)" } else { "REM_UNKNOWN" }
+                    $suggestedId = & $readField $pm 'SuggestedRemediationId'
+                    $matchedId = & $readField $pm 'MatchedIssueId'
+                    $matchedText = & $readField $pm 'MatchedIssueDescription'
+                    $fallbackActionId = if ($suggestedId) { $suggestedId } elseif ($matchedId) { "REM_$matchedId" } else { "REM_UNKNOWN" }
                     $patternDerivedActions.Add([PSCustomObject]@{
                         InputContext = $pm
                         SuggestedActions = @([PSCustomObject]@{
                             RemediationActionId = $fallbackActionId
-                            Title = if($pm.MatchedIssueDescription){$pm.MatchedIssueDescription}else{"Pattern-based remediation"}
+                            Title = if ($matchedText) { $matchedText } else {"Pattern-based remediation"}
                             Description = "Auto-generated remediation for matched issue pattern."
                             ImplementationType = "Manual"
                             TargetScriptPath = $null
                             TargetFunction = $null
                             ResolvedParameters = @{}
                             ConfirmationRequired = $true
-                            Impact = $pm.PatternSeverity
+                            Impact = & $readField $pm 'PatternSeverity'
                             SuccessCriteria = "Operator confirms resolution."
                         })
                         Timestamp = (Get-Date -Format o)

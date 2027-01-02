@@ -444,8 +444,9 @@ function Get-PredictiveInsights {
                     if (-not $copied) { Write-Verbose "AI Engine output not read to its end: another process holds it open (CorrelationId: $CorrelationId)." }
                 }
 
-                $stdOut = Get-Content -Path $stdOutFile -Raw -ErrorAction SilentlyContinue
-                $stdErr = Get-Content -Path $stdErrFile -Raw -ErrorAction SilentlyContinue
+                $stdOut = Get-Content -LiteralPath $stdOutFile -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+                # No -Encoding: Python can write this stream in the ANSI code page, which 5.1 reads by default.
+                $stdErr = Get-Content -LiteralPath $stdErrFile -Raw -ErrorAction SilentlyContinue
                 if ($null -eq $stdOut) { $stdOut = '' }
                 if ($null -eq $stdErr) { $stdErr = '' }
             }
@@ -462,7 +463,7 @@ function Get-PredictiveInsights {
                     }
                 }
                 foreach ($path in $stdOutFile, $stdErrFile) {
-                    try { Remove-Item $path -ErrorAction SilentlyContinue } catch { Write-Verbose "An AI Engine output file was not removed: $($_.Exception.Message)" }
+                    try { Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue } catch { Write-Verbose "An AI Engine output file was not removed: $($_.Exception.Message)" }
                 }
             }
 

@@ -63,7 +63,7 @@ function Invoke-AIPatternAnalysis {
         if ($PSBoundParameters.ContainsKey('LogContent') -and $LogContent) {
             $lines = $LogContent
         } else {
-            $lines = Get-Content -Path $LogPath -ErrorAction Stop
+            $lines = Get-Content -Path $LogPath -Encoding UTF8 -ErrorAction Stop
         }
 
         $records = @(Get-PatternRecords -LogLines $lines -DaysToAnalyze $DaysToAnalyze)
@@ -74,9 +74,9 @@ function Invoke-AIPatternAnalysis {
                 @{
                     Category = $_.Name
                     Count = $_.Count
-                    Samples = $groupErrors | Select-Object -First 5
+                    Samples = @($groupErrors | Select-Object -First 5)
                     Impact = $impact
-                    TimeDistribution = Get-TimeDistribution -Errors $groupErrors
+                    TimeDistribution = @(Get-TimeDistribution -Errors $groupErrors)
                     SeverityScore = Get-SeverityScore -Impact $impact
                 }
             })
@@ -88,8 +88,8 @@ function Invoke-AIPatternAnalysis {
             TotalErrors = if ($records) { $records.Count } else { 0 }
             UniquePatterns = if ($records -and $records.Count -gt 0) { @($records | Select-Object -ExpandProperty Pattern -Unique).Count } else { 0 }
             MostCommonCategory = if ($records -and $records.Count -gt 0) { ($analysisResults.Patterns | Sort-Object @{Expression={ $_['Count'] };Descending=$true}, @{Expression={ $_['Category'] }} | Select-Object -First 1).Category } else { $null }
-            TimeBasedDistribution = if ($records -and $records.Count -gt 0) { Get-ErrorTimeDistribution -Errors @($records) } else { @() }
-            SeverityDistribution = if ($records -and $records.Count -gt 0) { Get-ErrorSeverityDistribution -Errors @($records) } else { @() }
+            TimeBasedDistribution = @(if ($records -and $records.Count -gt 0) { Get-ErrorTimeDistribution -Errors @($records) })
+            SeverityDistribution = @(if ($records -and $records.Count -gt 0) { Get-ErrorSeverityDistribution -Errors @($records) })
             AnomalyScore = Get-LocalAnomalyScore -Patterns $analysisResults.Patterns
         }
 
@@ -108,7 +108,7 @@ function Invoke-AIPatternAnalysis {
         }
 
         if ($GenerateRecommendations) {
-            $analysisResults.Recommendations = $analysisResults.Patterns | ForEach-Object {
+            $analysisResults.Recommendations = @($analysisResults.Patterns | ForEach-Object {
                 $localRecommendation = Get-LocalRecommendation -Pattern $_
                 if ($analysisResults.CloudInsights -and $analysisResults.CloudInsights.Recommendations) {
                     $cloudRecommendation = $analysisResults.CloudInsights.Recommendations | Where-Object { $_.Category -eq $_.Category } | Select-Object -First 1
@@ -116,11 +116,11 @@ function Invoke-AIPatternAnalysis {
                 } else {
                     $localRecommendation
                 }
-            }
+            })
         }
 
         if ($OutputPath) {
-            $analysisResults | ConvertTo-Json -Depth 10 | Out-File (Join-Path $OutputPath "PatternAnalysis_$(Get-Date -Format 'yyyyMMdd').json")
+            $analysisResults | ConvertTo-ReportJson | Out-File -Encoding UTF8 (Join-Path $OutputPath "PatternAnalysis_$(Get-Date -Format 'yyyyMMdd').json")
         }
     }
     catch {
@@ -226,7 +226,7 @@ function Get-ErrorImpact {
 
 function Get-TimeDistribution {
     param([Parameter(Mandatory)] [object[]]$Errors)
-    return ($Errors | Group-Object { $_.Timestamp.Date } | ForEach-Object { @{ Date = $_.Name; Count = $_.Count } })
+    return ($Errors | Group-Object { $_.Timestamp.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } | ForEach-Object { @{ Date = $_.Name; Count = $_.Count } })
 }
 
 function Get-ErrorTimeDistribution {

@@ -33,7 +33,7 @@ Function Find-IssuePatterns {
             if (-not (Test-Path (Split-Path $Path -Parent) -PathType Container)) {
                 New-Item -ItemType Directory -Path (Split-Path $Path -Parent) -Force -ErrorAction Stop | Out-Null
             }
-            Add-Content -Path $Path -Value $logEntry -ErrorAction Stop
+            Add-Content -Path $Path -Value $logEntry -Encoding UTF8 -ErrorAction Stop
         }
         catch {
             Write-Warning "ACTIVITY_LOG_FAIL: Failed to write to activity log file $Path. Error: $($_.Exception.Message). Logging to console instead."
@@ -49,7 +49,7 @@ Function Find-IssuePatterns {
         Write-ActivityLog "Loading issue pattern definitions from: $IssuePatternDefinitionsPath"
         if (Test-Path $IssuePatternDefinitionsPath -PathType Leaf) {
             try {
-                $jsonContent = Get-Content -Path $IssuePatternDefinitionsPath -Raw | ConvertFrom-Json -ErrorAction Stop
+                $jsonContent = Get-Content -Path $IssuePatternDefinitionsPath -Encoding UTF8 -Raw | ConvertFrom-Json -ErrorAction Stop
                 if ($jsonContent.issuePatterns) {
                     $issuePatterns = $jsonContent.issuePatterns
                     Write-ActivityLog "Successfully loaded $($issuePatterns.Count) issue patterns from JSON file."

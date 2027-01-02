@@ -33,7 +33,7 @@ Function Get-RemediationAction {
             if (-not (Test-Path (Split-Path $Path -Parent) -PathType Container)) {
                 New-Item -ItemType Directory -Path (Split-Path $Path -Parent) -Force -ErrorAction Stop | Out-Null
             }
-            Add-Content -Path $Path -Value $logEntry -ErrorAction Stop
+            Add-Content -Path $Path -Value $logEntry -Encoding UTF8 -ErrorAction Stop
         }
         catch {
             Write-Warning "ACTIVITY_LOG_FAIL: Failed to write to activity log file $Path. Error: $($_.Exception.Message). Logging to console instead."
@@ -89,7 +89,7 @@ Function Get-RemediationAction {
         Write-ActivityLog "Loading remediation rules from: $RemediationRulesPath"
         if (Test-Path $RemediationRulesPath -PathType Leaf) {
             try {
-                $jsonContent = Get-Content -Path $RemediationRulesPath -Raw | ConvertFrom-Json -ErrorAction Stop
+                $jsonContent = Get-Content -Path $RemediationRulesPath -Encoding UTF8 -Raw | ConvertFrom-Json -ErrorAction Stop
                 if ($jsonContent.remediationRules) {
                     $remediationRules = $jsonContent.remediationRules
                     Write-ActivityLog "Successfully loaded $($remediationRules.Count) remediation rules from JSON file."

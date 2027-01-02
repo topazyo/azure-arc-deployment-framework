@@ -55,7 +55,7 @@ Function Start-RemediationAction {
             if ($parentPath -and -not (Test-Path $parentPath -PathType Container)) {
                 New-Item -ItemType Directory -Path $parentPath -Force -ErrorAction Stop | Out-Null
             }
-            Add-Content -Path $targetPath -Value $logEntry -ErrorAction Stop
+            Add-Content -Path $targetPath -Value $logEntry -Encoding UTF8 -ErrorAction Stop
         }
         catch {
             Write-Warning "ACTIVITY_LOG_FAIL: Failed to write to activity log file $Path. Error: $($_.Exception.Message). Logging to console instead."

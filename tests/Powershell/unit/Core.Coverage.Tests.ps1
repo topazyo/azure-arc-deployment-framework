@@ -1130,6 +1130,7 @@ Describe 'Start-ArcRemediation.ps1 Coverage' {
             Set-Item 'Function:global:Test-DeploymentHealth' -Value { param() @{ Success=$true; Status='Completed' } }
         }
         . (Join-Path $script:SrcRoot 'utils\Get-RemoteServiceStatus.ps1')
+        . (Join-Path $script:SrcRoot 'utils\ConvertTo-ReportJson.ps1')
         . (Join-Path $script:SrcRoot 'core\Start-ArcRemediation.ps1')
     }
 
@@ -1221,6 +1222,7 @@ Describe 'Start-ArcDiagnostics.ps1 Coverage' {
         if (-not (Get-Command Get-LastHeartbeat -ErrorAction SilentlyContinue)) {
             Set-Item 'Function:global:Get-LastHeartbeat' -Value { param([string]$ServerName) [PSCustomObject]@{ Timestamp = Get-Date } }
         }
+        . (Join-Path $script:SrcRoot 'utils\ConvertTo-ReportJson.ps1')
         . (Join-Path $script:SrcRoot 'core\Start-ArcDiagnostics.ps1')
         # Start-ArcDiagnostics.ps1 no longer carries its own copies of these (PR-38). Load the
         # real ones here, local to this Describe: a global stub would leak into the later
@@ -1776,6 +1778,7 @@ Describe 'Start-ArcTroubleshooter.ps1 Coverage' {
         if (-not (Get-Command Start-ArcDiagnostics -ErrorAction SilentlyContinue)) {
             Set-Item 'Function:global:Start-ArcDiagnostics' -Value { param() [PSCustomObject]@{ ArcStatus = @{}; SessionId = 'diag-seeded' } }
         }
+        . (Join-Path $script:SrcRoot 'utils\ConvertTo-ReportJson.ps1')
         . (Join-Path $script:SrcRoot 'core\Start-ArcTroubleshooter.ps1')
         # Local stubs with the parameters the function passes, so Mocks bind them.
         function Get-SystemState { param([string]$ServerName) }
@@ -1844,6 +1847,7 @@ Describe 'Start-ArcTroubleshooter.ps1 Coverage' {
 # or audit policy, and it logs through the Write-Log stub below.
 Describe 'Start-ArcTroubleshooter.ps1 drift step without a test stub (AR-12)' {
     BeforeAll {
+        . (Join-Path $script:SrcRoot 'utils\ConvertTo-ReportJson.ps1')
         . (Join-Path $script:SrcRoot 'core\Start-ArcTroubleshooter.ps1')
         . (Join-Path $script:SrcRoot 'core\Test-ConfigurationDrift.ps1')
         function Get-SystemState { param([string]$ServerName) }

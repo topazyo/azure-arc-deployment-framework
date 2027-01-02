@@ -25,6 +25,7 @@ Describe 'Invoke-AIPatternAnalysis.ps1 Coverage' {
                 Set-Item "Function:global:$fn" -Value { param() @() }
             }
         }
+        . (Join-Path $script:SrcRoot 'utils\ConvertTo-ReportJson.ps1')
         . (Join-Path $script:SrcRoot 'AI\Invoke-AIPatternAnalysis.ps1')
     }
 

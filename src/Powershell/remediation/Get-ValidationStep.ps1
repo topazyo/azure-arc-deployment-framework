@@ -30,7 +30,7 @@ Function Get-ValidationStep {
             if (-not (Test-Path (Split-Path $Path -Parent) -PathType Container)) {
                 New-Item -ItemType Directory -Path (Split-Path $Path -Parent) -Force -ErrorAction Stop | Out-Null
             }
-            Add-Content -Path $Path -Value $logEntry -ErrorAction Stop
+            Add-Content -Path $Path -Value $logEntry -Encoding UTF8 -ErrorAction Stop
         }
         catch {
             Write-Warning "ACTIVITY_LOG_FAIL: Failed to write to activity log file $Path. Error: $($_.Exception.Message). Logging to console instead."
@@ -52,7 +52,7 @@ Function Get-ValidationStep {
         Write-ActivityLog "Loading validation rules from: $ValidationRulesPath"
         if (Test-Path $ValidationRulesPath -PathType Leaf) {
             try {
-                $jsonContent = Get-Content -Path $ValidationRulesPath -Raw | ConvertFrom-Json -ErrorAction Stop
+                $jsonContent = Get-Content -Path $ValidationRulesPath -Encoding UTF8 -Raw | ConvertFrom-Json -ErrorAction Stop
                 if ($jsonContent.validationRules) {
                     $validationRules = $jsonContent.validationRules
                     Write-ActivityLog "Successfully loaded $($validationRules.Count) validation rules from JSON file."

@@ -146,6 +146,14 @@ Invoke-SilencedCase 'R10Good' 'good' 'SilentlyContinue'
 Invoke-SilencedCase 'R10Silent' 'bad' 'SilentlyContinue'
 Invoke-SilencedCase 'R10Ignore' 'bad' 'Ignore'
 
+$temp = $env:TMP
+$env:TMP = [System.IO.Path]::Combine($Work, "temp[1]-$($PSVersionTable.PSEdition)")
+$null = [System.IO.Directory]::CreateDirectory($env:TMP)
+Invoke-Case 'R11Good' @{ PythonExecutable = $Python; ScriptPath = $ok }
+Invoke-Case 'R11Bad' @{ PythonExecutable = $Python; ScriptPath = [System.IO.Path]::Combine($Work, 'exit2.py') }
+[pscustomobject]@{ Name = 'R11Files'; Count = [System.IO.Directory]::GetFiles($env:TMP).Length }
+$env:TMP = $temp
+
 $env:PATH = $mixedPath
 Invoke-Case 'R7' @{ ScriptPath = $ok; ErrorAction = 'Stop' } 'mixed'
 $env:PATH = $nonePath
@@ -196,6 +204,14 @@ $env:PATH = $startPath
     It 'R2 names exit code 2 in <Edition>' -ForEach $shellCases {
         $case = Get-Case $Edition $Major 'R2'
         $case.Message | Should -BeExactly 'AI Engine script failed with exit code 2 (CorrelationId: X): engine said no'
+    }
+
+    It 'R11 reads and removes the output files in a folder with brackets in its name, in <Edition>' -ForEach $shellCases {
+        $case = Get-Case $Edition $Major 'R11Good'
+        $case.Message | Should -BeExactly ''
+        $case.Stub | Should -BeExactly 'ok'
+        (Get-Case $Edition $Major 'R11Bad').Message | Should -BeExactly 'AI Engine script failed with exit code 2 (CorrelationId: X): engine said no'
+        (Get-Case $Edition $Major 'R11Files').Count | Should -Be 0
     }
 
     It 'R3 names exit code 1 in <Edition>' -ForEach $shellCases {
@@ -615,8 +631,8 @@ Invoke-Launch 'L2Two' 'exit2'
     # The file of the first stream cannot be removed.
     function script:Remove-Item {
         [CmdletBinding()]
-        param($Path)
-        if ($global:Fault -match 'remove' -and $Path -like '*stdout*') { throw 'the removal failed' }
+        param($LiteralPath)
+        if ($global:Fault -match 'remove' -and $LiteralPath -like '*stdout*') { throw 'the removal failed' }
         Microsoft.PowerShell.Management\Remove-Item @PSBoundParameters
     }
 }

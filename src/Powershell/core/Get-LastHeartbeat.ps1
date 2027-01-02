@@ -209,7 +209,7 @@ function Get-ArcAgentHeartbeat {
         # Read agent state file
         $stateFile = "$configPath\state.json"
         if (Test-Path $stateFile) {
-            $state = Get-Content $stateFile -Raw | ConvertFrom-Json
+            $state = Get-Content $stateFile -Encoding UTF8 -Raw | ConvertFrom-Json
             if ($state.lastHeartbeat) {
                 $result.LastHeartbeat = [datetime]$state.lastHeartbeat
 
@@ -321,7 +321,7 @@ function Get-ArcAgentHeartbeatDetails {
                 Select-Object -First 1
 
             if ($recentLogs) {
-                $logContent = Get-Content $recentLogs.FullName -Tail 50
+                $logContent = Get-Content $recentLogs.FullName -Encoding UTF8 -Tail 50
                 $heartbeatEntries = $logContent | Select-String "Heartbeat" -Context 0,5
 
                 if ($heartbeatEntries) {
@@ -523,7 +523,7 @@ function Get-AMAHeartbeatDetails {
 
             if ($configFiles) {
                 $details.ConfiguredDataSources = $configFiles | ForEach-Object {
-                    $content = Get-Content $_.FullName -Raw
+                    $content = Get-Content $_.FullName -Encoding UTF8 -Raw
                     if ($content -match "DataSource") {
                         $datasourceName = if ($content -match 'ID="([^"]+)"') { $matches[1] } else { "Unknown" }
                         @{

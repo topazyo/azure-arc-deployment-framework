@@ -157,7 +157,7 @@ function Start-ArcRemediation {
 
         # Export remediation report
         $reportPath = Join-Path $LogPath "RemediationReport_$(Get-Date -Format 'yyyyMMdd_HHmmss').json"
-        $remediationState | ConvertTo-Json -Depth 10 | Out-File $reportPath
+        $remediationState | ConvertTo-ReportJson | Out-File -Encoding UTF8 $reportPath
 
         return [PSCustomObject]$remediationState
     }
