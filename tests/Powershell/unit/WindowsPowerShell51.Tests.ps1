@@ -1,8 +1,8 @@
 # Tests for tests/Powershell/_support/Test-WindowsPowerShell51.ps1 (AR-19), which CI's
 # Windows PowerShell 5.1 job runs, and for the values of two lines that were rewritten
-# from PowerShell 7 syntax and had no exact assertion. The suite itself runs on
-# PowerShell 7, so the rows that run the script start powershell.exe, as CI does; one
-# row starts pwsh to see the script refuse it.
+# from PowerShell 7 syntax and had no exact assertion. The suite can run on either
+# edition, so the rows that run the script start powershell.exe, as CI does; one row
+# starts the pwsh.exe on PATH to see the script refuse it.
 # Cmdlets are module-qualified, so that a global function that an earlier file in the
 # run leaves behind cannot replace them.
 
@@ -95,7 +95,8 @@ Describe 'Test-WindowsPowerShell51.ps1' {
     }
 
     It 'refuses to run on PowerShell 7' {
-        $result = Invoke-Check -HostExe (Microsoft.PowerShell.Management\Join-Path $PSHOME 'pwsh.exe') -ModuleRoot (New-FixtureModule 'pwsh')
+        $pwsh = @(Microsoft.PowerShell.Core\Get-Command -Name pwsh.exe -CommandType Application)[0].Source
+        $result = Invoke-Check -HostExe $pwsh -ModuleRoot (New-FixtureModule 'pwsh')
         $result.Output | Should -Match 'FAIL host: this check needs Windows PowerShell 5\.1'
         $result.ExitCode | Should -Be 2
     }

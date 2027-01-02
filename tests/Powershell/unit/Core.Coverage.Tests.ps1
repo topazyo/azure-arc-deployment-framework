@@ -2064,10 +2064,13 @@ Describe 'Get-AMAConfig.ps1 additional branch coverage' {
         }
         Mock Get-WinEvent {
             @(
-                [PSCustomObject]@{ LevelDisplayName='Error'; TimeCreated=(Get-Date); Message='Error one'; Id=101 },
-                [PSCustomObject]@{ LevelDisplayName='Warning'; TimeCreated=(Get-Date); Message='Warn one'; Id=201 },
-                [PSCustomObject]@{ LevelDisplayName='Error'; TimeCreated=(Get-Date); Message='Error two'; Id=102 }
-            )
+                @{ LevelDisplayName='Error'; TimeCreated=(Get-Date); Message='Error one'; Id=101 },
+                @{ LevelDisplayName='Warning'; TimeCreated=(Get-Date); Message='Warn one'; Id=201 },
+                @{ LevelDisplayName='Error'; TimeCreated=(Get-Date); Message='Error two'; Id=102 }
+            ) | ForEach-Object {
+                # An event record, as Get-WinEvent returns: on Windows PowerShell 5.1 one [PSCustomObject] has no Count.
+                New-MockObject -Type 'System.Diagnostics.Eventing.Reader.EventLogRecord' -Properties $_
+            }
         }
 
         $result = Get-AMALogCollectionStatus -ServerName 'TEST-SRV'

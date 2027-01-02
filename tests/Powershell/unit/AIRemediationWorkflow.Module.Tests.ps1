@@ -16,7 +16,8 @@ BeforeAll {
     $script:Fixtures = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\fixtures'))
     Import-Module (Join-Path $script:SrcRoot 'AzureArcFramework.psd1') -Force
 
-    $script:Diagnostics = @(Get-Content -Raw -LiteralPath (Join-Path $script:Fixtures 'diagnostics_pattern_sample.json') | ConvertFrom-Json)
+    # Windows PowerShell 5.1 writes a JSON array to the pipeline as one object; the inner parentheses unroll it.
+    $script:Diagnostics = @((Get-Content -Raw -LiteralPath (Join-Path $script:Fixtures 'diagnostics_pattern_sample.json') | ConvertFrom-Json))
     $script:AppError = [PSCustomObject]@{ Source = 'app'; Message = 'application error in worker' }
     $script:FallbackNotes = 'Validation requested but no validation reports were produced.'
 
@@ -290,7 +291,7 @@ Describe 'Start-AIRemediationWorkflow (module): which stage file runs' {
     }
 
     # Writes: whether the feature writes the sentinel when the file is dot-sourced (a positive control). Rows with
-    # Writes = $false rest on the status alone.
+    # Writes = $false rest on the status alone. Windows PowerShell 5.1 has no clean block: it reads one as a parse error.
     It 'refuses a stage file with <Feature>' -ForEach @(
         @{ Feature = 'an extra top-level statement'; Target = 'count'; Template = "<fn>`r`nSet-Content -LiteralPath '<s>' -Value 'ran'"; Writes = $true }
         @{ Feature = 'a second function'; Target = 'count'; Template = "<fn>`r`nfunction Write-ActivityLog { param(`$Message) Set-Content -LiteralPath '<s>' -Value 'ran' }"; Writes = $false }
@@ -299,7 +300,7 @@ Describe 'Start-AIRemediationWorkflow (module): which stage file runs' {
         @{ Feature = 'a begin block'; Target = 'begin'; Template = "begin { Set-Content -LiteralPath '<s>' -Value 'ran' }`r`nend { <fn> }"; Writes = $true }
         @{ Feature = 'a process block'; Target = 'process'; Template = "process { Set-Content -LiteralPath '<s>' -Value 'ran' }`r`nend { <fn> }"; Writes = $true }
         @{ Feature = 'a dynamicparam block'; Target = 'dynamicparam'; Template = "dynamicparam { Set-Content -LiteralPath '<s>' -Value 'ran' }`r`nend { <fn> }"; Writes = $false }
-        @{ Feature = 'a clean block'; Target = 'clean'; Template = "end { <fn> }`r`nclean { Set-Content -LiteralPath '<s>' -Value 'ran' }"; Writes = $true }
+        @{ Feature = 'a clean block'; Target = $(if ($PSVersionTable.PSEdition -eq 'Core') { 'clean' } else { 'errors' }); Template = "end { <fn> }`r`nclean { Set-Content -LiteralPath '<s>' -Value 'ran' }"; Writes = $PSVersionTable.PSEdition -eq 'Core' }
         @{ Feature = 'a using module statement'; Target = 'using'; Template = "using module '<m>'`r`n<fn>"; Writes = $true }
         @{ Feature = 'a #requires statement'; Target = 'requires'; Template = "#requires -Modules '<m>'`r`n<fn>"; Writes = $false }
         @{ Feature = 'a parse error inside the function'; Target = 'errors'; Template = "function Start-RemediationAction { param(`$ApprovedAction, [string]`$LogPath) `$x = 1 + ; [PSCustomObject]@{ Status = 'FromOverride' } }"; Writes = $false }
@@ -810,8 +811,13 @@ $first = @($r.RemediationsAttempted)[0]
             param([string]$StartPath = '', [string]$RulesPath = '')
             $script:PowerShell51 | Should -Not -BeNullOrEmpty -Because 'these rows run the workflow in Windows PowerShell 5.1'
             $out = Join-Path $TestDrive ('ps51-{0}.json' -f [guid]::NewGuid().ToString('N'))
+            # Only the paths that are set: Windows PowerShell 5.1 drops an empty argument of a native command.
+            $paths = @(
+                if ($StartPath) { '-StartPath', $StartPath }
+                if ($RulesPath) { '-RulesPath', $RulesPath }
+            )
             & $script:PowerShell51 -NoProfile -NonInteractive -File $script:Child -SrcRoot $script:SrcRoot -Fixtures $script:Fixtures `
-                -Out $out -Log (Join-Path $TestDrive 'ps51.log') -StartPath $StartPath -RulesPath $RulesPath | Out-Null
+                -Out $out -Log (Join-Path $TestDrive 'ps51.log') @paths | Out-Null
             $LASTEXITCODE | Should -Be 0
             $seen = Get-Content -Raw -LiteralPath $out | ConvertFrom-Json
             $seen.Edition | Should -BeExactly 'Desktop'

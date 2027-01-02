@@ -32,8 +32,8 @@ Describe 'Get-AIRecommendations.ps1' {
         $input = @([pscustomobject]@{ CpuUsage = 85 })
         $result = Get-AIRecommendations -InputFeatures $input -RecommendationRulesPath $rulesPath -LogPath (Join-Path $script:TestScriptRootSafe 'log1.log')
 
-        $result.Count | Should -Be 1
-        $result[0].Recommendations.Count | Should -Be 1
+        @($result).Count | Should -Be 1
+        @($result[0].Recommendations).Count | Should -Be 1
         $result[0].Recommendations[0].RecommendationId | Should -Be 'REC_HIGHCPU'
     }
 
@@ -57,8 +57,8 @@ Describe 'Get-AIRecommendations.ps1' {
         ($logContent -join "`n") | Should -Not -Match 'Failed to load or parse'
 
 
-        $result.Count | Should -Be 1
-        $result[0].Recommendations.Count | Should -Be 1
+        @($result).Count | Should -Be 1
+        @($result[0].Recommendations).Count | Should -Be 1
         $result[0].Recommendations[0].RecommendationId | Should -Be 'REC_DISK1'
     }
 

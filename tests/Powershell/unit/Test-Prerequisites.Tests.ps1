@@ -56,7 +56,7 @@ Describe 'Test-ArcPrerequisites' {
 
             $result = Test-ArcPrerequisites -ServerName $testServer
             $result.Checks | Where-Object { $_.Component -eq 'OperatingSystem' } | 
-                Select-Object -ExpandProperty Status | Should -Be $true
+                ForEach-Object { $_.Status } | Should -Be $true
         }
 
         It 'Should validate PowerShell version' {
@@ -66,7 +66,7 @@ Describe 'Test-ArcPrerequisites' {
 
             $result = Test-ArcPrerequisites -ServerName $testServer
             $result.Checks | Where-Object { $_.Component -eq 'PowerShell' } | 
-                Select-Object -ExpandProperty Status | Should -Be $true
+                ForEach-Object { $_.Status } | Should -Be $true
         }
 
         It 'Should validate disk space requirements' {
@@ -78,7 +78,7 @@ Describe 'Test-ArcPrerequisites' {
 
             $result = Test-ArcPrerequisites -ServerName $testServer
             $result.Checks | Where-Object { $_.Component -eq 'DiskSpace' } | 
-                Select-Object -ExpandProperty Status | Should -Be $true
+                ForEach-Object { $_.Status } | Should -Be $true
         }
     }
 
@@ -96,7 +96,7 @@ Describe 'Test-ArcPrerequisites' {
         It 'Should validate Arc endpoint connectivity' {
             $result = Test-ArcPrerequisites -ServerName $testServer
             $result.Checks | Where-Object { $_.Component -eq 'Network-Arc' } | 
-                Select-Object -ExpandProperty Status | Should -Be $true
+                ForEach-Object { $_.Status } | Should -Be $true
         }
 
         It 'Should test the workspace only through its own check when workspace provided' {
@@ -131,7 +131,7 @@ Describe 'Test-ArcPrerequisites' {
 
             $result = Test-ArcPrerequisites -ServerName $testServer -WorkspaceId $testWorkspaceId
             $result.Checks | Where-Object { $_.Component -eq 'LogAnalytics' } | 
-                Select-Object -ExpandProperty Status | Should -Be $true
+                ForEach-Object { $_.Status } | Should -Be $true
         }
 
         It 'Should handle workspace validation failures' {
@@ -144,7 +144,7 @@ Describe 'Test-ArcPrerequisites' {
 
             $result = Test-ArcPrerequisites -ServerName $testServer -WorkspaceId $testWorkspaceId
             $result.Checks | Where-Object { $_.Component -eq 'LogAnalytics' } | 
-                Select-Object -ExpandProperty Status | Should -Be $false
+                ForEach-Object { $_.Status } | Should -Be $false
         }
     }
 
@@ -160,7 +160,7 @@ Describe 'Test-ArcPrerequisites' {
 
             $result = Test-ArcPrerequisites -ServerName $testServer
             $result.Checks | Where-Object { $_.Component -eq 'TLS' } | 
-                Select-Object -ExpandProperty Status | Should -Be $true
+                ForEach-Object { $_.Status } | Should -Be $true
         }
     }
 

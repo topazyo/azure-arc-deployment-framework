@@ -98,7 +98,7 @@ Describe 'Get-ValidationStep.ps1 Tests' {
 
         $result = Get-ValidationStep -RemediationAction $action -ValidationRulesPath $Global:ValidationRulesFixturePath
 
-        $result.Count | Should -Be 1
+        @($result).Count | Should -Be 1
         $result[0].ValidationStepId | Should -Be 'VR_Simple'
         $result[0].ValidationType | Should -Be 'ScriptExecutionCheck'
     }
@@ -115,7 +115,7 @@ Describe 'Get-ValidationStep.ps1 Tests' {
 
         $result.Count | Should -Be 2
         ($result | Where-Object { $_.ValidationStepId -eq 'VR_Base' }).ValidationType | Should -Be 'ManualCheck'
-        ($result | Where-Object { $_.ValidationType -eq 'ServiceStateCheck' }).Count | Should -BeGreaterThan 0
+        @($result | Where-Object { $_.ValidationType -eq 'ServiceStateCheck' }).Count | Should -BeGreaterThan 0
     }
 
     It 'defaults to ManualCheck when SuccessCriteria is empty and no rules apply' {
@@ -127,7 +127,7 @@ Describe 'Get-ValidationStep.ps1 Tests' {
         }
 
         $result = Get-ValidationStep -RemediationAction $action
-        $result.Count | Should -Be 1
+        @($result).Count | Should -Be 1
         $result[0].ValidationType | Should -Be 'ManualCheck'
     }
 
@@ -142,7 +142,7 @@ Describe 'Get-ValidationStep.ps1 Tests' {
         $missingPath = Join-Path $TestDrive 'missing_rules.json'
         $result = Get-ValidationStep -RemediationAction $action -ValidationRulesPath $missingPath
 
-        $result.Count | Should -Be 1
+        @($result).Count | Should -Be 1
     }
 }
 
