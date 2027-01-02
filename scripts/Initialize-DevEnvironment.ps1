@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param (
     [Parameter()]
-    [string]$WorkingDirectory = $PSScriptRoot,
+    [string]$WorkingDirectory,
     [Parameter()]
     [switch]$CreateVirtualEnv,
     [Parameter()]
@@ -11,6 +11,11 @@ param (
     [Parameter()]
     [switch]$Force
 )
+
+# Not a param default: Windows PowerShell 5.1 leaves $PSScriptRoot empty there when it runs the script with -File.
+if (-not $PSBoundParameters.ContainsKey('WorkingDirectory')) {
+    $WorkingDirectory = $PSScriptRoot
+}
 
 function Resolve-RepositoryRoot {
     [CmdletBinding()]
@@ -112,7 +117,23 @@ else {
 $endMarker
 "@
 
-    $existingContent = Get-Content -LiteralPath $ProfilePath -Raw -ErrorAction Stop
+    # Without a BOM, a file whose bytes are valid UTF-8 is read as UTF-8, and another file in the ANSI code page of
+    # Windows. Get-Content follows a BOM, whatever -Encoding says.
+    $isCore = $PSVersionTable.PSVersion.Major -ge 6
+    $readEncoding = 'UTF8'
+    try {
+        $profileBytes = [System.IO.File]::ReadAllBytes($PSCmdlet.GetUnresolvedProviderPathFromPSPath($ProfilePath))
+        [void][System.Text.UTF8Encoding]::new($false, $true).GetString($profileBytes)
+    }
+    catch [System.Text.DecoderFallbackException] {
+        # 0 is the code page of Windows. The user's culture can have another one.
+        $readEncoding = if ($isCore) { [System.Text.Encoding]::GetEncoding(0) } else { 'Default' }
+    }
+    catch {
+        # The encoding is not known, so the profile stays as it is
+        throw
+    }
+    $existingContent = Get-Content -LiteralPath $ProfilePath -Raw -Encoding $readEncoding -ErrorAction Stop
     if ($null -eq $existingContent) {
         $existingContent = ''
     }
@@ -129,7 +150,9 @@ $endMarker
         $updatedContent = $existingContent.TrimEnd("`r", "`n") + "`r`n`r`n" + $managedBlock
     }
 
-    Set-Content -LiteralPath $ProfilePath -Value $updatedContent -Encoding UTF8 -ErrorAction Stop
+    # With the BOM, Windows PowerShell 5.1 and PowerShell 7 both read the file as UTF-8
+    $writeEncoding = if ($isCore) { 'utf8BOM' } else { 'UTF8' }
+    Set-Content -LiteralPath $ProfilePath -Value $updatedContent -Encoding $writeEncoding -ErrorAction Stop
 }
 
 function Initialize-PythonEnvironment {
@@ -310,7 +333,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 '@ | Set-Content $preCommitPowerShellPath -Encoding UTF8 -ErrorAction Stop
 
-        @'
+        $shellHook = @'
 #!/bin/sh
 set -eu
 
@@ -319,8 +342,15 @@ if [ -z "${repo_root:-}" ]; then
     repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 fi
 
-pwsh -NoProfile -File "$(dirname "$0")/pre-commit.ps1" -RepositoryRoot "$repo_root"
-'@ | Set-Content $preCommitPath -Encoding UTF8 -ErrorAction Stop
+if command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -File "$(dirname "$0")/pre-commit.ps1" -RepositoryRoot "$repo_root"
+else
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(dirname "$0")/pre-commit.ps1" -RepositoryRoot "$repo_root"
+fi
+'@
+        # Git cannot start a hook that begins with a BOM, and Set-Content -Encoding UTF8 writes one in Windows PowerShell 5.1
+        $shellHookPath = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($preCommitPath)
+        [System.IO.File]::WriteAllText($shellHookPath, $shellHook.Replace("`r`n", "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
 
         # Make hook executable
         if ($IsLinux -or $IsMacOS) {
